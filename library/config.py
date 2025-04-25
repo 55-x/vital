@@ -25,3 +25,38 @@ class Database:
     database: str = "vital"
     host: str = "localhost"
     port: int = 5432
+
+class Emote:
+
+    approve: str = ""
+    deny: str = ""
+    warn: str = ""
+    loading: str = ""
+
+    class Music:
+
+        resume: str = "<:play:1365393012003438602>"
+        pause: str = "<:pause:1365393015392309449>"
+        next: str = "<:nexttrack:1365393014100459610>"
+        previous: str = "<:lasttrack:1365393016423976960>"
+        queue: str = "📀"
+        playing: str = "💿"
+        headphones: str = "🎧"
+        note: str = "🎵"
+
+    class System:
+
+        ram: str = "<:RAM:1365393061039046736>"
+        motherboard: str = "<:MOTHERBOARD:1365393022933532732>"
+        ssd: str = "<:DISK:1365393017502171207>"
+        terminal: str = "<:CMD:1365393021465792593>"
+        network: str = "<:NETWORK:1365393018609209436>"
+        node: str = "<:NODE:1365393020136198265>"
+        read: str = "💾"
+        write: str = "💽"
+
+    class Paginator:
+        previous: str = "<:previous:1365393026507210782>"
+        next: str = "<:next:1365393103011315772>"
+        cancel: str = "<:cancel:1365393033750777907>"
+        navigate: str = "<:navigate:1365393030978342956>"
