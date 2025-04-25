@@ -30,6 +30,8 @@ from discord.utils import utcnow, as_chunks, setup_logging
 
 from library import config
 
+from library.utilities.context import VitalContext
+
 setup_logging()
 
 
@@ -76,6 +78,7 @@ class VitalSuper(AutoShardedBot):
             return
         
         self.uptime
+        await self.create_pool()
         await self.load_extension("jishaku")
 
         print("""
@@ -125,11 +128,11 @@ class VitalSuper(AutoShardedBot):
             )
 
         self.db = await asyncpg.create_pool(
-            user=config.Database.user,
-            password=config.Database.password,
-            database=config.Database.database,
-            host=config.Database.host,
-            port=config.Database.port
+            user=str(config.Database.user),
+            password=str(config.Database.password),
+            database=str(config.Database.database),
+            host=str(config.Database.host),
+            port=int(config.Database.port)
         )
         with open("library/schema/tables.sql", "r") as f:
             await self.db.execute(f.read())
@@ -154,7 +157,7 @@ class VitalSuper(AutoShardedBot):
         return when_mentioned_or(prefix)(self, message)
 
     async def get_context(self, origin: Message, *, cls=None) -> Context:
-        return await super().get_context(origin, cls=cls or Context)
+        return await super().get_context(origin, cls=cls or VitalContext)
     
     def check_message(self, message: Message) -> bool:
         if not self.is_ready() or message.author.bot or not message.guild:

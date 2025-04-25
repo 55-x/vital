@@ -26,12 +26,23 @@ class Database:
     host: str = "localhost"
     port: int = 5432
 
+class Color:
+
+    default: int = 0x36363b
+    info: int = 0xFFFFFF
+    warn: int = 0xfaa71b
+    approve: int = 0xa3eb78
+    deny: int = 0xff6564
+    cooldown: int = 0x5bc4f0
+
 class Emote:
 
     approve: str = ""
     deny: str = ""
     warn: str = ""
     loading: str = ""
+    cooldown: str = ""
+    search: str = "🔎"
 
     class Music:
 

@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS traceback (
     guild_id BIGINT NOT NULL,
     channel_id BIGINT NOT NULL,
     user_id BIGINT NOT NULL,
-    date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
 
 --- MEMBER ---
@@ -23,18 +23,19 @@ CREATE TABLE IF NOT EXISTS afk (
 --- SERVERS --- 
 CREATE TABLE IF NOT EXISTS config (
     guild_id BIGINT UNIQUE NOT NULL,
-    prefix VARCHAT (10) DEFAULT ',',
+    prefix VARCHAR(10) DEFAULT ','
 );
 
 CREATE TABLE IF NOT EXISTS fake_permissions (
     guild_id BIGINT NOT NULL,
-    role_id BIGINT PRIMARY KEY NOT NULL,
-    permission VARCHAR(64) PRIMARY KEY NOT NULL,
+    role_id BIGINT NOT NULL,
+    permission VARCHAR(64) NOT NULL,
+    PRIMARY KEY (role_id, permission)
 );
 
 CREATE TABLE IF NOT EXISTS autorole (
     guild_id BIGINT PRIMARY KEY,
-    role_id BIGINT[] NOT NULL,
+    role_id BIGINT[] NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS boosters_lost (
@@ -50,14 +51,14 @@ CREATE TABLE IF NOT EXISTS antinuke (
     guild_id BIGINT UNIQUE NOT NULL,
     whitelist BIGINT[] NOT NULL DEFAULT '{}'::BIGINT[],
     admins BIGINT[] NOT NULL DEFAULT '{}'::BIGINT[],
-    botadd JSONB NOT NULL DEAULT '{}'::JSONB,
-    webhook JSONB NOT NULL DEAULT '{}'::JSONB,
-    emoji JSONB NOT NULL DEAULT '{}'::JSONB,
-    ban JSONB NOT NULL DEAULT '{}'::JSONB,
-    kick JSONB NOT NULL DEAULT '{}'::JSONB,
-    channel JSONB NOT NULL DEAULT '{}'::JSONB,
-    role JSONB NOT NULL DEAULT '{}'::JSONB,
-    permissions JSONB NOT NULL DEAULT '{}'::JSONB[],
+    botadd JSONB NOT NULL DEFAULT '{}'::JSONB,
+    webhook JSONB NOT NULL DEFAULT '{}'::JSONB,
+    emoji JSONB NOT NULL DEFAULT '{}'::JSONB,
+    ban JSONB NOT NULL DEFAULT '{}'::JSONB,
+    kick JSONB NOT NULL DEFAULT '{}'::JSONB,
+    channel JSONB NOT NULL DEFAULT '{}'::JSONB,
+    role JSONB NOT NULL DEFAULT '{}'::JSONB,
+    permissions JSONB NOT NULL DEFAULT '{}'::JSONB
 );
 
 --- VoiceMaster ---
