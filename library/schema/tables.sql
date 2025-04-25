@@ -1,0 +1,90 @@
+--- GLOBAL ---
+CREATE EXTENSION IF NOT EXISTS citext;
+
+CREATE TABLE IF NOT EXISTS traceback (
+    id SERIAL PRIMARY KEY NOT NULL,
+    command TEXT NOT NULL,
+    error_code TEXT NOT NULL,
+    error_message TEXT NOT NULL,
+    guild_id BIGINT NOT NULL,
+    channel_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+);
+
+--- MEMBER ---
+
+CREATE TABLE IF NOT EXISTS afk (
+    user_id BIGINT UNIQUE NOT NULL,
+    status TEXT DEFAULT 'AFK'::TEXT,
+    date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+
+--- SERVERS --- 
+CREATE TABLE IF NOT EXISTS config (
+    guild_id BIGINT UNIQUE NOT NULL,
+    prefix VARCHAT (10) DEFAULT ',',
+);
+
+CREATE TABLE IF NOT EXISTS fake_permissions (
+    guild_id BIGINT NOT NULL,
+    role_id BIGINT PRIMARY KEY NOT NULL,
+    permission VARCHAR(64) PRIMARY KEY NOT NULL,
+);
+
+CREATE TABLE IF NOT EXISTS autorole (
+    guild_id BIGINT PRIMARY KEY,
+    role_id BIGINT[] NOT NULL,
+);
+
+CREATE TABLE IF NOT EXISTS boosters_lost (
+    guild_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    started_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    expired_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (guild_id, user_id)
+);
+
+--- AntiNuke ---
+CREATE TABLE IF NOT EXISTS antinuke (
+    guild_id BIGINT UNIQUE NOT NULL,
+    whitelist BIGINT[] NOT NULL DEFAULT '{}'::BIGINT[],
+    admins BIGINT[] NOT NULL DEFAULT '{}'::BIGINT[],
+    botadd JSONB NOT NULL DEAULT '{}'::JSONB,
+    webhook JSONB NOT NULL DEAULT '{}'::JSONB,
+    emoji JSONB NOT NULL DEAULT '{}'::JSONB,
+    ban JSONB NOT NULL DEAULT '{}'::JSONB,
+    kick JSONB NOT NULL DEAULT '{}'::JSONB,
+    channel JSONB NOT NULL DEAULT '{}'::JSONB,
+    role JSONB NOT NULL DEAULT '{}'::JSONB,
+    permissions JSONB NOT NULL DEAULT '{}'::JSONB[],
+);
+
+--- VoiceMaster ---
+CREATE SCHEMA IF NOT EXISTS voicemaster;
+
+CREATE TABLE IF NOT EXISTS voicemaster.configuration (
+    guild_id BIGINT UNIQUE NOT NULL,
+    category_id BIGINT NOT NULL,
+    interface_id BIGINT NOT NULL,
+    channel_id BIGINT NOT NULL,
+    unmute_channel_id BIGINT NOT NULL,
+    role_id BIGINT,
+    region TEXT,
+    bitrate BIGINT
+);
+
+CREATE TABLE IF NOT EXISTS voicemaster.channels (
+    guild_id BIGINT NOT NULL,
+    channel_id BIGINT NOT NULL,
+    owner_id BIGINT NOT NULL
+);
+
+
+--- LastFM ---
+
+CREATE TABLE IF NOT EXISTS lastfm (
+    user_id BIGINT NOT NULL,
+    username TEXT NOT NULL,
+    session_key TEXT NOT NULL
+);
