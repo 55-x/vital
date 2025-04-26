@@ -1,10 +1,10 @@
-token: str = "MTM2NTMzOTU1MzM5MjYyMzY1OA.GTWRcz.JvPZfaiGwVZ_DYUpbRCe5VaM5jfwgkCLaAAQNU"
-owner_ids = [110267825616084992]
+token: str = "MTM2NTMzOTU1MzM5MjYyMzY1OA.GWc3LO.bbNdAWuTruB7KTdjamQBn3Cs9pbBaOhiBaE3XE"
+owner_ids = [110267825616084992] # network's id
 shard_count = 1
 
-prefix: str = ","
-support_server: str = "https://discord.com/invite/4SMAnEFThw"
-support_server_id: int = 1365339816958365849
+prefix: str = "," # Default Prefix
+support_server: str = "https://discord.com/invite/kBxb4ZjwTh"
+support_server_id: int = 1365492631974707210
 vital_id: int = 1365339553392623658
 
 annoying_users: list = [
@@ -18,7 +18,31 @@ vital_skids: list = [
     None # I'll update this once someone tries to skid vital.
 ]
 
+class Authorization:
+    """
+    Vital's API authorization
+    """
+
+    class Spotify:
+        """
+        Spotify API credentials
+        """
+        
+        client_id: str = ""
+        client_secret: str = ""
+
+    class LastFM:
+        """
+        LastFM API credentials
+        """
+        
+        api_key: str = "4935b4f13b981e0ee7bf8887a093d262"
+        client_secret: str = "552324aea6278ab4292ffb9ef819bb9d"
+
 class Database:
+    """
+    Vital's Database
+    """
 
     user: str = "postgres"
     password: str = "xv-!vxfear?"
@@ -27,6 +51,9 @@ class Database:
     port: int = 5432
 
 class Color:
+    """
+    Vital's Colour Pallette
+    """
 
     default: int = 0x36363b
     info: int = 0xFFFFFF
@@ -36,38 +63,93 @@ class Color:
     cooldown: int = 0x5bc4f0
 
 class Emote:
+    """
+    Vital's Standard Emotes
+    """
 
-    approve: str = ""
-    deny: str = ""
+    approve: str = "<:approve:1365494163373822072>"
+    deny: str = "<:deny:1365494161163423774>"
     warn: str = ""
     loading: str = ""
-    cooldown: str = ""
+    cooldown: str = "<:cooldown:1365494162266259579>"
     search: str = "🔎"
+    remove: str = "<:remove:1365494158646706247>"
+    add: str = "<:add:1365494195178967180>"
+
+    class Interface:
+        """
+        Vital's Interface Emotes
+        """
+
+        lock: str = "<:lock:1365494045584916711>"
+        unlock: str = "<:unlock:1365494042716143647>"
+        reveal: str = "<:reveal:1365494044360179753>"
+        information: str = "<:information:1365494046566645852>"
+        increase: str = "<:increase:1365494048114212914>"
+        decrease: str = "<:decrease:1365494051662467233>"
+        ghost: str = "<:ghost:1365494049208795136>"
+        disconnect: str = "<:disconnect:1365494050555166840>"
+        activity: str = "<:activity:1365494054766510110>"
+        claim: str = "<:claim:1365494083614933103>"
+        warn: str = "<:warn:1365494154729095278>"
 
     class Music:
+        """
+        Vital's Music Emotes
+        """
 
-        resume: str = "<:play:1365393012003438602>"
-        pause: str = "<:pause:1365393015392309449>"
-        next: str = "<:nexttrack:1365393014100459610>"
-        previous: str = "<:lasttrack:1365393016423976960>"
+        resume: str = "<:play:1365493775149043834>"
+        pause: str = "<:pause:1365493777669689406>"
+        next: str = "<:next_track:1365493776474177636>"
+        previous: str = "<:previous_track:1365493778797957261>"
         queue: str = "📀"
         playing: str = "💿"
         headphones: str = "🎧"
         note: str = "🎵"
+        spotify: str = "<:spotify:1365494155945447495>"
+        lastfm: str = "<:lastfm:1365494159829635236>"
+        shazam: str = "<:shazam:1365494157283430410>"
 
     class System:
+        """
+        Vital's System Emotes
+        """
 
-        ram: str = "<:RAM:1365393061039046736>"
-        motherboard: str = "<:MOTHERBOARD:1365393022933532732>"
-        ssd: str = "<:DISK:1365393017502171207>"
-        terminal: str = "<:CMD:1365393021465792593>"
-        network: str = "<:NETWORK:1365393018609209436>"
-        node: str = "<:NODE:1365393020136198265>"
+        ram: str = "<:ram:1365493891759083582>"
+        motherboard: str = "<:motherboard:1365493889611595776>"
+        ssd: str = "<:773290639990718504:1365493883508752445>"
+        terminal: str = "<:terminal:1365493888458162208>"
+        network: str = "<:network:1365493884700065923>"
+        node: str = "<:node:1365493886256021598>"
         read: str = "💾"
         write: str = "💽"
 
     class Paginator:
-        previous: str = "<:previous:1365393026507210782>"
-        next: str = "<:next:1365393103011315772>"
-        cancel: str = "<:cancel:1365393033750777907>"
-        navigate: str = "<:navigate:1365393030978342956>"
+        """
+        Vital's Paginator Emotes
+        """
+
+        previous: str = "<:previous:1365493987900784742>"
+        next: str = "<:next:1365493989171531938>"
+        cancel: str = "<:cancel:1365493991587577856>"
+        navigate: str = "<:navigate:1365493990337679380>"
+
+    class Badges:
+        """
+        Vital's Profile Badges
+        """
+
+        verified_bot_developer: str = "<:verified_bot_developer:1365494167085776926>"
+        staff: str = "<:staff:1365494264213278741>"
+        partner: str = "<:partner:1365494265249136722>"
+        nitro: str = "<:nitro:1365494267421786222>"
+        hypesquad_bravery: str = "<:hypesquad_bravery:1365494268978008144>"
+        hypesquad_balance: str = "<:hypesquad_balance:1365494270475243550>"
+        hypesquad_brilliance: str = "<:hypesquad_brilliance:1365494350112489472>"
+        hypesquad: str = "<:hypesquad:1365494277735583865>"
+        early_supporter: str = ":early_supporter:1365494279199391826>"
+        discord_certified_moderator: str = "<:discord_certified_moderator:1365494280625590384>"
+        bug_hunter_level_2: str = "<:bug_hunter_level_2:1365494281904853052>"
+        bug_hunter: str = "<:bug_hunter:1365494283058282536>"
+        boost: str = "<:boost:1365494284333088778>"
+        active_developer: str = "<:active_developer:1365494285507629056>"

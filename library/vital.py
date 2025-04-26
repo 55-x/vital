@@ -31,6 +31,7 @@ from discord.utils import utcnow, as_chunks, setup_logging
 from library import config
 
 from library.utilities.context import VitalContext
+from library.tools import plural, human_join, tuuid
 
 setup_logging()
 
@@ -196,3 +197,151 @@ class VitalSuper(AutoShardedBot):
 
         else:
             await self.process_commands(message)
+
+    async def on_command_error(self, ctx: Context, error: Exception) -> Message:
+        ignored = (
+            commands.CommandNotFound,
+            commands.NotOwner,
+            commands.CheckFailure,
+            commands.DisabledCommand,
+            commands.UserInputError,
+        )
+        if type(error) in ignored:
+            return
+
+        elif isinstance(error, commands.MissingRequiredArgument):
+            return await ctx.send_help()
+
+        elif isinstance(error, commands.MissingPermissions):
+            return await ctx.warn(
+                f"You're **missing** {plural(error.missing_permissions, number=False):permission}: "
+                + ", ".join(
+                    [f"`{permission}`" for permission in error.missing_permissions]
+                )
+            )
+
+        elif isinstance(error, commands.CommandOnCooldown):
+            return await ctx.send(
+                embed=Embed(
+                    colour=config.Color.cooldown,
+                    description=f"{config.Emote.cooldown} Please wait **{error.retry_after:.2f} seconds** before using this command again"
+                ),
+                delete_after=int(f"{error.retry_after:.2f}"),
+            )
+
+        elif isinstance(error, commands.MaxConcurrencyReached):
+            pass
+
+        elif isinstance(error, commands.BadArgument):
+            return await ctx.warn(error)
+
+        elif isinstance(error, commands.BadUnionArgument):
+            if error.converters == (Member, User):
+                return await ctx.warn(
+                    "I was unable to find that **member** or the **ID** is invalid"
+                )
+
+            elif error.converters == (discord.Guild, discord.Invite):
+                return await ctx.warn("Invalid **invite code** given")
+
+            else:
+                return await ctx.warn(
+                    f"Could not convert **{error.param.name}** into "
+                    + human_join(
+                        [f"`{converter.__name__}`" for converter in error.converters]
+                    )
+                )
+
+        elif isinstance(error, commands.MemberNotFound):
+            return await ctx.warn(
+                "I was unable to find that **member** or the **ID** is invalid"
+            )
+
+        elif isinstance(error, commands.UserNotFound):
+            return await ctx.warn(
+                "I was unable to find that **user** or the **ID** is invalid"
+            )
+
+        elif isinstance(error, commands.RoleNotFound):
+            return await ctx.warn(
+                f"I was unable to find a role with the name: **{error.argument}**"
+            )
+
+        elif isinstance(error, commands.ChannelNotFound):
+            return await ctx.warn(
+                f"I was unable to find a channel with the name: **{error.argument}**"
+            )
+
+        elif isinstance(error, commands.GuildNotFound):
+            if error.argument.isdigit():
+                return await ctx.warn(
+                    f"I do not **share a server** with the ID `{error.argument}`"
+                )
+            else:
+                return await ctx.warn(
+                    f"I do not **share a server** with the name `{error.argument}`"
+                )
+
+        elif isinstance(error, commands.BadInviteArgument):
+            return await ctx.warn("Invalid **invite code** given")
+
+        elif isinstance(error, commands.CommandInvokeError):
+            if isinstance(error.original, HTTPException):
+                if error.original.code == 50035:
+                    return await ctx.warn(
+                        "**Invalid code**" f"```\n{error.original}```"
+                    )
+
+                elif error.original.code == 50013:
+                    return await ctx.warn("I'm missing necessary **permissions**!")
+
+                elif error.original.code == 60003:
+                    return await ctx.warn(
+                        f"**{self.application.owner}** doesn't have **2FA** enabled!"
+                    )
+
+            elif isinstance(error.original, aiohttp.ClientConnectorError):
+                return await ctx.warn("**API** no longer exists")
+
+            elif isinstance(error.original, aiohttp.ClientResponseError):
+                if error.original.status == 522:
+                    return await ctx.warn(
+                        "**Timed out** while requesting data - probably the API's fault"
+                    )
+                else:
+                    return await ctx.warn(
+                        f"**API** returned a `{error.original.status}` - try again later"
+                    )
+
+            elif isinstance(error.original, aiohttp.ContentTypeError):
+                return await ctx.warn(
+                    "**API** returned an error for that request - try again later"
+                )
+
+        if "*" in str(error) or "`" in str(error):
+            return await ctx.warn(str(error))
+
+        else:
+            error_code = tuuid()
+            await self.db.execute(
+                """
+                INSERT INTO traceback (
+                    command,
+                    error_code,
+                    error_message,
+                    guild_id,
+                    channel_id,
+                    user_id
+                ) VALUES ($1, $2, $3, $4, $5, $6)
+                """,
+                ctx.command.qualified_name,
+                error_code,
+                str(error),
+                ctx.guild.id,
+                ctx.channel.id,
+                ctx.author.id,
+            )
+            return await ctx.warn(
+                f"Error occurred while performing command **{ctx.command.qualified_name}**. Use this error code `{error_code}` to report to the"
+                f" developers in the [support server]({config.support_server})"
+            )

@@ -17,6 +17,21 @@ class Information(Cog, name="Information"):
     ) -> None:
         self.bot: VitalSuper = bot
 
+    @command(
+        name='emotes'
+    )
+    async def emotes(self, ctx: VitalContext):
+        """
+        Get the list of emotes in a server.
+        """
+
+        emotes = []
+
+        for emoji in ctx.guild.emojis:
+            emotes.append(f"\{emoji}")
+        
+        await ctx.send("\n".join(emotes))
+
     @hybrid_command(
         name='vitalinfo',
         aliases=['botinfo', 'system']
@@ -39,14 +54,26 @@ class Information(Cog, name="Information"):
             inline=False
         )
 
-        total_disk = psutil.disk_usage('/').total / (1024 ** 3)  # Convert to GB
-        used_disk = psutil.Process(os.getpid()).memory_info().rss / (1024 * 1024 * 1024)  # Convert bytes to GB
+        total_disk = psutil.disk_usage('/').total / (1024 ** 3)
+        used_disk = psutil.Process(os.getpid()).memory_info().rss / (1024 * 1024 * 1024)
+        total_ram = psutil.virtual_memory().total / (1024 ** 3)
+        ram_usage = psutil.Process(os.getpid()).memory_info().rss / (1024 ** 3)
         
         embed.add_field(
             name='Usage',
             value=(
-            f"**Network**: `10GB`\n"
-            f"**Disk**: `{used_disk:.1f}GB / {total_disk:.1f}GB`"
+            f"{config.Emote.System.network} **Network**: `10GB`\n"
+            f"{config.Emote.System.ssd} **Disk**: `{used_disk:.1f}GB / {total_disk:.1f}GB`\n"
+            f"{config.Emote.System.ram} **RAM**: `{ram_usage:.1f}GB / {total_ram:.1f}GB`"
+            ),
+            inline=True
+        )
+
+        embed.add_field(
+            name='',
+            value=(
+                f"{config.Emote.System.node} **Shards**: `{self.bot.shard_count:,}`\n"
+                f"{config.Emote.System.motherboard} ****: ``"
             )
         )
 
