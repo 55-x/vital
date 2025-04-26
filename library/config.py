@@ -1,3 +1,12 @@
+"""
+Vital
+© 2025–present 440c
+Licensed under the Eclipse Public License v2.0.
+Distributed on an "AS IS" basis, without warranties or conditions of any kind.
+Full license: https://www.eclipse.org/legal/epl-2.0/
+"""
+
+
 token: str = "MTM2NTMzOTU1MzM5MjYyMzY1OA.GWc3LO.bbNdAWuTruB7KTdjamQBn3Cs9pbBaOhiBaE3XE"
 owner_ids = [110267825616084992] # network's id
 shard_count = 1
