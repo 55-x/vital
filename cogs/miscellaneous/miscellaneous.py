@@ -113,3 +113,96 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 description=f"{config.Emote.System.network} **Vital's** latency: `{int(self.bot.latency * 1000)}ms` (edit: `{finished:.2f}ms`)"
             )
         )
+    
+    @group(
+        name="prefix",
+        invoke_without_command=True,
+    )
+    async def prefix(self, ctx: VitalContext) -> discord.Message:
+        """
+        View guild prefix
+        """
+
+        permissions = ctx.author.guild_permissions
+        if not permissions.manage_guild:
+            return await ctx.warn("You don't have the permission: `manage_guild`.")
+
+        prefix = (
+            await self.bot.db.fetchval(
+                """
+            SELECT prefix FROM config
+            WHERE guild_id = $1
+            """,
+                ctx.guild.id,
+            )
+            or config.prefix
+        )
+        if prefix == "disabled":
+            return await ctx.warn(
+                f"Your guild doesn't have a **prefix set!** Set it using `@{self.bot.user} prefix add (prefix)`"
+            )
+
+        return await ctx.neutral(f"Guild Prefix: `{prefix}`")
+
+    @prefix.command(
+        name="remove",
+        aliases=[
+            "delete",
+            "del",
+            "clear",
+        ],
+    )
+    @commands.has_permissions(manage_guild=True)
+    async def prefix_remove(self, ctx: VitalContext) -> discord.Message:
+        """
+        Remove command prefix for guild
+        """
+
+        await self.bot.db.execute(
+            """
+            UPDATE config SET
+                prefix = $2
+            WHERE guild_id = $1
+            """,
+            ctx.guild.id,
+            "disabled",
+        )
+
+        return await ctx.approve(
+            f"Your guild's prefix has been **removed**. You can set a **new prefix** using `@{self.bot.user} prefix add (prefix)`"
+        )
+
+    @prefix.command(
+        name="set",
+        usage="(prefix)",
+        example="!",
+        aliases=["add"],
+    )
+    @commands.has_permissions(manage_guild=True)
+    async def prefix_set(self, ctx: VitalContext, prefix: str) -> discord.Message:
+        """
+        Set command prefix for guild
+        """
+
+        if len(prefix) > 10:
+            return await ctx.warn(
+                "Your **prefix** cannot be longer than **10 characters**!"
+            )
+
+        await self.bot.db.execute(
+            """
+            INSERT INTO config (
+                guild_id,
+                prefix
+            ) VALUES ($1, $2)
+            ON CONFLICT (guild_id)
+            DO UPDATE SET
+                prefix = EXCLUDED.prefix;
+            """,
+            ctx.guild.id,
+            prefix.lower(),
+        )
+
+        return await ctx.approve(
+            f"{'Set' if prefix == config.prefix else 'Replaced'} your current guild's prefix to `{prefix.lower()}`"
+        )
