@@ -4,7 +4,7 @@ import psutil
 import asyncio
 
 from discord.ext import commands
-from discord.ext.commands import Cog, command, group, hybrid_command, hybrid_group, cooldown, BucketType
+from discord.ext.commands import Cog, command, group, hybrid_command, hybrid_group, cooldown, BucketType, has_permissions
 from time import time
 
 
@@ -178,7 +178,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         example="!",
         aliases=["add"],
     )
-    @commands.has_permissions(manage_guild=True)
+    @has_permissions(manage_guild=True)
     async def prefix_set(self, ctx: VitalContext, prefix: str) -> discord.Message:
         """
         Set command prefix for guild
