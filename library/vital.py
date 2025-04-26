@@ -51,7 +51,7 @@ class VitalSuper(AutoShardedBot):
             ),
             activity=Activity(
                 type=ActivityType.competing,
-                name=f":#",
+                name=f",help",
             ),
             help_command=None,
             owner_ids=config.owner_ids,

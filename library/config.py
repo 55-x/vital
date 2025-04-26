@@ -69,7 +69,7 @@ class Emote:
 
     approve: str = "<:approve:1365494163373822072>"
     deny: str = "<:deny:1365494161163423774>"
-    warn: str = ""
+    warn: str = "<:warn:1365494154729095278>"
     loading: str = ""
     cooldown: str = "<:cooldown:1365494162266259579>"
     search: str = "🔎"

@@ -182,7 +182,7 @@ class VitalContext(commands.Context):
             embed.color = (
                 self.author.color
                 if self.author.color != discord.Colour.default() and embed.title
-                else config.Color.info
+                else config.Color.default
             )
 
         if embed.title:

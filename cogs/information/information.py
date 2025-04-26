@@ -3,7 +3,7 @@ import os
 import psutil
 
 from discord.ext import commands
-from discord.ext.commands import Cog, command, group, hybrid_command, hybrid_group
+from discord.ext.commands import Cog, command, group, hybrid_command, hybrid_group, cooldown, BucketType
 
 from library.vital import VitalSuper
 from library.utilities.context import VitalContext
@@ -18,72 +18,140 @@ class Information(Cog, name="Information"):
         self.bot: VitalSuper = bot
 
     @command(
-        name='emotes'
+        name="avatar",
+        usage="<member>",
+        example="@network",
+        aliases=[
+            "av",
+            "avi",
+            "pfp",
+        ],
+        information={
+            "note": "User ID available"
+        },
     )
-    async def emotes(self, ctx: VitalContext):
+    @cooldown(1, 2.5, BucketType.user)
+    async def avatar(self, ctx: VitalContext, member: discord.Member = None) -> discord.Message:
         """
-        Get the list of emotes in a server.
+        View the avatar of a member or yourself.
         """
 
-        emotes = []
-
-        for emoji in ctx.guild.emojis:
-            emotes.append(f"\{emoji}")
+        member = member or ctx.author
         
-        await ctx.send("\n".join(emotes))
-
-    @hybrid_command(
-        name='vitalinfo',
-        aliases=['botinfo', 'system']
+        return await ctx.send(
+            embed=discord.Embed(
+                url=member.avatar or member.default_avatar,
+                title=f"{member.name}'s avatar",
+            ).set_image(
+                url=member.avatar or member.default_avatar
+            )
+        )
+    
+    @command(
+        name="serveravatar",
+        usage="<member>",
+        example="@ozu",
+        aliases=[
+            "sav",
+            "savi",
+            "spfp",
+            "serverav",
+            "gav",
+            "guildav",
+        ],
+        information={"note": "User ID available"},
     )
-    async def vitalinfo(self, ctx: VitalContext):
+    @cooldown(1, 2.5, BucketType.user)
+    async def serveravatar(self, ctx: VitalContext, *, member: discord.Member = None) -> discord.Message:
         """
-        View information about vital.
+        Get the server avatar of a member or yourself.
         """
 
-        embed = discord.Embed(
-            title="Information",
-            description="Manage your community with vital.",
-            colour=config.Color.default,
-            url=config.support_server
-        )
+        member = member or ctx.author
+        if not member.guild_avatar:
+            return await ctx.warn(
+                "You don't have a **server avatar** set!"
+                if member == ctx.author
+                else f"**{member}** doesn't have a **server avatar** set!"
+            )
 
-        embed.add_field(
-            name="Uptime",
-            value=f"{self.bot.uptime}",
-            inline=False
+        return await ctx.send(
+            embed=discord.Embed(
+                url=member.guild_avatar,
+                title=f"{member.name}'s server avatar",
+            ).set_image(url=member.guild_avatar)
         )
+    
+    @command(
+        name="banner",
+        usage="<member/user>",
+        example="@network",
+        aliases=[
+            "bnr"
+        ],
+        information={
+            "note": "User ID available"
+        },
+    )
+    @cooldown(1, 2.5, BucketType.user)
+    async def banner(self, ctx: VitalContext, user: discord.Member | discord.User = None) -> discord.Message:
+        """
+        View the banner of a member or yourself.
+        """
 
-        total_disk = psutil.disk_usage('/').total / (1024 ** 3)
-        used_disk = psutil.Process(os.getpid()).memory_info().rss / (1024 * 1024 * 1024)
-        total_ram = psutil.virtual_memory().total / (1024 ** 3)
-        ram_usage = psutil.Process(os.getpid()).memory_info().rss / (1024 ** 3)
-        
-        embed.add_field(
-            name='Usage',
-            value=(
-            f"{config.Emote.System.network} **Network**: `10GB`\n"
-            f"{config.Emote.System.ssd} **Disk**: `{used_disk:.1f}GB / {total_disk:.1f}GB`\n"
-            f"{config.Emote.System.ram} **RAM**: `{ram_usage:.1f}GB / {total_ram:.1f}GB`"
-            ),
-            inline=True
-        )
-
-        embed.add_field(
-            name='',
-            value=(
-                f"{config.Emote.System.node} **Shards**: `{self.bot.shard_count:,}`\n"
-                f"{config.Emote.System.motherboard} ****: ``"
+        user = user or ctx.author
+        user = await self.bot.fetch_user(user.id)
+        if not user: # This is for debugging purposes.
+            return await ctx.warn(
+                f"Unable to find the user: `{user}`"
+            )
+        else:
+            if not user.banner:
+                return await ctx.warn(
+                    "You don't have a **banner** set!"
+                    if user == ctx.author
+                    else f"**{user.name}** doesn't have a **banner** set!"
+                )
+            
+        await ctx.send(
+            embed=discord.Embed(
+                title=f"{user.name}'s banner",
+                url=user.banner.url
+            ).set_image(
+                url=user.banner.url
             )
         )
 
-        embed.set_author(
-            name=self.bot.user.display_name,
-            icon_url=self.bot.user.display_avatar
-        )
+    @command(
+        name='membercount',
+        aliases=['mc'],
+    )
+    @cooldown(1, 2.5, BucketType.user)
+    async def membercount(self, ctx: VitalContext):
+        """
+        View the member count of the server
+        """
 
-        embed.set_footer(
-            text=f"vital 2025"
+        bots = sum(1 for member in ctx.guild.members if member.bot)
+        humans = sum(1 for member in ctx.guild.members if not member.bot)
+
+        embed = discord.Embed(
+            color=config.Color.default,
+        ).add_field(
+            name="Users",
+            value=f"{len(ctx.guild.members):,}",
+            inline=True
+        ).add_field(
+            name="Humans",
+            value=f"{humans:,}",
+            inline=True
+        ).add_field(
+            name="Bots",
+            value=f"{bots:,}",
+            inline=True
+        ).set_author(
+            name=f"{ctx.guild.name}'s statistics",
+            icon_url=ctx.guild.icon
         )
 
         await ctx.send(embed=embed)
