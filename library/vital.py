@@ -35,7 +35,6 @@ from library.tools import plural, human_join, tuuid
 
 setup_logging()
 
-
 class VitalSuper(AutoShardedBot):
     def __init__(self):
         super().__init__(
