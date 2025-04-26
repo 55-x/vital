@@ -17,9 +17,7 @@ from library import config
 from library.vital import VitalSuper
 from library.utilities.context import VitalContext
 from library.tools import shorten, human_timedelta, format_duration
-from library.tools import DISCORD_FILE, BITRATE, IMAGE_URL, URL, PERCENTAGE, Position, Percentage
-
-
+from library.tools import Position, Percentage
 
 # Vital's Music Node
 class VitalPlayer(Player):
@@ -71,26 +69,39 @@ class VitalPlayer(Player):
         if self.loop == "queue":
             await self.queue.put(self.track)
 
+        channel = self.guild.get_channel(self.invoke_id)
+
+        message = await channel.send(
+            embed=Embed(
+                description=(
+                    f"{config.Emote.search} Searching for the track..."
+                )
+            )
+        )
+
         await self.play(self.track)
         if (
             text_channel := self.guild.get_channel(self.invoke_id)
         ) and self.loop != "track":
             
             if self.track.track_type.value == "spotify":
-                emote = config.Emote.MusicProvider.spotify
+                emote = config.Emote.Music.spotify
             elif self.track.track_type.value == "apple_music":
-                emote = config.Emote.MusicProvider.apple
+                emote = config.Emote.Music.apple
             elif self.track.track_type.value == "soundcloud":
-                emote = config.Emote.MusicProvider.soundcloud
+                emote = config.Emote.Music.soundcloud
             elif self.track.track_type.value == "youtube":
-                emote = config.Emote.MusicProvider.youtube
+                emote = config.Emote.Music.youtube
             else:
                 emote = "🎵"
         
-            await text_channel.neutral(
-                f"Now playing [**{self.track.title}**]({self.track.uri}) in {self.channel.mention} [{self.track.requester.mention}]",
-                color=config.Color.default,
-                emoji=emote,
+            await message.edit(
+                embed=Embed(
+                    colour=config.Color.default,
+                    description=(
+                        f"{emote} Now playing [**{self.track.title}**]({self.track.uri}) in {self.channel.mention} [{self.track.requester.mention}]"
+                    )
+                )
             )
 
     # Skip a track and play the next one in queue.
@@ -110,19 +121,15 @@ class Music(Cog):
     # https://lavalink.darrennathanael.com/
 
     async def cog_load(self) -> None:
-        if not hasattr(self.bot, "node") and hasattr(config, "Lavalink"):
-            try:
-                self.bot.node = await NodePool().create_node(
-                    bot=self.bot,
-                    identifier="vital",
-                    host="lava-v3.ajieblogs.eu.org",
-                    password="https://dsc.gg/ajidevserver",
-                    port=80,
-                    secure=False
-                )
-            except:
-                print("Unable to connect to external node.")
-                return
+        if not hasattr(self.bot, "node"):
+            self.bot.node = await NodePool().create_node(
+                bot=self.bot,
+                identifier="vital",
+                host="lava-v4.ajieblogs.eu.org",
+                password="https://dsc.gg/ajidevserver",
+                port=80,
+                secure=False
+            )
 
     @Cog.listener()
     async def on_pomice_track_end(
@@ -296,7 +303,7 @@ class Music(Cog):
                 if track.track_type.value == "spotify":
                     emote = config.Emote.Music.spotify
                 elif track.track_type.value == "apple_music":
-                    emote = config.Emote.Music.apple
+                    emote = config.Emote.Music.apple_music
                 elif track.track_type.value == "soundcloud":
                     emote = config.Emote.Music.soundcloud
                 elif track.track_type.value == "youtube":

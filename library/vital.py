@@ -18,6 +18,7 @@ import asyncpg
 import pathlib
 import shutil
 import json
+import pomice
 
 from discord import (
     Intents,
@@ -36,11 +37,13 @@ from discord import (
 from discord.ext import commands
 from discord.ext.commands import AutoShardedBot, Context, Command, Group, when_mentioned, when_mentioned_or
 from discord.utils import utcnow, as_chunks, setup_logging
+from pomice import Node
 
 from library import config
 
 from library.utilities.context import VitalContext
 from library.tools import plural, human_join, tuuid
+from library import load_patches
 
 setup_logging()
 
@@ -71,6 +74,7 @@ class VitalSuper(AutoShardedBot):
         self.ready: bool = False
         self.uptime: datetime.datetime = utcnow()
         self.db: asyncpg.Pool
+        self.node: Node
         self.run()
 
     def run(self):
@@ -118,6 +122,9 @@ class VitalSuper(AutoShardedBot):
                 if dir_name == '__pycache__':
                     full_path = os.path.join(root, dir_name)
                     shutil.rmtree(full_path)
+
+        # Load backend-configuration files.
+        load_patches()
 
     async def create_pool(self) -> None:
 
