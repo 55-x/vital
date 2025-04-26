@@ -1,0 +1,640 @@
+import random
+import asyncio 
+from asyncio import Queue, TimeoutError
+from datetime import datetime, timedelta
+from time import time
+from typing import Literal
+
+from async_timeout import timeout
+from discord import Attachment, Embed, Member, Message, VoiceState
+from discord.ext.commands import Cog, CommandError, command, Converter, BucketType, cooldown
+from pomice import NodePool, NoNodesAvailable, Player, Playlist, Track, Filters, Equalizer, Filter, LowPass, Vibrato
+from pomice.utils import Ping
+from discord.utils import utcnow, format_dt
+
+from library import config
+
+from library.vital import VitalSuper
+from library.utilities.context import VitalContext
+from library.tools import shorten, human_timedelta, format_duration
+from library.tools import DISCORD_FILE, BITRATE, IMAGE_URL, URL, PERCENTAGE, Position, Percentage
+
+
+
+# Vital's Music Node
+class VitalPlayer(Player):
+    def __init__(
+            self,
+            *args,
+            **kwargs
+        ) -> None:
+        super().__init__(*args, **kwargs)
+        self.queue: Queue = Queue()
+        self.track: Track = None
+        self.loop: Literal["track", "queue", False] = False
+        self.waiting: bool = False
+        self.invoke_id: int = None
+
+    # Insert a track into queue if true else false.
+    async def insert(self, track: Track, bump: bool = False) -> Track:
+        if bump:
+            queue = self.queue._queue
+            queue.insert(0, track)
+        else:
+            await self.queue.put(track)
+
+        return track
+
+    # Play the next track that is waiting in queue.
+    async def next(self) -> Track:
+        if self.is_playing or self.waiting:
+            return
+
+        self.waiting = True
+        if self.loop == "track" and self.track:
+            pass
+
+        else:
+            try:
+                async with timeout(180):
+                    self.track = await self.queue.get()
+            except TimeoutError:
+                if text_channel := self.guild.get_channel(self.invoke_id):
+                    await text_channel.neutral(
+                        f"vital has left {self.channel.mention} due to **3 minutes** of inactivity.",
+                        color=config.Color.warn,
+                    )
+                return await self.destroy()
+
+        self.waiting = False
+
+        if self.loop == "queue":
+            await self.queue.put(self.track)
+
+        await self.play(self.track)
+        if (
+            text_channel := self.guild.get_channel(self.invoke_id)
+        ) and self.loop != "track":
+            
+            if self.track.track_type.value == "spotify":
+                emote = config.Emote.MusicProvider.spotify
+            elif self.track.track_type.value == "apple_music":
+                emote = config.Emote.MusicProvider.apple
+            elif self.track.track_type.value == "soundcloud":
+                emote = config.Emote.MusicProvider.soundcloud
+            elif self.track.track_type.value == "youtube":
+                emote = config.Emote.MusicProvider.youtube
+            else:
+                emote = "🎵"
+        
+            await text_channel.neutral(
+                f"Now playing [**{self.track.title}**]({self.track.uri}) in {self.channel.mention} [{self.track.requester.mention}]",
+                color=config.Color.default,
+                emoji=emote,
+            )
+
+    # Skip a track and play the next one in queue.
+    # This will fall back to no other tracks in queue.
+    # Use the disconnect command or queue another track.
+    async def skip(self) -> Track:
+        if self.is_paused:
+            await self.set_pause(False)
+
+        return await self.stop()
+
+
+class Music(Cog):
+    def __init__(self, bot: VitalSuper) -> None:
+        self.bot: VitalSuper = bot
+
+    # https://lavalink.darrennathanael.com/
+
+    async def cog_load(self) -> None:
+        if not hasattr(self.bot, "node") and hasattr(config, "Lavalink"):
+            try:
+                self.bot.node = await NodePool().create_node(
+                    bot=self.bot,
+                    identifier="vital",
+                    host="lava-v3.ajieblogs.eu.org",
+                    password="https://dsc.gg/ajidevserver",
+                    port=80,
+                    secure=False
+                )
+            except:
+                print("Unable to connect to external node.")
+                return
+
+    @Cog.listener()
+    async def on_pomice_track_end(
+        self,
+        player: VitalPlayer,
+        track: Track,
+        reason: str,
+    ) -> None:
+        await player.next()
+
+    @Cog.listener()
+    async def on_voice_state_update(
+        self, member: Member, before: VoiceState, after: VoiceState
+    ) -> None:
+        if not member.id == self.bot.user.id:
+            return
+
+        if not hasattr(self.bot, "node") or not (
+            player := self.bot.node.get_player(member.guild.id)
+        ):
+            return
+
+        if not after.channel:
+            await player.destroy()
+
+    # get the current player
+    async def get_player(self, ctx: VitalContext, *, connect: bool = False) -> VitalPlayer:
+        if not hasattr(self.bot, "node"):
+            raise CommandError(
+                "The **connection** to the **node** hasn't been established!"
+            )
+
+        if not (voice := ctx.author.voice):
+            raise CommandError("You're not connected to a **voice channel**!")
+
+        elif (bot_voice := ctx.guild.me.voice) and (
+            voice.channel.id != bot_voice.channel.id
+        ):
+            raise CommandError("You're not connected to my **voice channel**!")
+
+        if not ctx.guild.me.voice or not (
+            player := self.bot.node.get_player(ctx.guild.id)
+        ):
+            if not connect:
+                raise CommandError("I'm not connected to a **voice channel**!")
+            else:
+                try:
+                    await ctx.author.voice.channel.connect(
+                        cls=VitalPlayer, self_deaf=True
+                    )
+                except NoNodesAvailable:
+                    raise CommandError(
+                        "The **connection** to the **node** hasn't been established!"
+                    )
+
+                player = self.bot.node.get_player(ctx.guild.id)
+                player.invoke_id = ctx.channel.id
+                await player.set_volume(65)
+
+        return player
+
+
+    # Removed deprecaited command: timeleft (just added the time into the currently playing)
+    @command(
+        name="current",
+        aliases=['playing']
+        )
+    @cooldown(1, 2.5, BucketType.user)
+    async def current(self, ctx: VitalContext) -> Message:
+        """
+        View the current track
+        """
+
+        player: VitalPlayer = await self.get_player(ctx)
+
+        if not player.current:
+            return await ctx.warn("There isn't a track **currently** playing.")
+        
+        if player.current.track_type.value == "spotify":
+            emote = config.Emote.Music.spotify
+        elif player.current.track_type.value == "apple_music":
+            emote = config.Emote.Music.apple_music
+        elif player.current.track_type.value == "soundcloud":
+            emote = config.Emote.Music.soundcloud
+        elif player.current.track_type.value == "youtube":
+            emote = config.Emote.Music.youtube
+        else:
+            emote = "🎵" # Returns to default player emote.
+
+        return await ctx.send(
+            embed=Embed(
+            description=f"{emote} Listening to: [**{shorten(player.current.title, 23)}**]({player.current.uri}) "
+                    + (
+                        f"by **[{player.current.author}]({player.current.uri})** "
+                        if player.current.track_type.value == "spotify"
+                        else ""
+                    )
+                    + f"[{player.current.requester.mention}] `{format_duration(player.position)}`/`{format_duration(player.track.length)}`"
+            )       
+        )
+
+    @command(
+        name="play",
+        usage="(query)",
+        example="Pack it up - Ian",
+        aliases=[
+            "queue",
+            "q",
+            "p",
+        ],
+        information={
+            "note": "Attachments Allowed"
+        }
+    )
+    @cooldown(1, 2.5, BucketType.user)
+    async def play(self, ctx: VitalContext, *, query: str | Attachment = None) -> None:
+        """
+        Queue a track using vital.
+        """
+
+        player: VitalPlayer = await self.get_player(ctx, connect=True)
+
+        if not query and ctx.invoked_with in ("queue", "q"):
+            if not (queue := player.queue._queue):
+                return await ctx.send_help()
+
+            tracks = list()
+            if track := player.current:
+
+                if track.track_type.value == "spotify":
+                    emote = config.Emote.Music.spotify
+                elif track.track_type.value == "apple_music":
+                    emote = config.Emote.Music.apple_music
+                elif track.track_type.value == "soundcloud":
+                    emote = config.Emote.Music.soundcloud
+                elif track.track_type.value == "youtube":
+                    emote = config.Emote.Music.youtube
+                else:
+                    emote = "🎵" # Returns to default player emote.
+
+                tracks.append(
+                    f"{emote} Listening to: [**{shorten(player.current.title, 23)}**]({player.current.uri}) "
+                    + (
+                        f"by **[{player.current.author}]({player.current.uri})** "
+                        if player.current.track_type.value == "spotify"
+                        else ""
+                    )
+                    + f"[{player.current.requester.mention}]\n"
+                    + (
+                        (
+                            "**"
+                            + human_timedelta(
+                                utcnow()
+                                - timedelta(
+                                    seconds=(
+                                        int(track.length / 1000)
+                                        - int(player.position / 1000)
+                                    )
+                                ),
+                                suffix=False,
+                            )
+                            + f"** left of this track `{format_duration(player.position)}`/`{format_duration(track.length)}`\n\n"
+                        )
+                        if not track.is_stream
+                        else ""
+                    )
+                )
+
+            for track in queue:
+                
+                if track.track_type.value == "spotify":
+                    emote = config.Emote.Music.spotify
+                elif track.track_type.value == "apple_music":
+                    emote = config.Emote.Music.apple
+                elif track.track_type.value == "soundcloud":
+                    emote = config.Emote.Music.soundcloud
+                elif track.track_type.value == "youtube":
+                    emote = config.Emote.Music.youtube
+                else:
+                    emote = "🎵" # Returns to default player emote.
+                    
+                tracks.append(
+                    f"`{len(tracks)}` {emote} [**{shorten(track.title, 23)}**]({track.uri}) - {track.requester.mention}"
+                )
+
+            return await ctx.paginate(
+                Embed(
+                    title=f"Queue in {player.channel.name}",
+                    description="\n".join(tracks),
+                ),
+                chunk_after=11,
+                entry_difference=1,
+                display_entries=False,
+                text="track queued|tracks queued",
+            )
+
+        elif not query:
+            return await ctx.send_help()
+
+        elif not isinstance(query, str):
+            query = query.url
+
+        try:
+            result: list[Track] | Playlist = await player.get_tracks(
+                query=query, ctx=ctx
+            )
+        except:
+            return await ctx.warn("No **results** were found")
+
+        if not result:
+            return await ctx.warn("No **results** were found")
+
+        if isinstance(result, Playlist):
+            for track in result.tracks:
+                await player.insert(track)
+
+            await ctx.channel.neutral(
+                f"Enqueued **{result.track_count} tracks** from [**{result.name}**]({result.uri}) [{track.requester.mention}]",
+                color=config.Color.default,
+            )
+
+        else:
+            track = result[0]
+            await player.insert(track)
+            if player.is_playing:
+                await ctx.channel.neutral(
+                    f"Enqueued [**{track.title}**]({track.uri}) [{track.requester.mention}]",
+                    color=config.Color.default,
+                )
+
+        if not player.is_playing:
+            await player.next()
+            if player.invoke_id != ctx.channel.id:
+                await ctx.message.add_reaction(config.Emote.approve)
+
+    @command(
+        name="seek",
+        usage="(position)",
+        example=["+30s"],
+        aliases=[
+            "ff",
+            "rw",
+        ],
+    )
+    @cooldown(1, 2.5, BucketType.user)
+    async def seek(self, ctx: VitalContext, position: Position) -> None:
+        """
+        Seek to a specific position of a track.
+        """
+
+        player: VitalPlayer = await self.get_player(ctx)
+
+        if not player.current:
+            return await ctx.warn("There isn't a track **currently** playing.")
+
+        await player.seek(max(0, min(position, player.current.length)))
+        await ctx.message.add_reaction(config.Emote.approve)
+
+    @command(
+        name="skip",
+        aliases=["sk"],
+    )
+    @cooldown(1, 2.5, BucketType.user)
+    async def skip(self, ctx: VitalContext) -> None:
+        """
+        Skip the current track.
+        """
+
+        player: VitalPlayer = await self.get_player(ctx)
+
+        if not player.queue._queue:
+            return await ctx.warn("The **queue** is empty!")
+
+        await player.skip()
+        await ctx.message.add_reaction(config.Emote.Music.next)
+
+    @command(name="pause", aliases=["stop"])
+    @cooldown(1, 2.5, BucketType.user)
+    async def pause(self, ctx: VitalContext) -> None:
+        """
+        Pause the track.
+        """
+
+        player: VitalPlayer = await self.get_player(ctx)
+
+        if player.is_paused:
+            return await ctx.warn("There isn't a track **currently** playing.")
+
+        await player.set_pause(True)
+        await ctx.message.add_reaction("⏸️")
+
+    @command(
+        name="resume",
+        aliases=["unpause"],
+    )
+    @cooldown(1, 2.5, BucketType.user)
+    async def resume(self, ctx: VitalContext) -> None:
+        """
+        Resume the track.
+        """
+
+        player: VitalPlayer = await self.get_player(ctx)
+
+        if not player.is_paused:
+            return await ctx.warn("The **track** isn't paused")
+
+        await player.set_pause(False)
+        await ctx.message.add_reaction("⏯️")
+
+    @command(
+        name="shuffle",
+        aliases=["mix"],
+    )
+    @cooldown(1, 2.5, BucketType.user)
+    async def shuffle(self, ctx: VitalContext) -> None:
+        """
+        Shuffle the music queue.
+        """
+
+        player: VitalPlayer = await self.get_player(ctx)
+
+        if not (queue := player.queue._queue):
+            return await ctx.warn("The **queue** is empty!")
+
+        random.shuffle(queue)
+        await ctx.message.add_reaction("🔀")
+
+    @command(
+        name="movetrack",
+        usage="(track index) (new index)",
+        example=["2 1"],
+    )
+    @cooldown(1, 2.5, BucketType.user)
+    async def move_track(self, ctx: VitalContext, index: int, new_index: int) -> Message:
+        """
+        Move a track in the queue.
+        """
+
+        player: VitalPlayer = await self.get_player(ctx)
+
+        if not (queue := player.queue._queue):
+            return await ctx.warn("The **queue** is empty!")
+
+        if index < 1 or index > len(queue):
+            return await ctx.warn(
+                f"The **index** must be between `1` and `{len(queue)}`"
+            )
+
+        if new_index < 1 or new_index > len(queue):
+            return await ctx.warn(
+                f"The **new index** must be between `1` and `{len(queue)}`"
+            )
+
+        track = queue[index - 1]
+        del queue[index - 1]
+        queue.insert(new_index - 1, track)
+
+        return await ctx.approve(
+            f"Moved [**{track.title}**]({track.uri}) to index `{new_index}`"
+        )
+
+    @command(
+        name="remove",
+        usage="(track index)",
+        example=["2"],
+    )
+    @cooldown(1, 2.5, BucketType.user)
+    async def remove(self, ctx: VitalContext, index: int) -> Message:
+        """
+        Remove a track from the queue.
+        """
+
+        player: VitalPlayer = await self.get_player(ctx)
+
+        if not (queue := player.queue._queue):
+            return await ctx.warn("The **queue** is empty!")
+
+        if index < 1 or index > len(queue):
+            return await ctx.warn(
+                f"The **index** must be between `1` and `{len(queue)}`"
+            )
+
+        track = queue[index - 1]
+        del queue[index - 1]
+
+        return await ctx.approve(
+            f"Removed [**{track.title}**]({track.uri}) from the queue"
+        )
+
+    @command(
+        name="volume",
+        usage="<percentage>",
+        example=["45%"],
+        aliases=[
+            "vol",
+            "v",
+        ],
+    )
+    @cooldown(1, 2.5, BucketType.user)
+    async def volume(self, ctx: VitalContext, volume: Percentage = None) -> Message:
+        """
+        Adjust the track volume
+        """
+
+        player: VitalPlayer = await self.get_player(ctx)
+
+        if not player.is_playing:
+            return await ctx.warn("There isn't a track **currently** playing.")
+
+        elif not volume:
+            return await ctx.neutral(f"Volume: `{player.volume}%`")
+
+        await player.set_volume(volume)
+        await ctx.approve(f"Set the **volume** to `{volume}%`")
+
+    @command(name="clear")
+    @cooldown(1, 2.5, BucketType.user)
+    async def clear(self, ctx: VitalContext) -> None:
+        """
+        Clear the queue.
+        """
+
+        player: VitalPlayer = await self.get_player(ctx)
+
+        if not (queue := player.queue._queue):
+            return await ctx.warn("The **queue** is empty!")
+
+        queue.clear()
+        await ctx.message.add_reaction("🧹")
+
+    @command(name="disconnect", aliases=["dc"])
+    @cooldown(1, 2.5, BucketType.user)
+    async def disconnect(self, ctx: VitalContext) -> None:
+        """
+        Disconnect the player.
+        """
+
+        player: VitalPlayer = await self.get_player(ctx)
+
+        await player.destroy()
+        message = await ctx.send(f"i will miss you {ctx.author.mention}")
+        await ctx.message.add_reaction("👋")
+        await asyncio.sleep(2)
+        await message.delete()
+
+    @command(
+        name='bassboost',
+        aliases=['bb'],
+    )
+    @cooldown(1, 2.5, BucketType.user)
+    async def bassboost(self, ctx: VitalContext) -> None:
+        """
+        Adjust the bassboost filter on the current track.
+        """
+
+        player: VitalPlayer = await self.get_player(ctx)
+
+        if not player.is_playing:
+            return await ctx.warn("There isn't a **track** playing")
+        
+        current_filters = player.filters.get_filters()
+        if Equalizer.boost() in current_filters:
+            return await ctx.warn("The **bassboost** filter is already applied")
+        
+        message = await ctx.send(
+            embed=Embed(
+                description=f"{ctx.author.mention} {config.Emote.loading}: Adjusting the **bassboost** filter...",
+                color=config.Color.default,
+            )
+        )
+
+        player.filters.reset_filters()
+        await player.add_filter(Equalizer.boost())
+
+        await message.edit(
+            embed=Embed(
+                description=f"{ctx.author.mention} {config.Emote.approve}: Adjusted the **bassboost** filter",
+                color=config.Color.approve,
+            )   
+        )
+
+    @command(
+        name='removebassboost',
+        aliases=['rbb'],
+        usage='',
+    )
+    async def remove_bassboost(self, ctx: VitalContext) -> None:
+        """
+        Remove the bassboost filter on the current track.
+        """
+
+        player: VitalPlayer = await self.get_player(ctx)
+
+        if not player.is_playing:
+            return await ctx.warn("There isn't a **track** playing")
+        
+        current_filters = player.filters.get_filters()
+        if Equalizer.boost() in current_filters:
+            return await ctx.warn("The **bassboost** filter is already applied")
+        
+        message = await ctx.send(
+            embed=Embed(
+                description=f"{ctx.author.mention} {config.Emote.loading}: Removing the **bassboost** filter...",
+                color=config.Color.default,
+            )
+        )
+
+        player.filters.reset_filters()
+
+        await message.edit(
+            embed=Embed(
+                description=f"{ctx.author.mention} {config.Emote.approve}: Removed the **bassboost** filter",
+                color=config.Color.approve,
+            )   
+        )

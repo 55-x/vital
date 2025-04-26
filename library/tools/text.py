@@ -12,7 +12,66 @@ from typing import List, Optional, Sequence
 from discord import Color
 from discord.ext.commands import MemberConverter, CommandError, RoleConverter, BadArgument, Converter, Context
 
-from library.tools.variables import colours
+from library.tools.variables import colours, BITRATE, DISCORD_FILE, PERCENTAGE, IMAGE_URL, regions
+
+class Percentage(Converter):
+    async def convert(self, ctx: Context, argument: str) -> int:
+        if argument.isdigit():
+            argument = int(argument)
+
+        elif match := PERCENTAGE.match(argument):
+            argument = int(match.group(1))
+
+        else:
+            argument = 0
+
+        if argument < 0 or argument > 100:
+            raise CommandError("Please **specify** a valid percentage")
+
+        return argument
+
+class Position(Converter):
+    async def convert(self, ctx: Context, argument: str) -> int:
+        argument = argument.lower()
+        player = ctx.voice_client
+        ms: int = 0
+
+        if ctx.invoked_with == "ff" and not argument.startswith("+"):
+            argument = f"+{argument}"
+
+        elif ctx.invoked_with == "rw" and not argument.startswith("-"):
+            argument = f"-{argument}"
+
+        if match := Position.HH_MM_SS.fullmatch(argument):
+            ms += (
+                int(match.group("h")) * 3600000
+                + int(match.group("m")) * 60000
+                + int(match.group("s")) * 1000
+            )
+
+        elif match := Position.MM_SS.fullmatch(argument):
+            ms += int(match.group("m")) * 60000 + int(match.group("s")) * 1000
+
+        elif (match := Position.OFFSET.fullmatch(argument)) and player:
+            ms += player.position + int(match.group("s")) * 1000
+
+        elif match := Position.HUMAN.fullmatch(argument):
+            if m := match.group("m"):
+                if match.group("s") and argument.endswith("m"):
+                    raise CommandError(f"Position `{argument}` is not valid")
+
+                ms += int(m) * 60000
+
+            elif s := match.group("s"):
+                if argument.endswith("m"):
+                    ms += int(s) * 60000
+                else:
+                    ms += int(s) * 1000
+
+        else:
+            raise CommandError(f"Position `{argument}` is not valid")
+
+        return ms
 
 
 class plural:

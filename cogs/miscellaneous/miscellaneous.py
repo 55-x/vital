@@ -69,6 +69,152 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
         await self.bot.process_commands(message)
 
+    @hybrid_command(
+        name="help",
+        usage="<command>",
+        example="lastfm",
+        aliases=["commands", "h"],
+    )
+    @cooldown(1, 2.5, BucketType.user)
+    async def help(self, ctx: VitalContext, *, command: str = None) -> discord.Message:
+        """
+        View command information
+        """
+
+        if not command:
+            embeds = []
+            for command in self.bot.commands:
+                if command.hidden:
+                    continue
+
+                embed = discord.Embed(
+                    color=0x000000,
+                    title=("Group Command: " if isinstance(command, commands.Group) else "Command: ") + command.qualified_name,
+                    description=command.help or "No description provided.",
+                )
+
+                embed.add_field(
+                    name="Aliases",
+                    value=", ".join(command.aliases) if command.aliases else "N/A",
+                    inline=True,
+                )
+                embed.add_field(
+                    name="Parameters",
+                    value=", ".join(command.clean_params) if command.clean_params else "N/A",
+                    inline=True,
+                )
+
+                information = {}
+                if cooldown := command.cooldown:
+                    information["cooldown"] = f"{int(cooldown.per)} seconds"
+
+                if command.qualified_name.startswith("antinuke"):
+                    information["permissions"] = "Server Owner"
+
+                embed.add_field(
+                    name="Information",
+                    value="\n".join(
+                        [getattr(config.Emote, key) + " " + value for key, value in information.items()]
+                    ) if information else "N/A",
+                    inline=True,
+                )
+
+                embed.add_field(
+                    name="Usage",
+                    value=(
+                        f"```\nSyntax: {ctx.prefix}{command.qualified_name} {command.usage or ''}"
+                        + (
+                            f"\nExample: {ctx.prefix}{command.qualified_name} {command.example}"
+                            if command.example else ""
+                        )
+                        + "```"
+                    ),
+                    inline=False,
+                )
+
+                embed.set_footer(
+                    text="Module: " + command.cog_name.lower() if command.cog_name else "N/A",
+                )
+
+                embeds.append(embed)
+
+            return await ctx.paginate(embeds)
+
+        command_obj: commands.Command | commands.Group = self.bot.get_command(command) or self.bot.get_command(command)
+        if not command_obj:
+            return await ctx.warn(f"Command `{command}` does not exist")
+
+        embeds = list()
+        for command in [command_obj] + (
+            list(command_obj.walk_commands())
+            if isinstance(command_obj, commands.Group)
+            else list()
+        ):
+            embed = discord.Embed(
+                title=(
+                    ("Group Command: " if isinstance(command, commands.Group) else "Command: ")
+                    + command.qualified_name
+                ),
+                description=command.help,
+            )
+
+            embed.add_field(
+                name="Aliases",
+                value=(", ".join(command.aliases) if command.aliases else "N/A"),
+                inline=True,
+            )
+            embed.add_field(
+                name="Parameters",
+                value=(
+                    ", ".join(command.clean_params) if command.clean_params else "N/A"
+                ),
+                inline=True,
+            )
+
+            information = {}
+            if cooldown := command.cooldown:
+                information["cooldown"] = f"{int(cooldown.per)} seconds"
+
+            if command.qualified_name.startswith("antinuke"):
+                information["permissions"] = "Server Owner"
+
+            embed.add_field(
+                name="Information",
+                value=(
+                    "\n".join(
+                        [
+                            getattr(config.Emote, key) + " " + value
+                            for key, value in information.items()
+                        ]
+                    )
+                    if information
+                    else "N/A"
+                ),
+                inline=True,
+            )
+
+            embed.add_field(
+                name="Usage",
+                value=(
+                    f"```\nSyntax: {ctx.prefix}{command.qualified_name} {command.usage or ''}"
+                    + (
+                        f"\nExample: {ctx.prefix}{command.qualified_name} {command.example}"
+                        if command.example else ""
+                    )
+                    + "```"
+                ),
+                inline=False,
+            )
+            embed.set_footer(
+                text=(
+                    "Module: " + command.cog_name.lower() if command.cog_name else "N/A"
+                ),
+            )
+
+            embeds.append(embed)
+
+        await ctx.paginate(embeds)
+
     @command(
         name="afk",
         usage="<status>",
@@ -120,6 +266,24 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         return await message.edit(
             embed=discord.Embed(
                 description=f"{config.Emote.System.network} **Vital's** latency: `{int(self.bot.latency * 1000)}ms` (edit: `{finished:.2f}ms`)"
+            )
+        )
+    
+    @command(
+        name="uptime",
+        aliases=["onlinefor"]
+    )
+    @cooldown(1, 2.5, BucketType.user)
+    async def uptime(self, ctx: VitalContext) -> discord.Message:
+        """
+        View vital's uptime.
+        """
+
+        return await ctx.send(
+            embed=discord.Embed(
+                description=(
+                    f"⏰ **vital** has been up for: **{human_timedelta(self.bot.uptime, suffix=False)}**"
+                )
             )
         )
     

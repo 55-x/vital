@@ -118,6 +118,9 @@ class Emote:
         spotify: str = "<:spotify:1365494155945447495>"
         lastfm: str = "<:lastfm:1365494159829635236>"
         shazam: str = "<:shazam:1365494157283430410>"
+        soundcloud: str = ""
+        youtube: str = ""
+        apple_music: str = ""
 
     class System:
         """

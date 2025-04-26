@@ -16,16 +16,12 @@ from discord.ui import Button, View
 
 from library import config
 
-class PaginatorButton(discord.Button):
-    def __init__(
-        self,
-        emoji: str,
-        style: discord.ButtonStyle
-    ) -> None:
+class PaginatorButton(Button):
+    def __init__(self, emoji: str, style: discord.ButtonStyle) -> None:
         super().__init__(
             emoji=emoji,
             style=style,
-            custom_id=emoji
+            custom_id=emoji,
         )
         self.disabled: bool = False
 
@@ -114,6 +110,10 @@ class Paginator(View):
     def add_initial_buttons(self) -> "Paginator":
         for button in (
             PaginatorButton(
+                emoji=config.Emote.Paginator.cancel,
+                style=discord.ButtonStyle.red
+            ),
+            PaginatorButton(
                 emoji=config.Emote.Paginator.previous,
                 style=discord.ButtonStyle.gray
             ),
@@ -124,10 +124,6 @@ class Paginator(View):
             PaginatorButton(
                 emoji=config.Emote.Paginator.navigate,
                 style=discord.ButtonStyle.blurple
-            ),
-            PaginatorButton(
-                emoji=config.Emote.Paginator.cancel,
-                style=discord.ButtonStyle.red
             ),
         ):
             self.add_item(button)

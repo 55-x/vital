@@ -349,6 +349,7 @@ class VitalSuper(AutoShardedBot):
                 ctx.channel.id,
                 ctx.author.id,
             )
+            print(error)
             return await ctx.warn(
                 f"Error occurred while performing command **{ctx.command.qualified_name}**. Use this error code `{error_code}` to report to the"
                 f" developers in the [support server]({config.support_server})"
