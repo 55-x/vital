@@ -11,6 +11,7 @@ from discord.ext.commands import Cog, CommandError, command, Converter, BucketTy
 from pomice import NodePool, NoNodesAvailable, Player, Playlist, Track, Filters, Equalizer, Filter, LowPass, Vibrato
 from pomice.utils import Ping
 from discord.utils import utcnow, format_dt
+from discord.ui import View, Button
 
 from library import config
 
@@ -570,7 +571,7 @@ class Music(Cog):
         player: VitalPlayer = await self.get_player(ctx)
 
         await player.destroy()
-        message = await ctx.send(f"i will miss you {ctx.author.mention}")
+        message = await ctx.send(f"vital misses you alot!")
         await ctx.message.add_reaction("👋")
         await asyncio.sleep(2)
         await message.delete()
@@ -596,7 +597,7 @@ class Music(Cog):
         
         message = await ctx.send(
             embed=Embed(
-                description=f"{ctx.author.mention} {config.Emote.loading}: Adjusting the **bassboost** filter...",
+                description=f"{config.Emote.loading} {ctx.author.mention}: Adjusting the **bassboost** filter...",
                 color=config.Color.default,
             )
         )
@@ -606,7 +607,7 @@ class Music(Cog):
 
         await message.edit(
             embed=Embed(
-                description=f"{ctx.author.mention} {config.Emote.approve}: Adjusted the **bassboost** filter",
+                description=f"{config.Emote.approve} {ctx.author.mention}: Adjusted the **bassboost** filter",
                 color=config.Color.approve,
             )   
         )
@@ -627,12 +628,12 @@ class Music(Cog):
             return await ctx.warn("There isn't a **track** playing")
         
         current_filters = player.filters.get_filters()
-        if Equalizer.boost() in current_filters:
-            return await ctx.warn("The **bassboost** filter is already applied")
+        if Equalizer.boost() not in current_filters:
+            return await ctx.warn("The **bassboost** filter isn't applied.")
         
         message = await ctx.send(
             embed=Embed(
-                description=f"{ctx.author.mention} {config.Emote.loading}: Removing the **bassboost** filter...",
+                description=f"{config.Emote.loading} {ctx.author.mention}: Removing the **bassboost** filter...",
                 color=config.Color.default,
             )
         )
@@ -641,7 +642,7 @@ class Music(Cog):
 
         await message.edit(
             embed=Embed(
-                description=f"{ctx.author.mention} {config.Emote.approve}: Removed the **bassboost** filter",
+                description=f"{config.Emote.approve} {ctx.author.mention}: Removed the **bassboost** filter",
                 color=config.Color.approve,
             )   
         )

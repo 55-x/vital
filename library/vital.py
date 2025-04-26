@@ -241,7 +241,7 @@ class VitalSuper(AutoShardedBot):
                     colour=config.Color.cooldown,
                     description=f"{config.Emote.cooldown} Please wait **{error.retry_after:.2f} seconds** before using this command again"
                 ),
-                delete_after=int(f"{error.retry_after:.2f}"),
+                delete_after=int(f"{error.retry_after}"),
             )
 
         elif isinstance(error, commands.MaxConcurrencyReached):
