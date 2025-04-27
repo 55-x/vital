@@ -72,6 +72,38 @@ class Position(Converter):
             raise CommandError(f"Position `{argument}` is not valid")
 
         return ms
+    
+class Bitrate(Converter):
+    async def convert(self, ctx: Context, argument: str) -> int:
+        if argument.isdigit():
+            argument = int(argument)
+
+        elif match := BITRATE.match(argument):
+            argument = int(match.group(1))
+
+        else:
+            argument = 0
+
+        if argument < 8:
+            raise CommandError("**Bitrate** cannot be less than `8 kbps`!")
+
+        elif argument > int(ctx.guild.bitrate_limit / 1000):
+            raise CommandError(
+                f"`{argument} kbps` cannot be **greater** than `{int(ctx.guild.bitrate_limit / 1000)} kbps`!"
+            )
+
+        return argument
+
+class Region(Converter):
+    async def convert(self, ctx: Context, argument: str) -> int:
+        argument = argument.lower().replace(" ", "-")
+        if not argument in regions:
+            raise CommandError(
+                "**Voice region** must be one of "
+                + human_join([f"`{region}`" for region in regions])
+            )
+
+        return argument
 
 
 class plural:

@@ -844,15 +844,21 @@ class Information(Cog, name="Information"):
             ),
             inline=False,
         )
+
         if isinstance(user, discord.Member):
+
+            # Check if vital is the only one in the voice channel:
+            if voice := user.voice:
+                if self.bot.user in voice.channel.members and len(voice.channel.members) == 2:
+                    additional = f"with {self.bot.user.mention}"
+                elif len(voice.channel.members) == 1:
+                    additional = f"by themselves"
+                else:
+                    f"with {plural(len(voice.channel.members) - 1):other}"
             if voice := user.voice:
                 embed.description += (
                     f"\n**In voice chat:** {voice.channel.mention} "
-                    + (
-                        f"by themselves"
-                        if len(voice.channel.members) == 1
-                        else f"with {plural(len(voice.channel.members) - 1):other}"
-                    )
+                    + additional
                 )
 
             embed.add_field(

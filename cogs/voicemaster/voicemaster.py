@@ -24,45 +24,13 @@ from discord.ext.commands import (
 from discord.utils import format_dt
 from discord.ext import commands
 
-from library.tools import regions, BITRATE, human_join, ratelimiter
+from library.tools import ratelimiter, Bitrate, Region
 from library import config
 from library.vital import VitalSuper
 from library.utilities.context import VitalContext
 from typing import List
 
 from .interface import Interface
-
-class Bitrate(Converter):
-    async def convert(self, ctx: VitalContext, argument: str) -> int:
-        if argument.isdigit():
-            argument = int(argument)
-
-        elif match := BITRATE.match(argument):
-            argument = int(match.group(1))
-
-        else:
-            argument = 0
-
-        if argument < 8:
-            raise CommandError("**Bitrate** cannot be less than `8 kbps`!")
-
-        elif argument > int(ctx.guild.bitrate_limit / 1000):
-            raise CommandError(
-                f"`{argument} kbps` cannot be **greater** than `{int(ctx.guild.bitrate_limit / 1000)} kbps`!"
-            )
-
-        return argument
-
-class Region(Converter):
-    async def convert(self, ctx: VitalContext, argument: str) -> int:
-        argument = argument.lower().replace(" ", "-")
-        if not argument in regions:
-            raise CommandError(
-                "**Voice region** must be one of "
-                + human_join([f"`{region}`" for region in regions])
-            )
-
-        return argument
 
 class VoiceMaster(Cog):
     def __init__(self, bot: VitalSuper) -> None:
@@ -84,7 +52,7 @@ class VoiceMaster(Cog):
             if not channel or not channel.members:
                 try:
                     if channel:
-                        await channel.delete(reason="VoiceMaster: Flushing empty voice channels")
+                        await channel.delete(reason="Vital Vital Voicemaster: Flushing empty voice channels")
                 except HTTPException:
                     pass
                 schedule_deletion.append(channel_id)
@@ -137,7 +105,7 @@ class VoiceMaster(Cog):
         if after.channel.id != unmute_channel_id:
             return
 
-        if retry_after := ratelimiter("voicemaster:create", key=member, rate=2, per=5):
+        if retry_after := ratelimiter("Vital Vital Voicemaster:create", key=member, rate=2, per=5):
             try:
                 await member.move_to(None)
             except HTTPException:
@@ -150,14 +118,14 @@ class VoiceMaster(Cog):
                     await member.edit(
                         mute=False,
                         deafen=False,
-                        reason="VoiceMaster: Auto unmuted in unmute channel"
+                        reason="Vital Vital Voicemaster: Auto unmuted in unmute channel"
                     )
 
                 await asyncio.sleep(2)
 
                 join_channel = member.guild.get_channel(join_to_create_id)
                 if join_channel:
-                    return await member.move_to(join_channel, reason="VoiceMaster: Moved to join-to-create")
+                    return await member.move_to(join_channel, reason="Vital Voicemaster: Moved to join-to-create")
                 
         except HTTPException:
             pass
@@ -214,10 +182,30 @@ class VoiceMaster(Cog):
             except discord.HTTPException:
                 pass
 
+        bitrate = await self.bot.db.fetchval(
+            """
+            SELECT bitrate FROM voicemaster.configuration WHERE guild_id = $1
+            """,
+            member.guild.id
+        )
+        if not bitrate:
+            bitrate = member.guild.bitrate_limit
+
+        region = await self.bot.db.fetchval(
+            """
+            SELECT region FROM voicemaster.configuration WHERE guild_id = $1
+            """,
+            member.guild.id
+        )
+        if not region:
+            region = "us-central"
+
         channel = await member.guild.create_voice_channel(
             name=f"{member.display_name}'s channel",
             category=member.guild.get_channel(configuration.get("category_id")) or after.channel.category,
-            reason=f"VoiceMaster: Created a voice channel for {member}",
+            reason=f"Vital Voicemaster: Created a voice channel for {member}",
+            bitrate=int(bitrate),
+            rtc_region=region
         )
 
         await channel.set_permissions(
@@ -254,16 +242,16 @@ class VoiceMaster(Cog):
             pass
 
         try:
-            await member.move_to(channel, reason="VoiceMaster: Created personal voice channel")
+            await member.move_to(channel, reason="Vital Voicemaster: Created personal voice channel")
         except HTTPException:
-            await channel.delete(reason="VoiceMaster: Failed to move member")
+            await channel.delete(reason="Vital Voicemaster: Failed to move member")
             return
 
         await channel.set_permissions(
             member,
             read_messages=True,
             connect=True,
-            reason="VoiceMaster: Channel ownership granted",
+            reason="Vital Voicemaster: Channel ownership granted",
         )
 
         await self.bot.db.execute(
@@ -280,7 +268,7 @@ class VoiceMaster(Cog):
         role = member.guild.get_role(role_id)
         if role and role not in member.roles:
             try:
-                await member.add_roles(role, reason="VoiceMaster: Given owner role")
+                await member.add_roles(role, reason="Vital Vital Voicemaster: Given owner role")
             except discord.HTTPException:
                 pass
 
@@ -310,7 +298,7 @@ class VoiceMaster(Cog):
             try:
                 await member.remove_roles(
                     member.guild.get_role(role_id),
-                    reason="VoiceMaster: Removed the default role",
+                    reason="Vital Vital Voicemaster: Removed the default role",
                 )
             except Exception:
                 pass
@@ -803,7 +791,7 @@ class VoiceMaster(Cog):
         try:
             await ctx.author.voice.channel.edit(
                 name=name,
-                reason=f"VoiceMaster: {ctx.author} renamed voice channel",
+                reason=f"Vital Vital Voicemaster: {ctx.author} renamed voice channel",
             )
         except HTTPException:
             return await ctx.warn("Voice channel name cannot contain **vulgar words**")
@@ -829,7 +817,7 @@ class VoiceMaster(Cog):
 
         await ctx.author.voice.channel.edit(
             bitrate=bitrate * 1000,
-            reason=f"VoiceMaster: {ctx.author} edited voice channel bitrate",
+            reason=f"Vital Vital Voicemaster: {ctx.author} edited voice channel bitrate",
         )
 
         return await ctx.approve(
@@ -859,7 +847,7 @@ class VoiceMaster(Cog):
 
         await ctx.author.voice.channel.edit(
             user_limit=limit,
-            reason=f"VoiceMaster: {ctx.author} edited voice channel user limit",
+            reason=f"Vital Vital Voicemaster: {ctx.author} edited voice channel user limit",
         )
 
         return await ctx.approve(
@@ -875,7 +863,7 @@ class VoiceMaster(Cog):
         await ctx.author.voice.channel.set_permissions(
             ctx.guild.default_role,
             connect=False,
-            reason=f"VoiceMaster: {ctx.author} locked voice channel",
+            reason=f"Vital Vital Voicemaster: {ctx.author} locked voice channel",
         )
 
         return await ctx.warn(
@@ -892,7 +880,7 @@ class VoiceMaster(Cog):
         await ctx.author.voice.channel.set_permissions(
             ctx.guild.default_role,
             connect=None,
-            reason=f"VoiceMaster: {ctx.author} unlocked voice channel",
+            reason=f"Vital Vital Voicemaster: {ctx.author} unlocked voice channel",
         )
 
         return await ctx.warn(
@@ -909,7 +897,7 @@ class VoiceMaster(Cog):
         await ctx.author.voice.channel.set_permissions(
             ctx.guild.default_role,
             view_channel=False,
-            reason=f"VoiceMaster: {ctx.author} made voice channel hidden",
+            reason=f"Vital Vital Voicemaster: {ctx.author} made voice channel hidden",
         )
 
         return await ctx.approve("Your **voice channel** has been hidden")
@@ -923,7 +911,7 @@ class VoiceMaster(Cog):
         await ctx.author.voice.channel.set_permissions(
             ctx.guild.default_role,
             view_channel=None,
-            reason=f"VoiceMaster: {ctx.author} revealed voice channel",
+            reason=f"Vital Vital Voicemaster: {ctx.author} revealed voice channel",
         )
 
         return await ctx.approve("Your **voice channel** has been revealed")
@@ -945,7 +933,7 @@ class VoiceMaster(Cog):
             target,
             connect=True,
             view_channel=True,
-            reason=f"VoiceMaster: {ctx.author} permitted {target} to join voice channel",
+            reason=f"Vital Vital Voicemaster: {ctx.author} permitted {target} to join voice channel",
         )
 
         return await ctx.approve(
@@ -973,7 +961,7 @@ class VoiceMaster(Cog):
             target,
             connect=False,
             view_channel=None,
-            reason=f"VoiceMaster: {ctx.author} rejected {target} from joining voice channel",
+            reason=f"Vital Vital Voicemaster: {ctx.author} rejected {target} from joining voice channel",
         )
 
         if isinstance(target, discord.Member):
