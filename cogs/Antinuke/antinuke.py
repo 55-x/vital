@@ -7,8 +7,7 @@ Full license details: https://www.eclipse.org/legal/epl-2.0/
 """
 
 import discord
-from discord.ext import commands
-from discord.ext.commands import Cog, CommandError, command, group
+from discord.ext.commands import Cog, CommandError, group
 from discord.ext.tasks import loop
 from library.vital import VitalSuper
 from library.utilities.context import VitalContext

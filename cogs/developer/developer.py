@@ -7,7 +7,6 @@ Full license: https://www.eclipse.org/legal/epl-2.0/
 """
 
 import discord
-from discord.ext import commands
 from discord.ext.commands import command, Cog, CommandError
 from discord.utils import format_dt
 

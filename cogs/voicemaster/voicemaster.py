@@ -17,9 +17,7 @@ from discord.ext.commands import (
     CommandError,
     cooldown,
     group,
-    command,
     has_permissions,
-    Converter,
 )
 from discord.utils import format_dt, utcnow
 from discord.ext import commands

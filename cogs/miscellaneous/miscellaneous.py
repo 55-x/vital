@@ -8,12 +8,9 @@ Full license: https://www.eclipse.org/legal/epl-2.0/
 
 
 import discord
-import os
-import psutil
-import asyncio
 
 from discord.ext import commands
-from discord.ext.commands import Cog, command, group, hybrid_command, hybrid_group, cooldown, BucketType, has_permissions
+from discord.ext.commands import Cog, command, group, hybrid_command, cooldown, BucketType, has_permissions
 from time import time
 
 

@@ -7,10 +7,7 @@ Full license: https://www.eclipse.org/legal/epl-2.0/
 """
 
 import discord
-import os
-import psutil
 
-from discord.ext import commands
 from discord.ext.commands import Cog, command, cooldown, BucketType, group
 from discord.ui import View, Button
 from discord.utils import format_dt

@@ -9,19 +9,15 @@ Full license: https://www.eclipse.org/legal/epl-2.0/
 
 import random
 import asyncio 
-import aiohttp
 from asyncio import Queue, TimeoutError
-from datetime import datetime, timedelta
-from time import time
+from datetime import timedelta
 from typing import Literal
 
 from async_timeout import timeout
 from discord import Attachment, Embed, Member, Message, VoiceState
-from discord.ext.commands import Cog, CommandError, command, Converter, BucketType, cooldown
-from pomice import NodePool, NoNodesAvailable, Player, Playlist, Track, Filters, Equalizer, Filter, LowPass, Vibrato
-from pomice.utils import Ping
-from discord.utils import utcnow, format_dt
-from discord.ui import View, Button
+from discord.ext.commands import Cog, CommandError, command, BucketType, cooldown
+from pomice import NodePool, NoNodesAvailable, Player, Playlist, Track, Equalizer
+from discord.utils import utcnow
 
 from library import config
 

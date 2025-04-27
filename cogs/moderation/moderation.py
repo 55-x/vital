@@ -7,21 +7,19 @@ Full license: https://www.eclipse.org/legal/epl-2.0/
 """
 
 
-import pylast
 import asyncio
 import discord
 import typing
 
 from discord.ext import commands
 from discord import Embed, Message, Member
-from discord.ext.commands import Cog, command, group, has_permissions, Greedy, cooldown, BucketType
-from discord.utils import format_dt
-from typing import Union, Optional
+from discord.ext.commands import Cog, command, group, has_permissions, Greedy
+from typing import Union
 
 from library.vital import VitalSuper
 from library import config
 from library.utilities.context import VitalContext
-from library.tools import shorten, human_timedelta
+from library.tools import human_timedelta
 
 class Moderation(Cog, name="Moderation"):
     def __init__(self, bot: VitalSuper) -> None:
