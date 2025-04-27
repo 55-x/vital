@@ -85,6 +85,7 @@ class Emote:
     search: str = "🔎"
     remove: str = "<:remove:1365494158646706247>"
     add: str = "<:add:1365494195178967180>"
+    permissions: str = "👷‍♂️"
 
     class Interface:
         """
@@ -160,7 +161,7 @@ class Emote:
         hypesquad_balance: str = "<:hypesquad_balance:1365494270475243550>"
         hypesquad_brilliance: str = "<:hypesquad_brilliance:1365494350112489472>"
         hypesquad: str = "<:hypesquad:1365494277735583865>"
-        early_supporter: str = ":early_supporter:1365494279199391826>"
+        early_supporter: str = "<:early_supporter:1365494279199391826>"
         discord_certified_moderator: str = "<:discord_certified_moderator:1365494280625590384>"
         bug_hunter_level_2: str = "<:bug_hunter_level_2:1365494281904853052>"
         bug_hunter: str = "<:bug_hunter:1365494283058282536>"

@@ -1,6 +1,16 @@
+"""
+Vital
+© 2025–present 440c
+Licensed under the Eclipse Public License v2.0.
+Distributed on an "AS IS" basis, without warranties or conditions of any kind.
+Full license: https://www.eclipse.org/legal/epl-2.0/
+"""
+
+
 import pylast
 import asyncio
 import discord
+import typing
 
 from discord.ext import commands
 from discord import Embed, Message, Member
@@ -545,3 +555,299 @@ class Moderation(Cog, name="Moderation"):
         new_channel = await ctx.guild.create_text_channel(name=channel.name, category=get_category, reason=f"Vital Moderation: Nuked by {ctx.author.name} ({ctx.author.id}).", position=channel.position, topic=channel.topic, nsfw=channel.nsfw, slowmode_delay=channel.slowmode_delay, overwrites=channel.overwrites)
         await asyncio.sleep(0.01)
         await new_channel.send("first")
+
+    @commands.group(
+        name='fakepermissions',
+        usage='(subcommand) (args)',
+        example='grant @mod ban_members',
+        aliases=['fp', 'fakepermission', 'fakeperms'],
+        invoke_without_command=True
+    )
+    @commands.has_permissions(administrator=True)
+    async def fakepermissions(self, ctx: VitalContext):
+        """
+        Set up fake permissions for role through the bot!
+        """
+        return await ctx.send_help()
+
+    @fakepermissions.command(
+        name='grant',
+        usage="<role> <permission>",
+        example="@mod ban_members",
+        aliases=['create', 'add']
+        )
+    @commands.has_permissions(administrator=True)
+    async def fakepermissions_grant(self, ctx: VitalContext, role: typing.Union[discord.Role, str, discord.Member], permission: str):
+        """
+        Grant a fake permission to a role
+        """
+        if isinstance(role, str):
+            role = ctx.find_role(role)
+            if role is None:
+                return await ctx.warn('Please provide a **valid** role')
+            
+        if permission:
+            perm = permission.replace(" ", "_")
+            permission = perm.lower()
+
+        if permission not in discord.Permissions.VALID_FLAGS:
+            return await ctx.warn('Please provide a **valid** permission')
+
+        existing = await self.bot.db.fetch(
+            'SELECT permission FROM fake_permissions WHERE guild_id = $1 AND role_id = $2',
+            ctx.guild.id, role.id
+        )
+        if permission in {row['permission'] for row in existing}:
+            return await ctx.warn(f'The role **already has** the fake permission `{permission}`')
+
+        if permission == 'administrator':
+            return await ctx.warn('Cannot bind `administrator` permission to a role.')
+
+        await self.bot.db.execute(
+            'INSERT INTO fake_permissions (guild_id, role_id, permission) VALUES ($1, $2, $3)',
+            ctx.guild.id, role.id, permission
+        )
+
+        self.bot.cache.fakepermissions.setdefault(ctx.guild.id, {}).setdefault(role.id, set()).add(permission)
+
+        return await ctx.approve(f'Successfully **added** the fake permission `{permission}` to {role.mention}')
+
+    @fakepermissions.command(
+        name='remove',
+        usage='(role) (permission)',
+        example='@mod ban_members',
+        aliases=['delete', 'del']
+        )
+    @commands.has_permissions(administrator=True)
+    async def fakepermissions_remove(self, ctx: VitalContext, role: typing.Union[discord.Role, str], permission: str):
+        """
+        Remove a fake permission from a role
+        """
+
+
+        if isinstance(role, str):
+            role = ctx.find_role(role)
+            if role is None:
+                return await ctx.warn('Please provide a **valid** role')
+
+        if permission not in discord.Permissions.VALID_FLAGS:
+            return await ctx.warn('Please provide a **valid** permission')
+
+        existing = await self.bot.db.fetch(
+            'SELECT permission FROM fake_permissions WHERE guild_id = $1 AND role_id = $2',
+            ctx.guild.id, role.id
+        )
+        if permission not in {row['permission'] for row in existing}:
+            return await ctx.warn(f'That role **does not have** the fake permission `{permission}`')
+
+        await self.bot.db.execute(
+            'DELETE FROM fake_permissions WHERE guild_id = $1 AND role_id = $2 AND permission = $3',
+            ctx.guild.id, role.id, permission
+        )
+
+        if ctx.guild.id in self.bot.cache.fakepermissions and role.id in self.bot.cache.fakepermissions[ctx.guild.id]:
+            self.bot.cache.fakepermissions[ctx.guild.id][role.id].discard(permission)
+
+        return await ctx.approve(f'Successfully **removed** the `{permission}` permission from {role.mention}')
+
+    @fakepermissions.command(
+        name='clear'
+        )
+    @commands.has_permissions(administrator=True)
+    async def fakepermissions_clear(self, ctx: VitalContext):
+        """
+        Clear all fake permissions in the server
+        """
+        await self.bot.db.execute('DELETE FROM fake_permissions WHERE guild_id = $1', ctx.guild.id)
+        self.bot.cache.fakepermissions.pop(ctx.guild.id, None)
+        return await ctx.approve('Successfully **cleared** all fake permissions in this server')
+
+    @fakepermissions.command(
+            name='list',
+            aliases=['show']
+        )
+    @commands.has_permissions(administrator=True)
+    async def fakepermissions_list(self, ctx: VitalContext):
+        """
+        View the list of roles/users with fake permissions in the server
+        """
+        permissions_data = await self.bot.db.fetch(
+            'SELECT role_id, permission FROM fake_permissions WHERE guild_id = $1',
+            ctx.guild.id
+        )
+
+        if not permissions_data:
+            return await ctx.warn("There aren't any **fake permissions** in this server")
+
+        roles_permissions = {}
+        for row in permissions_data:
+            roles_permissions.setdefault(row['role_id'], []).append(row['permission'])
+
+        embed = discord.Embed(
+            color=config.Color.info,
+            title=f'Fake Permissions in {ctx.guild.name}',
+            description=''
+        )
+
+        for role_id, perms in roles_permissions.items():
+            role = ctx.guild.get_role(role_id)
+            if role:
+                embed.description += f"{role.mention} - `{', '.join(perms)}`\n\n"
+
+        return await ctx.paginate(embed)
+    
+    @group(
+        name="autorole",
+        usage="(subcommand) <args>",
+        example="add @mod",
+        aliases=["ar"],
+        invoke_without_command=True,
+    )
+    @commands.has_permissions(manage_guild=True)
+    async def autorole(self, ctx: VitalContext) -> Message:
+        """
+        Set up autoroles for the server
+        """
+        return await ctx.send_help()
+
+    @autorole.command(
+        name="add",
+        usage="(roles...)",
+        example="@mod @member @newbie",
+        aliases=["create", "set"],
+    )
+    @commands.has_permissions(manage_guild=True)
+    async def autorole_add(self, ctx: VitalContext, roles: commands.Greedy[typing.Union[discord.Role, str]]) -> Message:
+        """
+        Add roles to the autorole list
+        """
+        if not roles:
+            return await ctx.warn("Please provide at least one role")
+
+        resolved_roles = []
+        for role in roles:
+            if isinstance(role, str):
+                role = ctx.find_role(role)
+                if not role:
+                    continue
+            resolved_roles.append(role)
+
+        if not resolved_roles:
+            return await ctx.warn("No valid roles were provided")
+
+        row = await self.bot.db.fetchrow(
+            "SELECT role_id FROM autorole WHERE guild_id = $1;",
+            ctx.guild.id,
+        )
+        current_ids = row["role_id"] if row and row["role_id"] else []
+
+        new_ids = list(set(current_ids + [r.id for r in resolved_roles if r.id not in current_ids]))
+        added_roles = [r for r in resolved_roles if r.id not in current_ids]
+
+        if not added_roles:
+            return await ctx.warn("All provided roles are **already** in the autorole list")
+
+        await self.bot.db.execute(
+            """
+            INSERT INTO autorole (guild_id, role_id)
+            VALUES ($1, $2)
+            ON CONFLICT (guild_id)
+            DO UPDATE SET role_id = $2;
+            """,
+            ctx.guild.id,
+            new_ids,
+        )
+
+        roles_text = ", ".join(role.mention for role in added_roles)
+        return await ctx.approve(f"Added {roles_text} to the **autorole** list")
+
+
+    @autorole.command(
+        name="remove",
+        usage="(roles...)",
+        example="@mod @member @newbie",
+        aliases=["delete", "del"],
+    )
+    @has_permissions(manage_guild=True)
+    async def autorole_remove(self, ctx: VitalContext, roles: commands.Greedy[typing.Union[discord.Role, str]]) -> Message:
+        """
+        Remove roles from the autorole list
+        """
+        if not roles:
+            return await ctx.warn("Please provide at least one role")
+
+        removed_roles = []
+        for role in roles:
+            if isinstance(role, str):
+                role = ctx.find_role(role)
+                if role is None:
+                    continue
+
+            result = await self.bot.db.fetchval(
+                """
+                UPDATE autorole
+                SET role_id = array_remove(role_id, $2)
+                WHERE guild_id = $1 AND $2 = ANY(role_id)
+                RETURNING $2;
+                """,
+                ctx.guild.id,
+                role.id
+            )
+
+            if result:
+                removed_roles.append(role)
+
+        if not removed_roles:
+            return await ctx.warn("No valid roles were provided or they weren't autoroles")
+
+        roles_text = ", ".join(role.mention for role in removed_roles)
+        return await ctx.approve(f"Removed {roles_text} from the **autorole** list")
+
+    @autorole.command(
+        name="list",
+        aliases=["view", "show"],
+    )
+    @commands.has_permissions(manage_guild=True)
+    async def autorole_list(self, ctx: VitalContext) -> Message:
+        """
+        View all autoroles in the server
+        """
+        row = await self.bot.db.fetchrow(
+            "SELECT role_id FROM autorole WHERE guild_id = $1;",
+            ctx.guild.id,
+        )
+
+        if not row or not row["role_id"]:
+            return await ctx.warn("No **autoroles** are set")
+
+        roles = []
+        for role_id in row["role_id"]:
+            role = ctx.guild.get_role(role_id)
+            if role:
+                roles.append(f"{role.mention} (`{role.id}`)")
+
+        if not roles:
+            return await ctx.warn("No **autoroles** are set")
+
+        return await ctx.paginate(
+            Embed(
+                title="Autoroles",
+                description="\n".join(roles),
+            )
+        )
+
+    @autorole.command(
+        name="clear",
+        aliases=["deleteall", "delall"],
+    )
+    @commands.has_permissions(manage_guild=True)
+    async def autorole_clear(self, ctx: VitalContext) -> Message:
+        """
+        Clear all autoroles in the server
+        """
+        await self.bot.db.execute(
+            "DELETE FROM autorole WHERE guild_id = $1;",
+            ctx.guild.id,
+        )
+
+        return await ctx.approve("Cleared all **autoroles** in the server")
