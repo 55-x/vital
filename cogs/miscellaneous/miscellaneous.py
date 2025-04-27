@@ -379,3 +379,45 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         return await ctx.approve(
             f"{'Set' if prefix == config.prefix else 'Replaced'} your current guild's prefix to `{prefix.lower()}`"
         )
+
+    @group(
+        name="crypto",
+        usage="<subcommand> (args)",
+        example="price eth"
+    )
+    async def crypto(self, ctx: VitalContext):
+        """
+        View the current price of a crypto currency.
+        """
+
+        return await ctx.send_help()
+    
+    @crypto.command(
+        name="price",
+        usage="(type)",
+        example="eth",
+        aliases=["currentprice"]
+    )
+    async def crypto_price(self, ctx: VitalContext, type: str = None):
+        """
+        View the current price of any crypto currency.
+        """
+
+        if not type:
+            return await ctx.send_help()
+        
+        # https://coinmarketcap.com/api/documentation/v1/#operation/getV2CryptocurrencyInfo
+
+
+    @crypto.command(
+        name="listings",
+        aliases=['latest']
+    )
+    async def crypto_listings(self, ctx: VitalContext):
+        """
+        View the current crypto listings.
+        """
+
+        return 
+    
+        # https://coinmarketcap.com/api/documentation/v1/#operation/getV1CryptocurrencyListingsLatest

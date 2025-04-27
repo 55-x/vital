@@ -32,6 +32,7 @@ class Authorization:
     """
     Vital's API authorization
     """
+    coinbasemarket: str = "11925c03-4b56-495c-96b0-d0c8d3a44c67"
 
     class Spotify:
         """
