@@ -1,5 +1,6 @@
 import random
 import asyncio 
+import aiohttp
 from asyncio import Queue, TimeoutError
 from datetime import datetime, timedelta
 from time import time
@@ -102,6 +103,8 @@ class VitalPlayer(Player):
                     description=(
                         f"{emote} Now playing [**{self.track.title}**]({self.track.uri}) in {self.channel.mention} [{self.track.requester.mention}]"
                     )
+                ).set_footer(
+                    text="Track starting times may vary depending on provider."
                 )
             )
 
@@ -191,7 +194,39 @@ class Music(Cog):
                 await player.set_volume(65)
 
         return player
+    
+    @command(
+        name='providers',
+        aliases=['vitalproviders']
+    )
+    @cooldown(1, 2.5, BucketType.user)
+    async def providers(self, ctx: VitalContext) -> Message:
+        """
+        View the accepted list of providers.
+        """
 
+        embed = Embed(
+            title="Vital Music"
+        ).add_field(
+            name="Accepted Providers",
+            value=(
+                "[Soundcloud](https://soundcloud.com)\n"
+                "[Spotify](https://spotify.com)\n"
+                "[Youtube](https://youtube.com)\n"
+                "[Apple Music](https://music.apple.com)\n"
+                "[Deezer (Limited Usage)](https://deezer.com)\n"
+                "[HTTP Streaming](https://en.wikipedia.org/wiki/HTTP_Live_Streaming)\n"
+                "[Audio Attachment (MP4/MP3)](https://support.discord.com/hc/en-us/articles/25444343291031-File-Attachments-FAQ)\n"
+                "Many More!"
+            )
+        ).set_author(
+            name=ctx.author.display_name,
+            icon_url=ctx.author.display_avatar
+        ).set_footer(
+            text="Track starting times may vary depending on provider."
+        )
+
+        await ctx.send(embed=embed)
 
     # Removed deprecaited command: timeleft (just added the time into the currently playing)
     @command(

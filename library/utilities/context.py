@@ -227,7 +227,7 @@ class VitalContext(commands.Context):
                     + "```"
                 ),
             ).set_author(
-                name="weed help",
+                name="Vital Help",
                 icon_url=self.bot.user.avatar,
             )
         )

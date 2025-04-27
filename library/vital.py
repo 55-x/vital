@@ -43,9 +43,13 @@ from library import config
 
 from library.utilities.context import VitalContext
 from library.tools import plural, human_join, tuuid
+from library.utilities.cache import VitalCache
 from library import load_patches
+from library.utilities.functions.permissions import has_permissions
 
 setup_logging()
+commands.has_permissions = has_permissions
+os.environ['JISHAKU_NO_UNDERSCORE'] = 'True'
 
 class VitalSuper(AutoShardedBot):
     def __init__(self):
@@ -75,6 +79,7 @@ class VitalSuper(AutoShardedBot):
         self.uptime: datetime.datetime = utcnow()
         self.db: asyncpg.Pool
         self.node: Node
+        self.cache: VitalCache = VitalCache(self)
         self.run()
 
     def run(self):

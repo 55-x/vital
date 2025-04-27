@@ -9,6 +9,7 @@ Full license: https://www.eclipse.org/legal/epl-2.0/
 
 token: str = "MTM2NTMzOTU1MzM5MjYyMzY1OA.GWc3LO.bbNdAWuTruB7KTdjamQBn3Cs9pbBaOhiBaE3XE"
 owner_ids = [110267825616084992] # network's id
+admin_ids = []
 shard_count = 1
 
 prefix: str = "," # Default Prefix
