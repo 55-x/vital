@@ -78,6 +78,9 @@ class Developer(Cog, name="Developer"):
     async def reload(self, ctx: VitalContext, cog: str) -> None:
 
         await ctx.message.delete()
+
+        if cog == "~":
+            return await ctx.deny("Please reload the cogs using jishaku for reloading all.")
         
         try:
             await self.bot.reload_extension(f"cogs.{cog.lower()}")

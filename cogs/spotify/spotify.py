@@ -40,7 +40,9 @@ class Spotify(Cog, name="Spotify"):
         """
 
         return
+    
+    # https://niclashaderer.github.io/AsyncSpotify/public_api/authentification/
 
         # Make spotify client connection.
-
+        # I'll do this later.
         # Make spotify client connection loop: display total time connected and connected node.
