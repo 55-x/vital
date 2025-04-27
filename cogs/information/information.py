@@ -43,15 +43,18 @@ class Information(Cog, name="Information"):
         },
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def avatar(self, ctx: VitalContext, member: discord.Member = None) -> discord.Message:
+    async def avatar(self, ctx: VitalContext, member: discord.Member | discord.User = None) -> discord.Message:
         """
         View the avatar of a member or yourself.
         """
 
         member = member or ctx.author
+
+        color = await ctx.dominant(ctx, member.avatar.url)
         
         return await ctx.send(
             embed=discord.Embed(
+                color=color,
                 url=member.avatar or member.default_avatar,
                 title=f"{member.name}'s avatar",
             ).set_image(
@@ -86,9 +89,12 @@ class Information(Cog, name="Information"):
                 if member == ctx.author
                 else f"**{member}** doesn't have a **server avatar** set!"
             )
+        
+        color = await ctx.dominant(ctx, member.guild_avatar.url)
 
         return await ctx.send(
             embed=discord.Embed(
+                color=color,
                 url=member.guild_avatar,
                 title=f"{member.name}'s server avatar",
             ).set_image(url=member.guild_avatar)
@@ -125,8 +131,11 @@ class Information(Cog, name="Information"):
                     else f"**{user.name}** doesn't have a **banner** set!"
                 )
             
+        color = await ctx.dominant(ctx, user.banner.url)
+            
         await ctx.send(
             embed=discord.Embed(
+                color=color,
                 title=f"{user.name}'s banner",
                 url=user.banner.url
             ).set_image(
@@ -340,6 +349,11 @@ class Information(Cog, name="Information"):
         """
         View basic invite code information
         """
+
+        if invite.guild.icon:
+            color = await ctx.dominant(ctx, invite.guild.icon.url)
+        else:
+            color = config.Color.default
 
         embed = discord.Embed(title=f"Invite Code: {invite.code}")
         embed.set_thumbnail(url=invite.guild.icon)
@@ -606,9 +620,12 @@ class Information(Cog, name="Information"):
 
         if not guild.icon:
             return await ctx.warn("No **server icon** is set!")
+        
+        color = await ctx.dominant(ctx, guild.icon.url)
 
         return await ctx.send(
             embed=discord.Embed(
+                color=color,
                 url=guild.icon,
                 title=f"{guild.name}'s icon",
             ).set_image(url=guild.icon)
@@ -639,9 +656,12 @@ class Information(Cog, name="Information"):
 
         if not guild.banner:
             return await ctx.warn("No **server banner** is set!")
+        
+        color = await ctx.dominant(ctx, guild.banner.url)
 
         return await ctx.send(
             embed=discord.Embed(
+                color=color,
                 url=guild.banner,
                 title=f"{guild.name}'s guild banner",
             ).set_image(url=guild.banner)
@@ -665,9 +685,12 @@ class Information(Cog, name="Information"):
 
         if not guild.splash:
             return await ctx.warn("No **server splash** is set!")
+        
+        color = await ctx.dominant(ctx, guild.splash.url)
 
         return await ctx.send(
             embed=discord.Embed(
+                color=color,
                 url=guild.splash,
                 title=f"{guild.name}'s guild splash",
             ).set_image(url=guild.splash)
@@ -796,8 +819,10 @@ class Information(Cog, name="Information"):
 
         user = user or ctx.author
 
+        color = await ctx.dominant(ctx, ctx.author.display_avatar.url)
+
         embed = discord.Embed(
-            color=(user.color if (user.color != discord.Color.default()) else None),
+            color=(color or user.color if (user.color != discord.Color.default()) else None),
             description=" ".join(user.badges()),
         )
         embed.set_author(
@@ -943,3 +968,24 @@ class Information(Cog, name="Information"):
 
         message = await ctx.send(embed=embed)
         return message
+    
+
+    @command(
+        name='dominant'
+    )
+    async def dominant(self, ctx: VitalContext, image: str = None):
+        """
+        Get the dominant color of an image.
+        """
+
+        if not image:
+            image = ctx.author.display_avatar
+
+        color = await ctx.dominant(ctx, image)
+
+        embed = discord.Embed(
+            color=color,
+            description=f"{color}"
+        )
+
+        await ctx.send(embed=embed)

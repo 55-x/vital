@@ -46,6 +46,7 @@ from library.tools import plural, human_join, tuuid
 from library.utilities.cache import VitalCache
 from library import load_patches
 from library.utilities.functions.permissions import has_permissions
+from library.tools.network import ClientSession
 
 setup_logging()
 commands.has_permissions = has_permissions
@@ -80,6 +81,7 @@ class VitalSuper(AutoShardedBot):
         self.db: asyncpg.Pool
         self.node: Node
         self.cache: VitalCache = VitalCache(self)
+        self.session: ClientSession
         self.run()
 
     def run(self):
@@ -96,6 +98,7 @@ class VitalSuper(AutoShardedBot):
             return
         
         self.uptime
+        self.session = ClientSession()
         await self.create_pool()
         await self.load_extension("jishaku")
 

@@ -10,6 +10,7 @@ Full license: https://www.eclipse.org/legal/epl-2.0/
 import typing
 import discord
 import difflib
+import aiohttp
 
 from discord.ext import commands
 from discord.utils import as_chunks, cached_property
@@ -17,6 +18,7 @@ from discord.utils import as_chunks, cached_property
 from library import config
 from library.utilities.paginator import Paginator
 from library.tools.text import shorten, plural
+from library.utilities.functions.dominant import dominant
 
 class VitalContext(commands.Context):
     flags: typing.Dict[str, typing.Any] = {}
@@ -252,3 +254,12 @@ class VitalContext(commands.Context):
                 if r.name.lower() == closest[0].lower():
                     return r
         return None
+    
+    async def dominant(self, ctx, image: str):
+        """
+        Get the dominant color of an image.
+        """
+
+        get_dominant = await dominant(self.bot.session, url=image)
+        return get_dominant
+
