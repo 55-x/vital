@@ -6,27 +6,29 @@ Distributed on an "AS IS" basis, without warranties or conditions of any kind.
 Full license: https://www.eclipse.org/legal/epl-2.0/
 """
 
-
 import re
 
+# --- Regular Expressions ---
 
 PERCENTAGE = re.compile(r"(?P<percentage>\d+)%")
 BITRATE = re.compile(r"(?P<bitrate>\d+)kbps")
-IMAGE_URL = re.compile(r"(?:http\:|https\:)?\/\/.*\.(?P<mime>png|jpg|jpeg|webp|gif)")
-URL = re.compile(r"(?:http\:|https\:)?\/\/[^\s]*")
+IMAGE_URL = re.compile(r"(?:http:|https:)?//.*\.(?P<mime>png|jpg|jpeg|webp|gif)")
+URL = re.compile(r"(?:http:|https:)?//[^\s]*")
 
+DISCORD_FILE = re.compile(
+    r"(?:https?://)?(?:cdn\.|media\.)discord(?:app)?\.(?:com|net)/"
+    r"(attachments|avatars|icons|banners|splashes)/"
+    r"[0-9]{17,22}/(?:[0-9]{17,22}/(?P<filename>.{1,256})|(?P<hash>.{32}))\.(?P<mime>[a-zA-Z0-9]{2,4})"
+)
 
 class Position:
+    """Position parsing patterns."""
     HH_MM_SS = re.compile(r"(?P<h>\d{1,2}):(?P<m>\d{1,2}):(?P<s>\d{1,2})")
     MM_SS = re.compile(r"(?P<m>\d{1,2}):(?P<s>\d{1,2})")
     HUMAN = re.compile(r"(?:(?P<m>\d+)\s*m\s*)?(?P<s>\d+)\s*[sm]")
-    OFFSET = re.compile(r"(?P<s>(?:\-|\+)\d+)\s*s")
+    OFFSET = re.compile(r"(?P<s>[+-]?\d+)\s*s")
 
-
-DISCORD_FILE = re.compile(
-    r"(https://|http://)?(cdn\.|media\.)discord(app)?\.(com|net)/(attachments|avatars|icons|banners|splashes)/[0-9]{17,22}/([0-9]{17,22}/(?P<filename>.{1,256})|(?P<hash>.{32}))\.(?P<mime>[0-9a-zA-Z]{2,4})?"
-)
-
+# --- Dangerous Permissions ---
 
 dangerous_permissions = [
     "administrator",
@@ -43,85 +45,32 @@ dangerous_permissions = [
     "view_audit_log",
 ]
 
+# --- Discord Activity Types ---
+
 activity_types = [
-    {
-        "id": 755827207812677713,
-        "name": "Poker Night",
-        "emoji": "♠",
-    },
-    {
-        "id": 902271654783242291,
-        "name": "Sketch Heads",
-        "emoji": "🎨",
-    },
-    {
-        "id": 880218394199220334,
-        "name": "Watch Togther",
-        "emoji": "🎥",
-    },
-    {
-        "id": 832025144389533716,
-        "name": "Blazing 8s",
-        "emoji": "🎴",
-    },
-    {
-        "id": 832012774040141894,
-        "name": "Chess in the Park",
-        "emoji": "♟",
-    },
-    {
-        "id": 832013003968348200,
-        "name": "Checkers in the Park",
-        "emoji": "⚪",
-    },
-    {
-        "id": 879863686565621790,
-        "name": "Letter League",
-        "emoji": "🅰",
-    },
-    {
-        "id": 879863976006127627,
-        "name": "Word Snacks",
-        "emoji": "🍬",
-    },
-    {
-        "id": 852509694341283871,
-        "name": "Spell Cast",
-        "emoji": "🪄",
-    },
-    {
-        "id": 945737671223947305,
-        "name": "Putt Party",
-        "emoji": "⛳",
-    },
-    {
-        "id": 903769130790969345,
-        "name": "Land-io",
-        "emoji": "👁",
-    },
-    {
-        "id": 947957217959759964,
-        "name": "Bobble League",
-        "emoji": "⚽",
-    },
+    {"id": 755827207812677713, "name": "Poker Night", "emoji": "♠"},
+    {"id": 902271654783242291, "name": "Sketch Heads", "emoji": "🎨"},
+    {"id": 880218394199220334, "name": "Watch Together", "emoji": "🎥"},
+    {"id": 832025144389533716, "name": "Blazing 8s", "emoji": "🎴"},
+    {"id": 832012774040141894, "name": "Chess in the Park", "emoji": "♟"},
+    {"id": 832013003968348200, "name": "Checkers in the Park", "emoji": "⚪"},
+    {"id": 879863686565621790, "name": "Letter League", "emoji": "🅰"},
+    {"id": 879863976006127627, "name": "Word Snacks", "emoji": "🍬"},
+    {"id": 852509694341283871, "name": "Spell Cast", "emoji": "🪄"},
+    {"id": 945737671223947305, "name": "Putt Party", "emoji": "⛳"},
+    {"id": 903769130790969345, "name": "Land-io", "emoji": "👁"},
+    {"id": 947957217959759964, "name": "Bobble League", "emoji": "⚽"},
 ]
 
+# --- Available Regions ---
+
 regions = [
-    "brazil",
-    "hongkong",
-    "india",
-    "japan",
-    "rotterdam",
-    "russia",
-    "singapore",
-    "south-korea",
-    "southafrica",
-    "sydney",
-    "us-central",
-    "us-east",
-    "us-south",
-    "us-west",
+    "brazil", "hongkong", "india", "japan", "rotterdam", "russia",
+    "singapore", "south-korea", "southafrica", "sydney",
+    "us-central", "us-east", "us-south", "us-west",
 ]
+
+# --- Named Colours ---
 
 colours = {
     "aliceblue": "#f0f8ff",

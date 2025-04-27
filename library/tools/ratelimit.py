@@ -6,20 +6,18 @@ Distributed on an "AS IS" basis, without warranties or conditions of any kind.
 Full license: https://www.eclipse.org/legal/epl-2.0/
 """
 
-
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from discord.ext.commands import CooldownMapping
 
-
+# Stores all cooldown mappings by bucket name
 mappings: Dict[str, CooldownMapping] = {}
 
 
 def handle_bucket(key: Any) -> Any:
     """
-    A function that returns the key for the ratelimit.
+    Returns the key used for the cooldown bucket.
     """
-
     return key
 
 
@@ -28,15 +26,24 @@ def ratelimiter(
     key: Any,
     rate: int,
     per: float,
-) -> Optional[int]:
+) -> Optional[float]:
     """
-    A method that handles cooldown buckets
+    Applies and manages a cooldown bucket.
+
+    Args:
+        bucket: The bucket name to use.
+        key: The key identifying the requester (e.g., user, guild, etc.).
+        rate: Number of uses allowed.
+        per: Time period in seconds for the rate.
+
+    Returns:
+        The time until the cooldown resets if limited, or None otherwise.
     """
+    mapping = mappings.get(bucket)
 
-    if not (mapping := mappings.get(bucket)):
-        mapping = mappings[bucket] = CooldownMapping.from_cooldown(
-            rate, per, handle_bucket
-        )
+    if mapping is None:
+        mapping = CooldownMapping.from_cooldown(rate, per, handle_bucket)
+        mappings[bucket] = mapping
 
-    bucket = mapping.get_bucket(key)
-    return bucket.update_rate_limit()
+    cooldown = mapping.get_bucket(key)
+    return cooldown.update_rate_limit()

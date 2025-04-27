@@ -24,7 +24,6 @@ SOFTWARE.
 Original repository: https://github.com/davidaurelio/hashids-python
 """
 
-
 import warnings
 from functools import wraps
 from math import ceil
@@ -33,17 +32,16 @@ __version__ = "1.3.1"
 
 RATIO_SEPARATORS = 3.5
 RATIO_GUARDS = 12
-
 StrType = str
 
 
 def _is_str(candidate):
-    """Returns whether a value is a string."""
+    """Checks if a value is a string."""
     return isinstance(candidate, StrType)
 
 
 def _is_uint(number):
-    """Returns whether a value is an unsigned integer."""
+    """Checks if a number is a non-negative integer."""
     try:
         return number == int(number) and number >= 0
     except ValueError:
@@ -51,7 +49,7 @@ def _is_uint(number):
 
 
 def _split(string, splitters):
-    """Splits a string into parts at multiple characters"""
+    """Splits a string into parts at multiple delimiters."""
     part = ""
     for character in string:
         if character in splitters:
@@ -63,52 +61,49 @@ def _split(string, splitters):
 
 
 def _hash(number, alphabet):
-    """Hashes `number` using the given `alphabet` sequence."""
+    """Hashes a number using the specified alphabet."""
     hashed = ""
     len_alphabet = len(alphabet)
-    while True:
+    while number:
         hashed = alphabet[number % len_alphabet] + hashed
         number //= len_alphabet
-        if not number:
-            return hashed
+    return hashed
 
 
 def _unhash(hashed, alphabet):
-    """Restores a number tuple from hashed using the given `alphabet` index."""
+    """Restores a number from the hashed string using the alphabet."""
     number = 0
     len_alphabet = len(alphabet)
     for character in hashed:
         position = alphabet.index(character)
-        number *= len_alphabet
-        number += position
+        number = number * len_alphabet + position
     return number
 
 
 def _reorder(string, salt):
-    """Reorders `string` according to `salt`."""
-    len_salt = len(salt)
+    """Reorders a string based on a salt value."""
+    if not salt:
+        return string
 
-    if len_salt != 0:
-        string = list(string)
-        index, integer_sum = 0, 0
-        for i in range(len(string) - 1, 0, -1):
-            integer = ord(salt[index])
-            integer_sum += integer
-            j = (integer + index + integer_sum) % i
-            string[i], string[j] = string[j], string[i]
-            index = (index + 1) % len_salt
-        string = "".join(string)
-
-    return string
+    string = list(string)
+    index, integer_sum = 0, 0
+    for i in range(len(string) - 1, 0, -1):
+        integer = ord(salt[index])
+        integer_sum += integer
+        j = (integer + index + integer_sum) % i
+        string[i], string[j] = string[j], string[i]
+        index = (index + 1) % len(salt)
+    
+    return "".join(string)
 
 
 def _index_from_ratio(dividend, divisor):
-    """Returns the ceiled ratio of two numbers as int."""
-    return int(ceil(float(dividend) / divisor))
+    """Returns the ceiling value of the ratio of two numbers."""
+    return int(ceil(dividend / divisor))
 
 
 def _ensure_length(encoded, min_length, alphabet, guards, values_hash):
-    """Ensures the minimal hash length"""
+    """Ensures the hash has a minimum length, adding guards if needed."""
     len_guards = len(guards)
     guard_index = (values_hash + ord(encoded[0])) % len_guards
     encoded = guards[guard_index] + encoded
@@ -130,12 +125,10 @@ def _ensure_length(encoded, min_length, alphabet, guards, values_hash):
 
 
 def _encode(values, salt, min_length, alphabet, separators, guards):
-    """Helper function that does the hash building without argument checks."""
-
+    """Encodes values into a hash string."""
     len_alphabet = len(alphabet)
-    len_separators = len(separators)
     values_hash = sum(x % (i + 100) for i, x in enumerate(values))
-    encoded = lottery = alphabet[values_hash % len(alphabet)]
+    encoded = lottery = alphabet[values_hash % len_alphabet]
 
     for i, value in enumerate(values):
         alphabet_salt = (lottery + salt + alphabet)[:len_alphabet]
@@ -143,16 +136,14 @@ def _encode(values, salt, min_length, alphabet, separators, guards):
         last = _hash(value, alphabet)
         encoded += last
         value %= ord(last[0]) + i
-        encoded += separators[value % len_separators]
+        encoded += separators[value % len(separators)]
 
-    encoded = encoded[:-1]  # cut off last separator
-
+    encoded = encoded[:-1]  # Remove last separator
     return encoded if len(encoded) >= min_length else _ensure_length(encoded, min_length, alphabet, guards, values_hash)
 
 
 def _decode(hashid, salt, alphabet, separators, guards):
-    """Helper method that restores the values encoded in a hashid without
-    argument checks."""
+    """Decodes a hashid back into original values."""
     parts = tuple(_split(hashid, guards))
     hashid = parts[1] if 2 <= len(parts) <= 3 else parts[0]
 
@@ -170,29 +161,26 @@ def _decode(hashid, salt, alphabet, separators, guards):
 
 
 def _deprecated(func, name):
-    """A decorator that warns about deprecation when the passed-in function is
-    invoked."""
-
+    """Decorator that warns about deprecation of a function."""
     @wraps(func)
     def with_warning(*args, **kwargs):
-        warnings.warn(("The %s method is deprecated and will be removed in v2.*.*" % name), DeprecationWarning)
+        warnings.warn(f"The {name} method is deprecated and will be removed in v2.*.*", DeprecationWarning)
         return func(*args, **kwargs)
 
     return with_warning
 
 
-class Hashids(object):
-    """Hashes and restores values using the "hashids" algorithm."""
-
+class Hashids:
+    """Class for generating and decoding hashids."""
     ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890"
 
     def __init__(self, salt="", min_length=0, alphabet=ALPHABET):
         """
-        Initializes a Hashids object with salt, minimum length, and alphabet.
+        Initializes a Hashids object with optional salt, minimum length, and alphabet.
 
-        :param salt: A string influencing the generated hash ids.
-        :param min_length: The minimum length for generated hashes
-        :param alphabet: The characters to use for the generated hash ids.
+        :param salt: A string used to influence the hash generation.
+        :param min_length: The minimum length for the generated hash.
+        :param alphabet: The characters used for generating the hash.
         """
         self._min_length = max(int(min_length), 0)
         self._salt = salt
@@ -212,7 +200,6 @@ class Hashids(object):
         if number_of_missing_separators > 0:
             separators += alphabet[:number_of_missing_separators]
             alphabet = alphabet[number_of_missing_separators:]
-            len_alphabet = len(alphabet)
 
         alphabet = _reorder(alphabet, salt)
         num_guards = _index_from_ratio(len_alphabet, RATIO_GUARDS)
@@ -227,49 +214,39 @@ class Hashids(object):
         self._guards = guards
         self._separators = separators
 
-        # Support old API
+        # Support for old API
         self.decrypt = _deprecated(self.decode, "decrypt")
         self.encrypt = _deprecated(self.encode, "encrypt")
 
     def encode(self, *values):
-        """Builds a hash from the passed `values`.
+        """Encodes values into a hashid.
 
-        :param values The values to transform into a hashid
-
-        >>> hashids = Hashids('arbitrary salt', 16, 'abcdefghijkl0123456')
-        >>> hashids.encode(1, 23, 456)
-        '1d6216i30h53elk3'
+        :param values: The values to be encoded into a hashid.
+        :return: The resulting hashid string.
         """
         if not (values and all(_is_uint(x) for x in values)):
             return ""
-
         return _encode(values, self._salt, self._min_length, self._alphabet, self._separators, self._guards)
 
     def decode(self, hashid):
-        """Restore a tuple of numbers from the passed `hashid`.
+        """Decodes a hashid back into a tuple of numbers.
 
-        :param hashid The hashid to decode
-
-        >>> hashids = Hashids('arbitrary salt', 16, 'abcdefghijkl0123456')
-        >>> hashids.decode('1d6216i30h53elk3')
-        (1, 23, 456)
+        :param hashid: The hashid to decode.
+        :return: A tuple of decoded values.
         """
         if not hashid or not _is_str(hashid):
             return ()
         try:
             numbers = tuple(_decode(hashid, self._salt, self._alphabet, self._separators, self._guards))
-
             return numbers if hashid == self.encode(*numbers) else ()
         except ValueError:
             return ()
 
     def encode_hex(self, hex_str):
-        """Converts a hexadecimal string (e.g. a MongoDB id) to a hashid.
+        """Converts a hexadecimal string (e.g., MongoDB id) to a hashid.
 
-        :param hex_str The hexadecimal string to encodes
-
-        >>> Hashids.encode_hex('507f1f77bcf86cd799439011')
-        'y42LW46J9luq3Xq9XMly'
+        :param hex_str: The hexadecimal string to encode.
+        :return: The corresponding hashid.
         """
         numbers = (int(f"1{hex_str[i:i+12]}", 16) for i in range(0, len(hex_str), 12))
         try:
@@ -278,11 +255,9 @@ class Hashids(object):
             return ""
 
     def decode_hex(self, hashid):
-        """Restores a hexadecimal string (e.g. a MongoDB id) from a hashid.
+        """Restores a hexadecimal string from a hashid.
 
-        :param hashid The hashid to decode
-
-        >>> Hashids.decode_hex('y42LW46J9luq3Xq9XMly')
-        '507f1f77bcf86cd799439011'
+        :param hashid: The hashid to decode.
+        :return: The restored hexadecimal string.
         """
         return "".join(("%x" % x)[1:] for x in self.decode(hashid))

@@ -6,25 +6,20 @@ Distributed on an "AS IS" basis, without warranties or conditions of any kind.
 Full license: https://www.eclipse.org/legal/epl-2.0/
 """
 
-
-import datetime
 import re
-
+import datetime
+from datetime import timedelta
 from typing import Optional
 
 import library.tools.time as human
 from dateutil.relativedelta import relativedelta
-from datetime import timedelta
 
 from .text import human_join, plural
 
 
 def human_size(size: float, format: str = "%.2f", trim: bool = False) -> str:
     result = human.naturalsize(size, format=format)
-    if trim:
-        result = result.replace(" ", "")
-
-    return result
+    return result.replace(" ", "") if trim else result
 
 
 def ordinal(value: int) -> str:
@@ -32,32 +27,33 @@ def ordinal(value: int) -> str:
 
 
 def percentage(lowest: float, highest: float = 100) -> str:
-    return "%.0f%%" % int((lowest / highest) * 100)
+    return f"{int((lowest / highest) * 100)}%"
 
 
 def format_duration(value: int, ms: bool = True) -> str:
-    h = int((value / (1000 * 60 * 60)) % 24) if ms else int((value / (60 * 60)) % 24)
-    m = int((value / (1000 * 60)) % 60) if ms else int((value / 60) % 60)
-    s = int((value / 1000) % 60) if ms else int(value % 60)
+    """Formats a duration given in milliseconds or seconds."""
+    factor = 1000 if ms else 1
+    h = (value // (factor * 60 * 60)) % 24
+    m = (value // (factor * 60)) % 60
+    s = (value // factor) % 60
 
-    result = ""
+    parts = []
     if h:
-        result += f"{h}:"
+        parts.append(f"{h}")
+    parts.append(f"{m:02}")
+    parts.append(f"{s:02}")
 
-    result += "00:" if not m else f"{m}:"
-    result += "00" if not s else f"{str(s).zfill(2)}"
+    return ":".join(parts)
 
-    return result
 
 def parse_eta(eta: str) -> timedelta:
     """
-    Convert string like '1h', '30m', '2d' into a timedelta object.
-    Supports combinations like '1h30m', '2d4h'.
+    Parses a time string like '1h', '30m', '2d4h' into a timedelta object.
     """
     pattern = r"(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?"
     match = re.fullmatch(pattern, eta.lower().replace(" ", ""))
     if not match:
-        raise ValueError("Invalid ETA format. Use formats like 1h, 30m, 2d, etc.")
+        raise ValueError("Invalid ETA format. Use formats like '1h', '30m', '2d', etc.")
 
     days, hours, minutes = (int(x) if x else 0 for x in match.groups())
     return timedelta(days=days, hours=hours, minutes=minutes)
@@ -71,18 +67,15 @@ def human_timedelta(
     brief: bool = False,
     suffix: bool = True,
 ) -> str:
-    if isinstance(dt, datetime.timedelta):
+    """Returns a human-readable difference between two datetimes."""
+    if isinstance(dt, timedelta):
         dt = datetime.datetime.utcfromtimestamp(dt.total_seconds())
 
     now = source or datetime.datetime.now(datetime.timezone.utc)
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    dt = dt.replace(tzinfo=dt.tzinfo or datetime.timezone.utc)
+    now = now.replace(tzinfo=now.tzinfo or datetime.timezone.utc)
 
-    if now.tzinfo is None:
-        now = now.replace(tzinfo=datetime.timezone.utc)
-
-    now = now.replace(microsecond=0)
-    dt = dt.replace(microsecond=0)
+    dt, now = dt.replace(microsecond=0), now.replace(microsecond=0)
 
     if dt > now:
         delta = relativedelta(dt, now)
@@ -102,34 +95,30 @@ def human_timedelta(
 
     output = []
     for attr, brief_attr in attrs:
-        elem = getattr(delta, attr + "s")
-        if not elem:
+        value = getattr(delta, attr + "s")
+        if not value:
             continue
 
-        if attr == "day":
+        if attr == "day" and delta.weeks:
             weeks = delta.weeks
-            if weeks:
-                elem -= weeks * 7
-                if not brief:
-                    output.append(format(plural(weeks), "week"))
-                else:
-                    output.append(f"{weeks}w")
+            value -= weeks * 7
+            if not brief:
+                output.append(format(plural(weeks), "week"))
+            else:
+                output.append(f"{weeks}w")
 
-        if elem <= 0:
+        if value <= 0:
             continue
 
         if brief:
-            output.append(f"{elem}{brief_attr}")
+            output.append(f"{value}{brief_attr}")
         else:
-            output.append(format(plural(elem), attr))
+            output.append(format(plural(value), attr))
 
     if accuracy is not None:
         output = output[:accuracy]
 
-    if len(output) == 0:
+    if not output:
         return "now"
-    else:
-        if not brief:
-            return human_join(output, final="and") + output_suffix
-        else:
-            return "".join(output) + output_suffix
+
+    return "".join(output) + output_suffix if brief else human_join(output, final="and") + output_suffix

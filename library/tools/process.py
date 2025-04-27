@@ -6,30 +6,38 @@ Distributed on an "AS IS" basis, without warranties or conditions of any kind.
 Full license: https://www.eclipse.org/legal/epl-2.0/
 """
 
-
-from asyncio import Future
-from asyncio import ensure_future as future
-from asyncio import get_event_loop
+import asyncio
 from functools import partial, wraps
+from typing import Any, Callable, Coroutine, Optional
 
 
-def async_executor():
-    def outer(func):
+def async_executor() -> Callable[[Callable[..., Any]], Callable[..., Coroutine[Any, Any, Any]]]:
+    """
+    Decorator to run a sync function in a thread executor asynchronously.
+    """
+    def decorator(func: Callable[..., Any]) -> Callable[..., Coroutine[Any, Any, Any]]:
         @wraps(func)
-        def inner(*args, **kwargs):
+        async def wrapper(*args: Any, **kwargs: Any) -> Any:
+            loop = asyncio.get_running_loop()
             task = partial(func, *args, **kwargs)
-            return get_event_loop().run_in_executor(None, task)
+            return await loop.run_in_executor(None, task)
 
-        return inner
+        return wrapper
 
-    return outer
+    return decorator
 
 
-async def ensure_future(coro, silent: bool = True) -> None:
-    task: Future = future(coro)
-
+async def ensure_future(
+    coro: Coroutine[Any, Any, Any],
+    silent: bool = True,
+) -> Optional[Any]:
+    """
+    Schedules a coroutine to run, awaiting it.
+    If `silent` is True, exceptions are suppressed; otherwise, they propagate.
+    """
     try:
-        return await task
+        return await asyncio.ensure_future(coro)
     except Exception:
         if not silent:
             raise
+    return None

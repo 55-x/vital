@@ -1,20 +1,38 @@
+import os
+import shutil
 from importlib import import_module, reload
 from pathlib import Path
 
-import shutil
-import os
 
 def load_patches():
-    for patch in Path("library/patch").glob("**/*.py"):
+    """
+    Loads all Python patches from the 'library/patch' directory and clears Python cache files.
+    """
+    patch_directory = Path("library/patch")
+    if not patch_directory.exists():
+        print("No patches found in 'library/patch'.")
+        return
+
+    patches_loaded = 0
+    for patch in patch_directory.glob("**/*.py"):
         print(f"Loading patch: {patch.stem}")
         reload(import_module(f"library.patch.{patch.stem}"))
+        patches_loaded += 1
 
-    print("All vital's patches loaded!")
+    if patches_loaded:
+        print(f"All vital patches loaded! ({patches_loaded} patch(es))")
+    else:
+        print("No patches were loaded.")
 
-    for root, dirs, files in os.walk("."):
-        for dir_name in dirs:
-            if dir_name == '__pycache__':
-                full_path = os.path.join(root, dir_name)
-                shutil.rmtree(full_path)
+    # Clear Python cache files (__pycache__) in the current working directory
+    cleared_cache_files = 0
+    for root, dirs, _ in os.walk("."):
+        if '__pycache__' in dirs:
+            full_path = os.path.join(root, '__pycache__')
+            shutil.rmtree(full_path)
+            cleared_cache_files += 1
 
-    print("Cleared Cache Files")
+    if cleared_cache_files:
+        print(f"Cleared {cleared_cache_files} cache directory(ies).")
+    else:
+        print("No cache directories found to clear.")

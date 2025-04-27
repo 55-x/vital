@@ -6,74 +6,52 @@ Distributed on an "AS IS" basis, without warranties or conditions of any kind.
 Full license: https://www.eclipse.org/legal/epl-2.0/
 """
 
-
 import discord
 import os
 import psutil
 
 from discord.ext import commands
-from discord.ext.commands import Cog, command, group, hybrid_command, hybrid_group, cooldown, BucketType
+from discord.ext.commands import Cog, command, cooldown, BucketType, group
 from discord.ui import View, Button
 from discord.utils import format_dt
 
 from library.tools import human_timedelta, plural
 from library.vital import VitalSuper
 from library.utilities.context import VitalContext
-
 from library import config
 
 class Information(Cog, name="Information"):
-    def __init__(
-        self: "Information",
-        bot: VitalSuper
-    ) -> None:
+    def __init__(self: "Information", bot: VitalSuper) -> None:
         self.bot: VitalSuper = bot
 
     @command(
         name="avatar",
         usage="<member>",
         example="@network",
-        aliases=[
-            "av",
-            "avi",
-            "pfp",
-        ],
-        information={
-            "note": "User ID available"
-        },
+        aliases=["av", "avi", "pfp"],
+        information={"note": "User ID available"},
     )
     @cooldown(1, 2.5, BucketType.user)
     async def avatar(self, ctx: VitalContext, member: discord.Member | discord.User = None) -> discord.Message:
         """
         View the avatar of a member or yourself.
         """
-
         member = member or ctx.author
-
         color = await ctx.dominant(ctx, member.avatar.url)
-        
+
         return await ctx.send(
             embed=discord.Embed(
                 color=color,
                 url=member.avatar or member.default_avatar,
                 title=f"{member.name}'s avatar",
-            ).set_image(
-                url=member.avatar or member.default_avatar
-            )
+            ).set_image(url=member.avatar or member.default_avatar)
         )
-    
+
     @command(
         name="serveravatar",
         usage="<member>",
         example="@ozu",
-        aliases=[
-            "sav",
-            "savi",
-            "spfp",
-            "serverav",
-            "gav",
-            "guildav",
-        ],
+        aliases=["sav", "savi", "spfp", "serverav", "gav", "guildav"],
         information={"note": "User ID available"},
     )
     @cooldown(1, 2.5, BucketType.user)
@@ -81,17 +59,14 @@ class Information(Cog, name="Information"):
         """
         Get the server avatar of a member or yourself.
         """
-
         member = member or ctx.author
+
         if not member.guild_avatar:
             return await ctx.warn(
-                "You don't have a **server avatar** set!"
-                if member == ctx.author
-                else f"**{member}** doesn't have a **server avatar** set!"
+                f"{'You' if member == ctx.author else f'{member}'} don't have a **server avatar** set!"
             )
-        
-        color = await ctx.dominant(ctx, member.guild_avatar.url)
 
+        color = await ctx.dominant(ctx, member.guild_avatar.url)
         return await ctx.send(
             embed=discord.Embed(
                 color=color,
@@ -99,80 +74,60 @@ class Information(Cog, name="Information"):
                 title=f"{member.name}'s server avatar",
             ).set_image(url=member.guild_avatar)
         )
-    
+
     @command(
         name="banner",
         usage="<member/user>",
         example="@network",
-        aliases=[
-            "bnr"
-        ],
-        information={
-            "note": "User ID available"
-        },
+        aliases=["bnr"],
+        information={"note": "User ID available"},
     )
     @cooldown(1, 2.5, BucketType.user)
     async def banner(self, ctx: VitalContext, user: discord.Member | discord.User = None) -> discord.Message:
         """
         View the banner of a member or yourself.
         """
-
         user = user or ctx.author
         user = await self.bot.fetch_user(user.id)
-        if not user: # This is for debugging purposes.
+
+        if not user:
+            return await ctx.warn(f"Unable to find the user: `{user}`")
+
+        if not user.banner:
             return await ctx.warn(
-                f"Unable to find the user: `{user}`"
+                f"{'You' if user == ctx.author else f'{user.name}'} don't have a **banner** set!"
             )
-        else:
-            if not user.banner:
-                return await ctx.warn(
-                    "You don't have a **banner** set!"
-                    if user == ctx.author
-                    else f"**{user.name}** doesn't have a **banner** set!"
-                )
-            
+
         color = await ctx.dominant(ctx, user.banner.url)
-            
-        await ctx.send(
+        return await ctx.send(
             embed=discord.Embed(
                 color=color,
                 title=f"{user.name}'s banner",
-                url=user.banner.url
-            ).set_image(
-                url=user.banner.url
-            )
+                url=user.banner.url,
+            ).set_image(url=user.banner.url)
         )
 
     @command(
-        name='membercount',
-        aliases=['mc'],
+        name="membercount",
+        aliases=["mc"],
+        help="View the total member count of the server, including breakdowns for humans and bots."
     )
     @cooldown(1, 2.5, BucketType.user)
     async def membercount(self, ctx: VitalContext):
         """
-        View the member count of the server
+        View the member count of the server, including breakdowns for humans and bots.
         """
-
         bots = sum(1 for member in ctx.guild.members if member.bot)
         humans = sum(1 for member in ctx.guild.members if not member.bot)
 
-        embed = discord.Embed(
-            color=config.Color.default,
+        embed = discord.Embed(color=config.Color.default).add_field(
+            name="Users", value=f"{len(ctx.guild.members):,}", inline=True
         ).add_field(
-            name="Users",
-            value=f"{len(ctx.guild.members):,}",
-            inline=True
+            name="Humans", value=f"{humans:,}", inline=True
         ).add_field(
-            name="Humans",
-            value=f"{humans:,}",
-            inline=True
-        ).add_field(
-            name="Bots",
-            value=f"{bots:,}",
-            inline=True
+            name="Bots", value=f"{bots:,}", inline=True
         ).set_author(
-            name=f"{ctx.guild.name}'s statistics",
-            icon_url=ctx.guild.icon
+            name=f"{ctx.guild.name}'s statistics", icon_url=ctx.guild.icon
         )
 
         await ctx.send(embed=embed)
@@ -182,178 +137,118 @@ class Information(Cog, name="Information"):
         name="roleinfo",
         usage="<role>",
         example='Friends',
-        aliases=[
-            "rinfo",
-            "ri",
-        ],
+        aliases=["rinfo", "ri"],
     )
     @cooldown(1, 2.5, BucketType.user)
     async def roleinfo(self, ctx: VitalContext, *, role: str = None) -> discord.Message:
         """
-        View information about a role
+        View information about a role.
         """
-
         role = role or ctx.author.top_role
 
-        if role == "everyone" or "@everyone":
+        # Handling @everyone role more clearly
+        if role == ctx.guild.default_role or "@everyone" or "everyone":
             role = ctx.guild.default_role
+            role_name = "@everyone"
+            role_color = config.Color.default
+        else:
+            role_name = role.name
+            role_color = role.color
 
-        embed = discord.Embed(
-            color=role.color,
-            title=role.name,
-        )
+        embed = discord.Embed(color=role_color, title=role_name)
+
+        # Set role icon if it exists
         if isinstance(role.display_icon, discord.Asset):
             embed.set_thumbnail(url=role.display_icon)
 
-        embed.add_field(
-            name="Role ID",
-            value=f"`{role.id}`",
-            inline=True,
-        )
-        embed.add_field(
-            name="Guild",
-            value=f"{ctx.guild} (`{ctx.guild.id}`)",
-            inline=True,
-        )
-        embed.add_field(
-            name="Color",
-            value=f"`{str(role.color).upper()}`",
-            inline=True,
-        )
+        embed.add_field(name="Role ID", value=f"`{role.id}`", inline=True)
+        embed.add_field(name="Guild", value=f"{ctx.guild} (`{ctx.guild.id}`)", inline=True)
+        embed.add_field(name="Color", value=f"`{str(role.color).upper()}`", inline=True)
         embed.add_field(
             name="Creation Date",
-            value=(
-                format_dt(role.created_at, style="f")
-                + " **("
-                + format_dt(role.created_at, style="R")
-                + ")**"
-            ),
-            inline=False,
-        )
-        embed.add_field(
-            name=f"{len(role.members):,} Member(s)",
-            value=(
-                "No members in this role"
-                if not role.members
-                else ", ".join([user.name for user in role.members][:7])
-                + ("..." if len(role.members) > 7 else "")
-            ),
+            value=f"{format_dt(role.created_at, style='f')} **({format_dt(role.created_at, style='R')})**",
             inline=False,
         )
 
+        # Improved member list presentation with handling for large member lists
+        if role.members:
+            members_list = ", ".join([user.name for user in role.members][:7])
+            members_more = "..." if len(role.members) > 7 else ""
+            embed.add_field(
+                name=f"{len(role.members):,} Member(s)",
+                value=f"{members_list} {members_more}",
+                inline=False,
+            )
+        else:
+            embed.add_field(name="Members", value="No members in this role", inline=False)
+
         return await ctx.send(embed=embed)
+
 
     @command(
         name="channelinfo",
         usage="<channel>",
         example='#general',
-        aliases=[
-            "cinfo",
-            "ci",
-        ],
+        aliases=["cinfo", "ci"],
     )
     @cooldown(1, 2.5, BucketType.user)
     async def channelinfo(
         self,
         ctx: VitalContext,
         *,
-        channel: discord.TextChannel
-        | discord.VoiceChannel
-        | discord.CategoryChannel = None,
+        channel: discord.TextChannel | discord.VoiceChannel | discord.CategoryChannel = None,
     ) -> discord.Message:
         """
-        View information about a channel
+        View information about a channel.
         """
-
         channel = channel or ctx.channel
-        if not isinstance(
-            channel,
-            (discord.TextChannel, discord.VoiceChannel, discord.CategoryChannel),
-        ):
+        if not isinstance(channel, (discord.TextChannel, discord.VoiceChannel, discord.CategoryChannel)):
             return await ctx.send_help()
 
         embed = discord.Embed(title=channel.name)
 
-        embed.add_field(
-            name="Channel ID",
-            value=f"`{channel.id}`",
-            inline=True,
-        )
-        embed.add_field(
-            name="Type",
-            value=f"`{channel.type}`",
-            inline=True,
-        )
-        embed.add_field(
-            name="Guild",
-            value=f"{ctx.guild} (`{ctx.guild.id}`)",
-            inline=True,
-        )
+        embed.add_field(name="Channel ID", value=f"`{channel.id}`", inline=True)
+        embed.add_field(name="Type", value=f"`{channel.type}`", inline=True)
+        embed.add_field(name="Guild", value=f"{ctx.guild} (`{ctx.guild.id}`)", inline=True)
 
         if category := channel.category:
-            embed.add_field(
-                name="Category",
-                value=f"{category} (`{category.id}`)",
-                inline=False,
-            )
+            embed.add_field(name="Category", value=f"{category} (`{category.id}`)", inline=False)
 
         if isinstance(channel, discord.TextChannel) and channel.topic:
-            embed.add_field(
-                name="Topic",
-                value=channel.topic,
-                inline=False,
-            )
+            embed.add_field(name="Topic", value=channel.topic, inline=False)
 
         elif isinstance(channel, discord.VoiceChannel):
-            embed.add_field(
-                name="Bitrate",
-                value=f"{int(channel.bitrate / 1000)} kbps",
-                inline=False,
-            )
-            embed.add_field(
-                name="User Limit",
-                value=(channel.user_limit or "Unlimited"),
-                inline=False,
-            )
+            embed.add_field(name="Bitrate", value=f"{int(channel.bitrate / 1000)} kbps", inline=False)
+            embed.add_field(name="User Limit", value=(channel.user_limit or "Unlimited"), inline=False)
 
         elif isinstance(channel, discord.CategoryChannel) and channel.channels:
             embed.add_field(
-                name=f"{len(channel.channels)} Children",
-                value=", ".join([child.name for child in channel.channels]),
+                name=f"{len(channel.channels)} Children", 
+                value=", ".join([child.name for child in channel.channels]), 
                 inline=False,
             )
 
         embed.add_field(
             name="Creation Date",
-            value=(
-                format_dt(channel.created_at, style="f")
-                + " **("
-                + format_dt(channel.created_at, style="R")
-                + ")**"
-            ),
+            value=f"{format_dt(channel.created_at, style='f')} **({format_dt(channel.created_at, style='R')})**",
             inline=False,
         )
 
         return await ctx.send(embed=embed)
 
+
     @command(
         name="inviteinfo",
         usage="(invite)",
         example='/slashyea',
-        aliases=[
-            "ii",
-        ],
+        aliases=["ii"],
     )
     @cooldown(1, 2.5, BucketType.user)
     async def inviteinfo(self, ctx: VitalContext, invite: discord.Invite) -> discord.Message:
         """
-        View basic invite code information
+        View basic invite code information.
         """
-
-        if invite.guild.icon:
-            color = await ctx.dominant(ctx, invite.guild.icon.url)
-        else:
-            color = config.Color.default
+        color = await ctx.dominant(ctx, invite.guild.icon.url) if invite.guild.icon else config.Color.default
 
         embed = discord.Embed(title=f"Invite Code: {invite.code}")
         embed.set_thumbnail(url=invite.guild.icon)
@@ -363,39 +258,21 @@ class Information(Cog, name="Information"):
             value=(
                 f"**Name:** {invite.channel.name} (`{invite.channel.type}`)\n"
                 f"**ID:** `{invite.channel.id}`\n"
-                "**Created:** "
-                + format_dt(
-                    invite.channel.created_at,
-                    style="f",
-                )
-                + "\n"
-                "**Invite Expiration:** "
-                + (
-                    format_dt(
-                        invite.expires_at,
-                        style="R",
-                    )
-                    if invite.expires_at
-                    else "Never"
-                )
-                + "\n"
+                "**Created:** " + format_dt(invite.channel.created_at, style="f") + "\n"
+                "**Invite Expiration:** " + (format_dt(invite.expires_at, style="R") if invite.expires_at else "Never") + "\n"
                 "**Inviter:** Unknown\n"
                 "**Temporary:** N/A\n"
                 "**Usage:** N/A"
             ),
             inline=True,
         )
+
         embed.add_field(
             name="Guild",
             value=(
                 f"**Name:** {invite.guild.name}\n"
                 f"**ID:** `{invite.guild.id}`\n"
-                "**Created:** "
-                + format_dt(
-                    invite.guild.created_at,
-                    style="f",
-                )
-                + "\n"
+                "**Created:** " + format_dt(invite.guild.created_at, style="f") + "\n"
                 f"**Members:** {invite.approximate_member_count:,}\n"
                 f"**Members Online:** {invite.approximate_presence_count:,}\n"
                 f"**Verification Level:** {invite.guild.verification_level.name.title()}"
@@ -404,20 +281,13 @@ class Information(Cog, name="Information"):
         )
 
         view = View()
-        for button in [
-            Button(
-                emoji=emoji,
-                label=key,
-                url=asset.url,
-            )
-            for emoji, key, asset in [
-                ("🖼", "Icon", invite.guild.icon),
-                ("🎨", "Splash", invite.guild.splash),
-                ("🏳", "Banner", invite.guild.banner),
-            ]
-            if asset
+        for emoji, key, asset in [
+            ("🖼", "Icon", invite.guild.icon),
+            ("🎨", "Splash", invite.guild.splash),
+            ("🏳", "Banner", invite.guild.banner),
         ]:
-            view.add_item(button)
+            if asset:
+                view.add_item(Button(emoji=emoji, label=key, url=asset.url))
 
         return await ctx.send(embed=embed, view=view)
 

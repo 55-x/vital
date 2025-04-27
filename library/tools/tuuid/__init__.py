@@ -26,68 +26,74 @@ import threading
 import time
 from datetime import datetime
 from typing import Optional, Union
-
 from ._hashids import Hashids
 
+
+# Initialize a Hashids instance
 _hashids = Hashids()
 _ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890"
+
+# Lock to ensure thread-safety when generating tuuids
 _tuuid_lock = threading.Lock()
 
 
-def from_datetime(datetime: datetime) -> str:
-    """Generate tuuid from datetime
+def from_datetime(dt: datetime) -> str:
+    """Generate a unique identifier (tuuid) from a datetime object.
 
     Args:
-        datetime (datetime)
+        dt (datetime): The datetime object to convert.
 
     Returns:
-        str
+        str: The generated tuuid.
     """
-    return _hashids.decode(int(datetime.timestamp()))
+    return _hashids.decode(int(dt.timestamp()))
 
 
-def from_ts(timestamp: Union[float, int]) -> str:
-    """Generate tuuid from timestamp
+def from_timestamp(timestamp: Union[float, int]) -> str:
+    """Generate a unique identifier (tuuid) from a Unix timestamp.
 
     Args:
-        timestamp Union[float, int]
+        timestamp (Union[float, int]): The timestamp to convert.
 
     Returns:
-        str
+        str: The generated tuuid.
     """
-
     return _hashids.decode(int(timestamp))
 
 
 def tuuid() -> str:
-    """Generate a timstamp based hashid.
-    Utilizes a mutex to ensure hashes are unique.
+    """Generate a timestamp-based unique identifier (tuuid).
+
+    This function uses a mutex to ensure thread-safety and uniqueness of the hash.
 
     Returns:
-        str: the tuuid
+        str: The generated tuuid.
     """
     with _tuuid_lock:
-
         return _hashids.encode(time.time_ns())
 
 
 def decode(tuuid: str, return_type: Optional[str] = "date") -> Union[datetime, int]:
-    """Decode a tuuid to Timestamp or datetime.dateimte
+    """Decode a tuuid back to a timestamp or datetime object.
 
     Args:
-        tuuid (str): A tuuid generated from tuuid.random()
-        return_type (Optional[str], optional): Return type. Options  of 'date' or 'ts'. Defaults to "date".
+        tuuid (str): The tuuid to decode.
+        return_type (Optional[str], optional): The type of the result. 
+            Options are 'date' (default) for a datetime object, 
+            or 'ts' for a Unix timestamp.
 
     Returns:
-        Union[datetime, int]: Decoded hashid
+        Union[datetime, int]: The decoded result, either a datetime object or a Unix timestamp.
     """
+    decoded_hashid = _hashids.decode(tuuid)[0]
+    timestamp_seconds = decoded_hashid / 1_000_000_000  # Convert nanoseconds to seconds
 
-    hashid_decoded = _hashids.decode(tuuid)[0]
-    times = hashid_decoded / 1000000000
-
-    timestamp = int(times)
+    timestamp = int(timestamp_seconds)
+    
     if return_type == "date":
         return datetime.fromtimestamp(timestamp)
-
+    
     if return_type in ("ts", "timestamp"):
         return timestamp
+    
+    raise ValueError("Invalid return_type. Expected 'date' or 'ts'.")

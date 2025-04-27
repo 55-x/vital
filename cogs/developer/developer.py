@@ -6,33 +6,31 @@ Distributed on an "AS IS" basis, without warranties or conditions of any kind.
 Full license: https://www.eclipse.org/legal/epl-2.0/
 """
 
-
 import discord
-
 from discord.ext import commands
-from discord.ext.commands import command, group, CommandError
-from discord.ext.commands import Cog
+from discord.ext.commands import command, Cog, CommandError
 from discord.utils import format_dt
 
 from library.vital import VitalSuper
 from library.utilities.context import VitalContext
 from library import config
 
+
 class Developer(Cog, name="Developer"):
-    def __init__(
-        self: "Developer",
-        bot: VitalSuper
-    ) -> None:
+    def __init__(self: "Developer", bot: VitalSuper) -> None:
         self.bot: VitalSuper = bot
 
     async def cog_check(self, ctx: VitalContext) -> bool:
+        """Only allow the bot owner to use these commands."""
         return await self.bot.is_owner(ctx.author)
 
     @command(
         name="traceback",
         aliases=["trace", "tb"],
+        help="Fetch and display a traceback error report by error code or the most recent one."
     )
     async def traceback(self, ctx: VitalContext, error_code: str = None) -> discord.Message:
+        """Show traceback information for errors based on an optional error code."""
 
         if not error_code:
             error = await self.bot.db.fetchrow(
@@ -45,7 +43,7 @@ class Developer(Cog, name="Developer"):
             )
             if not error:
                 return await ctx.warn(
-                    "No **error code** was found matching the argument provided"
+                    f"No error found matching code `{error_code}`."
                 )
 
         embed = discord.Embed(
@@ -65,30 +63,41 @@ class Developer(Cog, name="Developer"):
     @command(
         name="me",
         aliases=["m"],
+        help="Delete a number of messages in the current channel authored by you."
     )
     async def me(self, ctx: VitalContext, amount: int = 100) -> None:
-
+        """Delete a specific number of your messages in the channel."""
+        
         await ctx.message.delete()
         await ctx.channel.purge(limit=amount, check=lambda m: m.author == ctx.author)
 
     @command(
         name="reload",
         aliases=["rl"],
+        help="Reload a specified cog, or use '~' to indicate that all cogs should be reloaded using jishaku."
     )
     async def reload(self, ctx: VitalContext, cog: str) -> None:
-
+        """Reload a specified cog."""
+        
         await ctx.message.delete()
 
         if cog == "~":
-            return await ctx.deny("Please reload the cogs using jishaku for reloading all.")
+            return await ctx.deny(
+                "Please use jishaku to reload all cogs."
+            )
         
         try:
             await self.bot.reload_extension(f"cogs.{cog.lower()}")
-            await ctx.send(embed=discord.Embed(
-                colour=config.Color.approve,
-                description=f"Reloaded: `vital/cogs.{cog.lower()}`."
-            ), delete_after=5)
+            await ctx.send(
+                embed=discord.Embed(
+                    colour=config.Color.approve,
+                    description=f"Successfully reloaded: `vital/cogs.{cog.lower()}`."
+                ),
+                delete_after=5
+            )
             print(f"[INFO] 🔄️ - Reloaded cogs.{cog.lower()}.")
         except CommandError as e:
-            await ctx.warn(f"Failed to reload `vital/cogs.{cog.lower()}`.", delete_after=5)
+            await ctx.warn(
+                f"Failed to reload `vital/cogs.{cog.lower()}`: {str(e)}", delete_after=5
+            )
             print(f"[WARN] ⚠️ - Failed to reload cogs.{cog.lower()}")
