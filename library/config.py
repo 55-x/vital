@@ -6,7 +6,7 @@ Distributed on an "AS IS" basis, without warranties or conditions of any kind.
 Full license: https://www.eclipse.org/legal/epl-2.0/
 """
 
-
+# Enable alpha token when in development mode.
 token: str = "MTM2NTMzOTU1MzM5MjYyMzY1OA.GWc3LO.bbNdAWuTruB7KTdjamQBn3Cs9pbBaOhiBaE3XE"
 owner_ids = [110267825616084992] # network's id
 admin_ids = [315600386230714368, 286229269779185666]
