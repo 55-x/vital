@@ -43,7 +43,7 @@ class PaginatorButton(Button):
             child.disabled = True
         await self.view.message.edit(view=self.view)
 
-        prompt = await interaction.neutral("What **page** would you like to skip to?", emoji="🔢")
+        prompt = await interaction.neutral(content="What **page** would you like to skip to?", emoji="🔢")
 
         try:
             response = await self.view.ctx.bot.wait_for(

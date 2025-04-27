@@ -72,6 +72,7 @@ class VitalSuper(AutoShardedBot):
         self.node: Node
         self.cache: VitalCache = VitalCache(self)
         self.session: ClientSession
+        self.voice_join_times = {}
         self.run()
 
     def run(self):

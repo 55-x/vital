@@ -21,9 +21,10 @@ from discord.ext.commands import (
     has_permissions,
     Converter,
 )
-from discord.utils import format_dt
+from discord.utils import format_dt, utcnow
 from discord.ext import commands
 
+from datetime import timedelta
 from library.tools import ratelimiter, Bitrate, Region
 from library import config
 from library.vital import VitalSuper
@@ -334,7 +335,9 @@ class VoiceMaster(Cog):
             "voicemaster defaultbitrate",
             "drag",
             "drag private",
-            "drag all"
+            "drag all",
+            "voicemaster leaderboard",
+            "voicemaster leaderboard top10"
         ):
             return True
 
@@ -948,14 +951,18 @@ class VoiceMaster(Cog):
             "remove",
             "deny",
             "kick",
+            "ban"
         ],
     )
     async def voicemaster_reject(
-        self, ctx: VitalContext, *, target: discord.Member | discord.Role
+        self, ctx: VitalContext, *, target: discord.Member | discord.Role = None
     ) -> Message:
         """
         Reject a member or role from joining your VC
         """
+
+        if not target:
+            return await ctx.send_help()
 
         await ctx.author.voice.channel.set_permissions(
             target,
@@ -1149,3 +1156,135 @@ class VoiceMaster(Cog):
                 color=config.Color.approve,
                 description=f"Moved: {', '.join(moved_members)} to {new_channel.mention}"
             ))
+
+
+    @Cog.listener()
+    async def on_voice_state_update(self, member: discord.Member, before: VoiceState, after: VoiceState):
+
+        if member.bot:
+            return
+        
+        guild_id = member.guild.id
+        user_id = member.id
+        key = (guild_id, user_id)
+        now = utcnow()
+
+        if before.channel != after.channel:
+            if before.channel and key in self.bot.voice_join_times:
+                join_time = self.bot.voice_join_times.pop(key)
+                duration = int((now - join_time).total_seconds())
+
+                await self.bot.db.execute(
+                    """
+                    INSERT INTO voicemaster.leaderboard (guild_id, user_id, total_voice_time)
+                    VALUES ($1, $2, $3)
+                    ON CONFLICT (guild_id, user_id)
+                    DO UPDATE SET total_voice_time = leaderboard.total_voice_time + $3
+                    """,
+                    guild_id,
+                    user_id,
+                    duration
+                )
+
+            if after.channel:
+                self.bot.voice_join_times[key] = now
+
+    @voicemaster.group(
+        name="leaderboard",
+        aliases=['lb'],
+        invoke_without_command=True,
+    )
+    async def leaderboard(self, ctx: VitalContext):
+        """
+        View all the users in the voice leaderboard.
+        """
+
+        rows = await self.bot.db.fetch(
+            """
+            SELECT user_id, total_voice_time
+            FROM voicemaster.leaderboard
+            WHERE guild_id = $1
+            ORDER BY total_voice_time DESC
+            """,
+            ctx.guild.id
+        )
+
+        if not rows:
+            return await ctx.send("No voice activity found yet.")
+
+        lines = []
+        for index, row in enumerate(rows, start=1):
+            member = ctx.guild.get_member(row['user_id'])
+            name = member.display_name if member else f"<@{row['user_id']}>"
+            time_str = str(timedelta(seconds=row['total_voice_time']))
+            lines.append(f"**[{name}](https://discord.com/users/{row['user_id']})** — `{time_str}`")
+
+        return await ctx.paginate(
+            discord.Embed(
+                title=f"Voice Leaderboard",
+                description="\n".join(lines)
+            ).set_author(
+                name=ctx.guild.name,
+                icon_url=ctx.guild.icon
+            )
+        )
+
+    @leaderboard.command(
+        name="top10",
+    )
+    async def leaderboard_top10(self, ctx: VitalContext):
+        """
+        View the top 10 users in the voice leaderboard.
+        """
+
+        rows = await self.bot.db.fetch(
+            """
+            SELECT user_id, total_voice_time
+            FROM voicemaster.leaderboard
+            WHERE guild_id = $1
+            ORDER BY total_voice_time DESC
+            LIMIT 10
+            """,
+            ctx.guild.id
+        )
+
+        if not rows:
+            return await ctx.send("No voice activity found yet.")
+
+        lines = []
+        for index, row in enumerate(rows, start=1):
+            member = ctx.guild.get_member(row['user_id'])
+            name = member.display_name if member else f"<@{row['user_id']}>"
+            time_str = str(timedelta(seconds=row['total_voice_time']))
+            lines.append(f"**[{name}](https://discord.com/users/{row['user_id']})** — `{time_str:,}`")  # Add the entry number
+
+        return await ctx.paginate(
+            discord.Embed(
+                title=f"Voice Leaderboard - Top 10",
+                description="\n".join(lines)
+            ).set_author(
+                name=ctx.guild.name,
+                icon_url=ctx.guild.icon
+            )
+        )
+
+    @leaderboard.command(
+        name='clear'
+    )
+    @has_permissions(manage_guild=True)
+    async def leaderboard_clear(self, ctx: VitalContext):
+        """
+        Clear the current leaderboard.
+        """
+
+        await self.bot.db.execute(
+            """
+            DELETE FROM voicemaster.leaderboard
+            WHERE guild_id = $1
+            """,
+            ctx.guild.id
+        )
+
+        await ctx.approve(
+            f"I have reset the voice chat leaderboard."
+        )

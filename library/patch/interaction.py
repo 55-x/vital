@@ -45,7 +45,7 @@ async def neutral(self, content: str, emoji: str = "", **kwargs) -> WebhookMessa
     :param kwargs: Additional arguments for `send_embed_response()`.
     :return: The sent message.
     """
-    return await self.send_embed_response(content, color=config.Color.default, emoji=emoji, **kwargs)
+    return await send_embed_response(content, color=config.Color.default, emoji=emoji, **kwargs)
 
 
 async def approve(self, content: str, emoji: str = config.Emote.approve, **kwargs) -> WebhookMessage:
@@ -57,7 +57,7 @@ async def approve(self, content: str, emoji: str = config.Emote.approve, **kwarg
     :param kwargs: Additional arguments for `send_embed_response()`.
     :return: The sent message.
     """
-    return await self.send_embed_response(content, color=config.Color.approve, emoji=emoji, **kwargs)
+    return await send_embed_response(content, color=config.Color.approve, emoji=emoji, **kwargs)
 
 
 async def warn(self, content: str, emoji: str = config.Emote.warn, **kwargs) -> WebhookMessage:
@@ -69,7 +69,7 @@ async def warn(self, content: str, emoji: str = config.Emote.warn, **kwargs) -> 
     :param kwargs: Additional arguments for `send_embed_response()`.
     :return: The sent message.
     """
-    return await self.send_embed_response(content, color=config.Color.warn, emoji=emoji, **kwargs)
+    return await send_embed_response(content, color=config.Color.warn, emoji=emoji, **kwargs)
 
 
 async def deny(self, content: str, emoji: str = config.Emote.deny, **kwargs) -> WebhookMessage:
@@ -81,7 +81,7 @@ async def deny(self, content: str, emoji: str = config.Emote.deny, **kwargs) -> 
     :param kwargs: Additional arguments for `send_embed_response()`.
     :return: The sent message.
     """
-    return await self.send_embed_response(content, color=config.Color.deny, emoji=emoji, **kwargs)
+    return await send_embed_response(content, color=config.Color.deny, emoji=emoji, **kwargs)
 
 
 # Extend the Interaction class with custom methods

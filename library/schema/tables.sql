@@ -87,6 +87,12 @@ CREATE TABLE IF NOT EXISTS voicemaster.channels (
     owner_id BIGINT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS voicemaster.leaderboard (
+    guild_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    total_voice_time BIGINT DEFAULT 0,
+    PRIMARY KEY (guild_id, user_id)
+);
 
 --- LastFM ---
 

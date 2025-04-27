@@ -67,15 +67,23 @@ def human_timedelta(
     brief: bool = False,
     suffix: bool = True,
 ) -> str:
-    """Returns a human-readable difference between two datetimes."""
-    if isinstance(dt, timedelta):
-        dt = datetime.datetime.utcfromtimestamp(dt.total_seconds())
+    if isinstance(dt, (int, float)):
+        dt = datetime.datetime.utcfromtimestamp(dt)
+    elif isinstance(dt, datetime.timedelta):
+        dt = datetime.datetime.utcnow() + dt
+    elif not isinstance(dt, datetime.datetime):
+        raise TypeError(f"Expected datetime, int, float, or timedelta, got {type(dt).__name__}")
 
     now = source or datetime.datetime.now(datetime.timezone.utc)
-    dt = dt.replace(tzinfo=dt.tzinfo or datetime.timezone.utc)
-    now = now.replace(tzinfo=now.tzinfo or datetime.timezone.utc)
 
-    dt, now = dt.replace(microsecond=0), now.replace(microsecond=0)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=datetime.timezone.utc)
+
+    now = now.replace(microsecond=0)
+    dt = dt.replace(microsecond=0)
 
     if dt > now:
         delta = relativedelta(dt, now)
@@ -95,30 +103,34 @@ def human_timedelta(
 
     output = []
     for attr, brief_attr in attrs:
-        value = getattr(delta, attr + "s")
-        if not value:
+        elem = getattr(delta, attr + "s")
+        if not elem:
             continue
 
-        if attr == "day" and delta.weeks:
+        if attr == "day":
             weeks = delta.weeks
-            value -= weeks * 7
-            if not brief:
-                output.append(format(plural(weeks), "week"))
-            else:
-                output.append(f"{weeks}w")
+            if weeks:
+                elem -= weeks * 7
+                if not brief:
+                    output.append(format(plural(weeks), "week"))
+                else:
+                    output.append(f"{weeks}w")
 
-        if value <= 0:
+        if elem <= 0:
             continue
 
         if brief:
-            output.append(f"{value}{brief_attr}")
+            output.append(f"{elem}{brief_attr}")
         else:
-            output.append(format(plural(value), attr))
+            output.append(format(plural(elem), attr))
 
     if accuracy is not None:
         output = output[:accuracy]
 
-    if not output:
+    if len(output) == 0:
         return "now"
-
-    return "".join(output) + output_suffix if brief else human_join(output, final="and") + output_suffix
+    else:
+        if not brief:
+            return human_join(output, final="and") + output_suffix
+        else:
+            return "".join(output) + output_suffix

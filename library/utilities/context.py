@@ -16,6 +16,13 @@ from library.utilities.paginator import Paginator
 from library.tools.text import shorten, plural
 from library.utilities.functions.dominant import dominant
 
+def as_chunks(data, chunk_size):
+    """
+    Split the data into chunks of a given size.
+    """
+    for i in range(0, len(data), chunk_size):
+        yield data[i:i + chunk_size]
+
 
 class VitalContext(commands.Context):
     flags: typing.Dict[str, typing.Any] = {}
@@ -73,58 +80,77 @@ class VitalContext(commands.Context):
 
     async def paginate(
         self,
-        data: typing.Union[discord.Embed, typing.List[typing.Union[discord.Embed, str]]],
+        data: discord.Embed | list[discord.Embed | str],
         chunk_after: int = 10,
         entry_difference: int = 0,
         display_entries: bool = True,
         text: str = "entry|entries",
         of_text: str = None,
     ) -> discord.Message:
-        entries, temp_data = 0, []
-
         if isinstance(data, discord.Embed):
-            embed = data.copy()
-            description = data.description
-            if description:
-                lines = [line for line in description.splitlines() if line.strip()]
-                for chunk in as_chunks(lines, chunk_after):
-                    _chunk = [f"`{entries + i + 1}` {line}" if display_entries else line for i, line in enumerate(chunk)]
-                    embed.description = "\n".join(_chunk)
-                    temp_data.append(embed.copy())
-            elif data._fields:
-                for chunk in as_chunks(data._fields, chunk_after):
-                    embed._fields = []
+            entries: int = 0
+            temp_data: list[discord.Embed] = []
+            embed: discord.Embed = data.copy()
+
+            # Handle descriptions (text within the embed)
+            if description := data.description:
+                # Split the description text into chunks properly
+                description_chunks = as_chunks(description.split('\n'), chunk_after)
+                for chunk in description_chunks:
+                    _chunk = []
+                    for entry in chunk:
+                        entries += 1
+                        # Add numbering if display_entries is True
+                        _chunk.append((f"`{entries}` " if display_entries else "") + entry)
+
+                    embed.description = "\n".join(_chunk)  # Set chunked description to embed
+                    temp_data.append(embed.copy())  # Store the chunked embed
+
+            # Handle fields (embed fields)
+            elif fields := data._fields:
+                # Split fields into chunks properly
+                fields_chunks = as_chunks(fields, chunk_after)
+                for chunk in fields_chunks:
+                    embed._fields = list()
                     for field in chunk:
                         entries += 1
-                        embed.add_field(**field)
-                    temp_data.append(embed.copy())
-            data = temp_data
-        else:
-            if isinstance(data[0], str):
-                data = [entry.strip() for entry in data if entry.strip()]
-            entries = len(data)
+                        embed.add_field(**field)  # Add the field to the embed
 
+                    temp_data.append(embed.copy())  # Store the chunked embed
+
+            data = temp_data  # Final list of embeds after chunking
+
+        else:
+            entries = len(data)  # If data is a list, just count the entries
+
+        # Handle pagination of embeds
         if isinstance(data[0], discord.Embed):
             if entry_difference:
                 entries -= entry_difference
 
             for page, embed in enumerate(data):
-                await self.style_embed(embed)
-                footer = embed.footer
-                footer_text = (
-                    f"Page {page + 1}/{len(data)} "
-                    + (f"({plural(entries):{text}})" if of_text is None else f"of {of_text}")
-                )
-                if footer and footer.text:
-                    footer_text += f" ∙ {footer.text}"
+                await self.style_embed(embed)  # Style the embed before sending
+                # Set the embed footer with page and entry info
+                if footer := embed.footer:
+                    embed.set_footer(
+                        text=(
+                            f"Page {page + 1}/{len(data)} "
+                            + (f"({plural(entries):{text}})" if of_text is None else f"of {of_text}")
+                            + (f" ∙ {footer.text}" if footer.text else "")
+                        ),
+                        icon_url=footer.icon_url,
+                    )
+                else:
+                    embed.set_footer(
+                        text=(
+                            f"Page {page + 1}/{len(data)} "
+                            + (f"({plural(entries):{text}})" if of_text is None else f"of {of_text}")
+                            + (f" ∙ {footer.text}" if footer.text else "")
+                        ),
+                    )
 
-                embed.set_footer(
-                    text=footer_text,
-                    icon_url=footer.icon_url if footer else None,
-                )
-
-        paginator = Paginator(self, data)
-        return await paginator.start()
+        paginator = Paginator(self, data)  # Set up the paginator
+        return await paginator.start()  # Start the pagination process
 
     async def style_embed(self, embed: discord.Embed) -> discord.Embed:
         """

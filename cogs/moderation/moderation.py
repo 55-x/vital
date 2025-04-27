@@ -36,10 +36,13 @@ class Moderation(Cog, name="Moderation"):
     )
     @commands.has_permissions(kick_members=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
-    async def kick(self, ctx: VitalContext, member: Member, reason: str = None) -> None:
+    async def kick(self, ctx: VitalContext, member: Member = None, reason: str = None) -> None:
         """
         Kick a member from the server
         """
+
+        if not member:
+            return await ctx.send_help()
 
         if member.id == ctx.author.id:
             return await ctx.deny("You can't kick yourself.")
@@ -72,10 +75,13 @@ class Moderation(Cog, name="Moderation"):
     )
     @has_permissions(ban_members=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
-    async def ban(self, ctx: VitalContext, member: Member, reason: str = None) -> None:
+    async def ban(self, ctx: VitalContext, member: Member = None, reason: str = None) -> None:
         """
         Ban a member from the server
         """
+
+        if not member:
+            return await ctx.send_help()
 
         if member.id == ctx.author.id:
             return await ctx.deny("You can't ban yourself.")
@@ -107,10 +113,13 @@ class Moderation(Cog, name="Moderation"):
     )
     @commands.has_permissions(ban_members=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
-    async def unban(self, ctx: VitalContext, user_id: int, reason: str = None) -> None:
+    async def unban(self, ctx: VitalContext, user_id: int = None, reason: str = None) -> None:
         """
         Unban a member from the server
         """
+
+        if not user_id:
+            return await ctx.send_help()
 
         if user_id == ctx.author.id:
             return await ctx.deny("You can't unban yourself.")
@@ -196,6 +205,9 @@ class Moderation(Cog, name="Moderation"):
         """
         Timeout a member from the server.
         """
+
+        if not member:
+            return await ctx.send_help()
 
         if member.id == ctx.author.id:
             return await ctx.deny("You can't timeout yourself.")
@@ -558,9 +570,9 @@ class Moderation(Cog, name="Moderation"):
             return await ctx.deny("Channel has no category.")
         
         await channel.delete(reason=f"Vital Moderation: Nuked by {ctx.author.name} ({ctx.author.id}).")
-        new_channel = await ctx.guild.create_text_channel(name=channel.name, category=get_category, reason=f"Vital Moderation: Nuked by {ctx.author.name} ({ctx.author.id}).", position=channel.position, topic=channel.topic, nsfw=channel.nsfw, slowmode_delay=channel.slowmode_delay, overwrites=channel.overwrites)
+        channel = await channel.clone(reason=f"Vital Moderation: Nuked by {ctx.author.name} ({ctx.author.id}).")
         await asyncio.sleep(0.01)
-        await new_channel.send("first")
+        await channel.send("first")
 
     @commands.group(
         name='fakepermissions',
