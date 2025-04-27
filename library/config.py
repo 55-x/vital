@@ -9,7 +9,7 @@ Full license: https://www.eclipse.org/legal/epl-2.0/
 
 token: str = "MTM2NTMzOTU1MzM5MjYyMzY1OA.GWc3LO.bbNdAWuTruB7KTdjamQBn3Cs9pbBaOhiBaE3XE"
 owner_ids = [110267825616084992] # network's id
-admin_ids = []
+admin_ids = [315600386230714368, 286229269779185666]
 shard_count = 1
 
 prefix: str = "," # Default Prefix
@@ -120,9 +120,9 @@ class Emote:
         spotify: str = "<:spotify:1365494155945447495>"
         lastfm: str = "<:lastfm:1365494159829635236>"
         shazam: str = "<:shazam:1365494157283430410>"
-        soundcloud: str = ""
-        youtube: str = ""
-        apple_music: str = ""
+        soundcloud: str = "<:soundcloud:1365876227818258524>"
+        youtube: str = "<:youtube:1365876229026222150>"
+        apple_music: str = "<:apple_music:1365876230926241883>"
 
     class System:
         """

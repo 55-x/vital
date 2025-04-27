@@ -32,7 +32,7 @@ class Moderation(Cog, name="Moderation"):
         name='kick',
         usage='<member> (reason)',
         example='@network spamming images',
-        aliases=['k']
+        aliases=["k"]
     )
     @commands.has_permissions(kick_members=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
@@ -51,7 +51,10 @@ class Moderation(Cog, name="Moderation"):
             return await ctx.deny("You can't kick someone with a higher or equal role.")
         
         if member.id in self.bot.owner_ids:
-            return await ctx.deny("You cannot kick vital developers.")
+            return await ctx.deny("You cannot kick **vital** developers.")
+        
+        if member.id in config.admin_ids:
+            return await ctx.deny("You cannot kick **vital** staff.")
         
 
         if member in ctx.guild.members:
@@ -67,7 +70,7 @@ class Moderation(Cog, name="Moderation"):
         example='@network abusing members',
         aliases=['b']
     )
-    @commands.has_permissions(ban_members=True)
+    @has_permissions(ban_members=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
     async def ban(self, ctx: VitalContext, member: Member, reason: str = None) -> None:
         """
@@ -85,6 +88,9 @@ class Moderation(Cog, name="Moderation"):
         
         if member.id in self.bot.owner_ids:
             return await ctx.deny("You cannot ban vital developers.")
+        
+        if member.id in config.admin_ids:
+            return await ctx.deny("You cannot ban **vital** staff.")
 
         if member in ctx.guild.members:
             if member.pending:
@@ -568,6 +574,8 @@ class Moderation(Cog, name="Moderation"):
         """
         Set up fake permissions for role through the bot!
         """
+        return await ctx.warn("This command is disabled globally due to a bug.")
+    
         return await ctx.send_help()
 
     @fakepermissions.command(
@@ -581,10 +589,8 @@ class Moderation(Cog, name="Moderation"):
         """
         Grant a fake permission to a role
         """
-        if isinstance(role, str):
-            role = ctx.find_role(role)
-            if role is None:
-                return await ctx.warn('Please provide a **valid** role')
+
+        return await ctx.warn("This command is disabled globally due to a bug.")
             
         if permission:
             perm = permission.replace(" ", "_")
@@ -624,11 +630,7 @@ class Moderation(Cog, name="Moderation"):
         Remove a fake permission from a role
         """
 
-
-        if isinstance(role, str):
-            role = ctx.find_role(role)
-            if role is None:
-                return await ctx.warn('Please provide a **valid** role')
+        return await ctx.warn("This command is disabled globally due to a bug.")
 
         if permission not in discord.Permissions.VALID_FLAGS:
             return await ctx.warn('Please provide a **valid** permission')
@@ -658,6 +660,8 @@ class Moderation(Cog, name="Moderation"):
         """
         Clear all fake permissions in the server
         """
+        return await ctx.warn("This command is disabled globally due to a bug.")
+    
         await self.bot.db.execute('DELETE FROM fake_permissions WHERE guild_id = $1', ctx.guild.id)
         self.bot.cache.fakepermissions.pop(ctx.guild.id, None)
         return await ctx.approve('Successfully **cleared** all fake permissions in this server')
@@ -671,6 +675,8 @@ class Moderation(Cog, name="Moderation"):
         """
         View the list of roles/users with fake permissions in the server
         """
+        return await ctx.warn("This command is disabled globally due to a bug.")
+    
         permissions_data = await self.bot.db.fetch(
             'SELECT role_id, permission FROM fake_permissions WHERE guild_id = $1',
             ctx.guild.id

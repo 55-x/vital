@@ -146,9 +146,9 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
         embeds = list()
         for command in [command_obj] + (
-            list(command_obj.walk_commands())
-            if isinstance(command_obj, commands.Group)
-            else list()
+            list()
+            if not isinstance(command_obj, commands.Group)
+            else list(command_obj.walk_commands())
         ):
             embed = discord.Embed(
                 title=(

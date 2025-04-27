@@ -413,7 +413,7 @@ class Music(Cog):
     @command(
         name="seek",
         usage="(position)",
-        example=["+30s"],
+        example="+30s",
         aliases=[
             "ff",
             "rw",
@@ -505,7 +505,7 @@ class Music(Cog):
     @command(
         name="movetrack",
         usage="(track index) (new index)",
-        example=["2 1"],
+        example="2 1",
     )
     @cooldown(1, 2.5, BucketType.user)
     async def move_track(self, ctx: VitalContext, index: int, new_index: int) -> Message:
@@ -539,7 +539,7 @@ class Music(Cog):
     @command(
         name="remove",
         usage="(track index)",
-        example=["2"],
+        example="2",
     )
     @cooldown(1, 2.5, BucketType.user)
     async def remove(self, ctx: VitalContext, index: int) -> Message:
@@ -567,7 +567,7 @@ class Music(Cog):
     @command(
         name="volume",
         usage="<percentage>",
-        example=["45%"],
+        example="45%",
         aliases=[
             "vol",
             "v",

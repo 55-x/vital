@@ -13,16 +13,16 @@ from discord.ext import commands
 from discord.ext.commands import Context
 
 
-def has_permissions(**perms: bool) -> typing.Callable:
-    invalid = set(perms) - set(discord.Permissions.VALID_FLAGS)
+def has_permissions(**perms: bool) -> commands.check:
+    valid_flags = discord.Permissions.VALID_FLAGS
+    invalid = set(perms) - set(valid_flags)
     if invalid:
         raise TypeError(f"Invalid permission(s): {', '.join(invalid)}")
 
     async def predicate(ctx: Context) -> bool:
         author_roles = [r.id for r in ctx.author.roles]
         actual_permissions = ctx.author.guild_permissions
-        user_permissions = [perm for perm, value in actual_permissions if value]
-
+        
         fake_permissions = set()
         fake_perm_map = ctx.bot.cache.fakepermissions.get(ctx.guild.id, {})
         for role_id in author_roles:

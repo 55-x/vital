@@ -54,13 +54,11 @@ class Configuration(BaseModel):
     def validate_data(cls, data: dict):
         data = dict(data)  # convert asyncpg.Record into a real dict
 
-        # Fix Modules
         for field in ["botadd", "webhook", "emoji", "ban", "kick", "channel", "role"]:
             value = data.get(field)
             if isinstance(value, str):
                 data[field] = {}
 
-        # Fix permissions
         if isinstance(data.get("permissions"), str):
             data["permissions"] = []
 

@@ -151,7 +151,10 @@ class Paginator(View):
         for child in self.children:
             child.disabled = True
 
-        await self.message.edit(view=self)
+        try:
+            await self.message.edit(view=self)
+        except discord.NotFound:
+            return
 
     async def start(self) -> discord.Message:
         if len(self.pages) == 1:
