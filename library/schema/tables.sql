@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS antinuke (
     kick JSONB NOT NULL DEFAULT '{"status": false, "punishment": null, "threshold": 3}'::JSONB,  -- Default threshold for kick
     channel JSONB NOT NULL DEFAULT '{}'::JSONB,
     role JSONB NOT NULL DEFAULT '{}'::JSONB,
-    permissions JSONB NOT NULL DEFAULT '{}'::JSONB
+    permissions JSONB NOT NULL DEFAULT '{"status": false, "type": "grant", "permissions": []}'::JSONB
 );
 
 --- VoiceMaster ---
