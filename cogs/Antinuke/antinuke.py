@@ -369,7 +369,10 @@ class AntiNuke(Cog, name="AntiNuke"):
         """Displays the Antinuke help message."""
         return await ctx.send_help()
 
-    @antinuke.command(name="config", aliases=["configuration", "settings"])
+    @antinuke.command(
+        name="config", 
+        aliases=["configuration", "settings"]
+    )
     async def antinuke_config(self, ctx: VitalContext) -> discord.Message:
         """Displays the current antinuke configuration for the server."""
         configuration: Configuration = Configuration.validate_data(
@@ -429,7 +432,12 @@ class AntiNuke(Cog, name="AntiNuke"):
 
         return await ctx.send(embed=embed)
 
-    @antinuke.command(name="whitelist", aliases=["trusted", "trust"])
+    @antinuke.command(
+        name="whitelist", 
+        usage="<action> <member>",
+        example="add @network",
+        aliases=["trusted", "trust"]
+    )
     async def antinuke_whitelist(
         self, 
         ctx: VitalContext, 
@@ -478,7 +486,12 @@ class AntiNuke(Cog, name="AntiNuke"):
 
         return await ctx.approve(f"{member.mention} has been **{action_done}** the antinuke whitelist.")
 
-    @antinuke.command(name="admin", aliases=["admins", "superadmin", "superadmins"])
+    @antinuke.command(
+        name="admin",
+        usage="<action> <member>",
+        example="add @network",
+        aliases=["admins", "superadmin", "superadmins"]
+    )
     async def antinuke_admin(
         self, 
         ctx: VitalContext, 
@@ -530,7 +543,10 @@ class AntiNuke(Cog, name="AntiNuke"):
 
         return await ctx.approve(f"{member.mention} has been **{action_done}** an antinuke admin.")
 
-    @antinuke.command(name="list", aliases=["show", "view"])
+    @antinuke.command(
+        name="list",
+        aliases=["show", "view"]
+    )
     async def antinuke_list(self, ctx: VitalContext) -> discord.Message:
         """Lists all whitelisted members and superadmins."""
         record = await self.bot.db.fetchrow(
@@ -584,7 +600,12 @@ class AntiNuke(Cog, name="AntiNuke"):
 
         return await ctx.paginate(embed)
     
-    @antinuke.command(name="set")
+    @antinuke.command(
+        name="set",
+        usage="<module> <status> --(threshold) --(punishment)",
+        example="set ban on --threshold 5 --punishment ban",
+        aliases=['enable']
+    )
     async def antinuke_set(
         self, 
         ctx: VitalContext,
@@ -661,14 +682,14 @@ class AntiNuke(Cog, name="AntiNuke"):
         )
         
         module_data = {
-            "botadd": configuration.botadd.dict(),
-            "webhook": configuration.webhook.dict(),
-            "emoji": configuration.emoji.dict(),
-            "ban": configuration.ban.dict(),
-            "kick": configuration.kick.dict(),
-            "channel": configuration.channel.dict(),
-            "role": configuration.role.dict(),
-            "permissions": configuration.permissions.dict(),
+            "botadd": configuration.botadd.model_dump(),
+            "webhook": configuration.webhook.model_dump(),
+            "emoji": configuration.emoji.model_dump(),
+            "ban": configuration.ban.model_dump(),
+            "kick": configuration.kick.model_dump(),
+            "channel": configuration.channel.model_dump(),
+            "role": configuration.role.model_dump(),
+            "permissions": configuration.permissions.model_dump(),
         }
         
         if exists:
