@@ -12,3 +12,5 @@ from library.vital import VitalSuper
 VitalSuper()
 
 bot = VitalSuper() # Debugging purposes.
+
+# Add the bot checks here once im finished database structure.
