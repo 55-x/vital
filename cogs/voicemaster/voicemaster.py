@@ -20,7 +20,7 @@ from discord.ext.commands import (
     has_permissions,
 )
 from discord.utils import format_dt, utcnow
-from discord.ext import commands
+from discord.ext import commands, tasks
 
 from datetime import timedelta
 from library.tools import ratelimiter, Bitrate, Region
@@ -42,6 +42,7 @@ class VoiceMaster(Cog):
         self.bot.loop.create_task(self.unmute_worker())
 
     async def cog_load(self) -> None:
+        self.leaderboard_sync.start()
         schedule_deletion: List[int] = []
 
         for row in await self.bot.db.fetch("SELECT channel_id FROM voicemaster.channels"):
@@ -51,7 +52,7 @@ class VoiceMaster(Cog):
             if not channel or not channel.members:
                 try:
                     if channel:
-                        await channel.delete(reason="Vital Vital Voicemaster: Flushing empty voice channels")
+                        await channel.delete(reason="Vital Voicemaster: Flushing empty voice channels")
                 except HTTPException:
                     pass
                 schedule_deletion.append(channel_id)
@@ -61,6 +62,91 @@ class VoiceMaster(Cog):
                 "DELETE FROM voicemaster.channels WHERE channel_id = $1",
                 [(cid,) for cid in schedule_deletion]
             )
+
+    @tasks.loop(seconds=30)
+    async def leaderboard_sync(self):
+        """
+        Automatically update the voice leaderboard.
+        """
+
+        guilds = await self.bot.db.fetch(
+            "SELECT guild_id, leaderboard_channel_id, leaderboard_message_id FROM voicemaster.configuration"
+        )
+
+        for record in guilds:
+            guild = self.bot.get_guild(record["guild_id"])
+            if not guild:
+                continue
+
+            leaderboard_channel = guild.get_channel(record["leaderboard_channel_id"])
+            if not leaderboard_channel:
+                continue
+
+            try:
+                message = await leaderboard_channel.fetch_message(record["leaderboard_message_id"])
+            except (discord.NotFound, discord.Forbidden):
+                continue
+
+            rows = await self.bot.db.fetch(
+                """
+                SELECT user_id, total_voice_time
+                FROM voicemaster.leaderboard
+                WHERE guild_id = $1
+                ORDER BY total_voice_time DESC
+                LIMIT 10
+                """,
+                guild.id
+            )
+
+            if not rows:
+                description = "No voice activity found yet."
+            else:
+                lines = []
+                row_id = 0
+                for index, row in enumerate(rows, start=1):
+                    member = guild.get_member(row["user_id"])
+                    if member not in guild.members:
+                        return await self.bot.db.execute(
+                            """
+                            DELETE FROM voicemaster.leaderboard WHERE user_id = $1
+                            """,
+                            row["user_id"]
+                        )
+                        
+                    row_id += 1
+                    name = member.display_name if member else f"<@{row['user_id']}>"
+                    time_str = str(timedelta(seconds=row["total_voice_time"]))
+                    
+                    # Add the crown emoji to the top player (row_id == 1)
+                    if row_id == 1:
+                        nt = f"`👑`: "
+                    else:
+                        nt = f"`#{row_id}`: "
+                    lines.append(f"{nt}**[{name}](https://discord.com/users/{row['user_id']})** — `{time_str}`")
+                
+                description = "\n".join(lines)
+
+            if rows:
+                if retry_after := ratelimiter("Vital Voicemaster:leaderboard", key=member, rate=2, per=5):
+                    try:
+                        return None
+                    except HTTPException:
+                        pass
+                    return
+
+            embed = discord.Embed(
+                title="Voice Leaderboard - Top 10",
+                description=description,
+                color=config.Color.default
+            ).set_author(
+                name=guild.name,
+                icon_url=guild.icon.url if guild.icon else discord.Embed.Empty
+            )
+
+            try:
+                await message.edit(embed=embed)
+            except discord.HTTPException as e:
+                print(f"Failed to edit message in guild {guild.id}: {e}")
 
     @commands.Cog.listener()
     async def on_voice_state_update(self, member: discord.Member, before: VoiceState, after: VoiceState):
@@ -104,7 +190,7 @@ class VoiceMaster(Cog):
         if after.channel.id != unmute_channel_id:
             return
 
-        if retry_after := ratelimiter("Vital Vital Voicemaster:create", key=member, rate=2, per=5):
+        if retry_after := ratelimiter("Vital Voicemaster:create", key=member, rate=2, per=5):
             try:
                 await member.move_to(None)
             except HTTPException:
@@ -117,7 +203,7 @@ class VoiceMaster(Cog):
                     await member.edit(
                         mute=False,
                         deafen=False,
-                        reason="Vital Vital Voicemaster: Auto unmuted in unmute channel"
+                        reason="Vital Voicemaster: Auto unmuted in unmute channel"
                     )
 
                 await asyncio.sleep(2)
@@ -267,7 +353,7 @@ class VoiceMaster(Cog):
         role = member.guild.get_role(role_id)
         if role and role not in member.roles:
             try:
-                await member.add_roles(role, reason="Vital Vital Voicemaster: Given owner role")
+                await member.add_roles(role, reason="Vital Voicemaster: Given owner role")
             except discord.HTTPException:
                 pass
 
@@ -297,7 +383,7 @@ class VoiceMaster(Cog):
             try:
                 await member.remove_roles(
                     member.guild.get_role(role_id),
-                    reason="Vital Vital Voicemaster: Removed the default role",
+                    reason="Vital Voicemaster: Removed the default role",
                 )
             except Exception:
                 pass
@@ -335,7 +421,8 @@ class VoiceMaster(Cog):
             "drag private",
             "drag all",
             "voicemaster leaderboard",
-            "voicemaster leaderboard top10"
+            "voicemaster leaderboard top10",
+            "voicemaster leaderboard clear"
         ):
             return True
 
@@ -409,6 +496,7 @@ class VoiceMaster(Cog):
             )
 
         category = await ctx.guild.create_category("Voice Calls")
+        leaderboard = await category.create_text_channel("Leaderboard")
         interface = await category.create_text_channel("Voice-Controls")
         unmute = await category.create_voice_channel("Self Unmute")
         channel = await category.create_voice_channel("Join To Create")
@@ -426,10 +514,38 @@ class VoiceMaster(Cog):
             send_messages_in_threads=False,
         )
 
-
+        await leaderboard.set_permissions(ctx.guild.default_role, overwrite=overwrite)
         await unmute.set_permissions(ctx.guild.default_role, overwrite=unmute_permission)
         await interface.set_permissions(ctx.guild.default_role, overwrite=overwrite)
 
+        rows = await self.bot.db.fetch(
+            """
+            SELECT user_id, total_voice_time
+            FROM voicemaster.leaderboard
+            WHERE guild_id = $1
+            ORDER BY total_voice_time DESC
+            LIMIT 10
+            """,
+            ctx.guild.id
+        )
+
+        lines = []
+        for index, row in enumerate(rows, start=1):
+            member = ctx.guild.get_member(row['user_id'])
+            name = member.display_name if member else f"<@{row['user_id']}>"
+            time_str = str(timedelta(seconds=row['total_voice_time']))
+            lines.append(f"**{index}. [{name}](https://discord.com/users/{row['user_id']})** — `{time_str}`")
+
+        leaderboard_message = await leaderboard.send(
+            embed=discord.Embed(
+                title="Voice Leaderboard - Top 10",
+                description="\n".join(lines)
+            ).set_author(
+                name=ctx.guild.name,
+                icon_url=ctx.guild.icon
+            )
+        )
+    
         embed = Embed(
             color=config.Color.default,
             title="VoiceMaster Interface",
@@ -468,15 +584,19 @@ class VoiceMaster(Cog):
                 guild_id,
                 category_id,
                 interface_id,
-                unmute_channel_id,
-                channel_id
-            ) VALUES ($1, $2, $3, $4, $5)
+                channel_id,
+                leaderboard_channel_id,
+                leaderboard_message_id,
+                unmute_channel_id
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7)
             """,
             ctx.guild.id,
             category.id,
             interface.id,
-            unmute.id,
             channel.id,
+            leaderboard.id,
+            leaderboard_message.id,
+            unmute.id
         )
 
         return await ctx.approve(
@@ -792,7 +912,7 @@ class VoiceMaster(Cog):
         try:
             await ctx.author.voice.channel.edit(
                 name=name,
-                reason=f"Vital Vital Voicemaster: {ctx.author} renamed voice channel",
+                reason=f"Vital Voicemaster: {ctx.author} renamed voice channel",
             )
         except HTTPException:
             return await ctx.warn("Voice channel name cannot contain **vulgar words**")
@@ -818,7 +938,7 @@ class VoiceMaster(Cog):
 
         await ctx.author.voice.channel.edit(
             bitrate=bitrate * 1000,
-            reason=f"Vital Vital Voicemaster: {ctx.author} edited voice channel bitrate",
+            reason=f"Vital Voicemaster: {ctx.author} edited voice channel bitrate",
         )
 
         return await ctx.approve(
@@ -848,7 +968,7 @@ class VoiceMaster(Cog):
 
         await ctx.author.voice.channel.edit(
             user_limit=limit,
-            reason=f"Vital Vital Voicemaster: {ctx.author} edited voice channel user limit",
+            reason=f"Vital Voicemaster: {ctx.author} edited voice channel user limit",
         )
 
         return await ctx.approve(
@@ -864,7 +984,7 @@ class VoiceMaster(Cog):
         await ctx.author.voice.channel.set_permissions(
             ctx.guild.default_role,
             connect=False,
-            reason=f"Vital Vital Voicemaster: {ctx.author} locked voice channel",
+            reason=f"Vital Voicemaster: {ctx.author} locked voice channel",
         )
 
         return await ctx.warn(
@@ -881,7 +1001,7 @@ class VoiceMaster(Cog):
         await ctx.author.voice.channel.set_permissions(
             ctx.guild.default_role,
             connect=None,
-            reason=f"Vital Vital Voicemaster: {ctx.author} unlocked voice channel",
+            reason=f"Vital Voicemaster: {ctx.author} unlocked voice channel",
         )
 
         return await ctx.warn(
@@ -898,7 +1018,7 @@ class VoiceMaster(Cog):
         await ctx.author.voice.channel.set_permissions(
             ctx.guild.default_role,
             view_channel=False,
-            reason=f"Vital Vital Voicemaster: {ctx.author} made voice channel hidden",
+            reason=f"Vital Voicemaster: {ctx.author} made voice channel hidden",
         )
 
         return await ctx.approve("Your **voice channel** has been hidden")
@@ -912,7 +1032,7 @@ class VoiceMaster(Cog):
         await ctx.author.voice.channel.set_permissions(
             ctx.guild.default_role,
             view_channel=None,
-            reason=f"Vital Vital Voicemaster: {ctx.author} revealed voice channel",
+            reason=f"Vital Voicemaster: {ctx.author} revealed voice channel",
         )
 
         return await ctx.approve("Your **voice channel** has been revealed")
@@ -934,7 +1054,7 @@ class VoiceMaster(Cog):
             target,
             connect=True,
             view_channel=True,
-            reason=f"Vital Vital Voicemaster: {ctx.author} permitted {target} to join voice channel",
+            reason=f"Vital Voicemaster: {ctx.author} permitted {target} to join voice channel",
         )
 
         return await ctx.approve(
@@ -966,7 +1086,7 @@ class VoiceMaster(Cog):
             target,
             connect=False,
             view_channel=None,
-            reason=f"Vital Vital Voicemaster: {ctx.author} rejected {target} from joining voice channel",
+            reason=f"Vital Voicemaster: {ctx.author} rejected {target} from joining voice channel",
         )
 
         if isinstance(target, discord.Member):
@@ -1254,7 +1374,7 @@ class VoiceMaster(Cog):
             member = ctx.guild.get_member(row['user_id'])
             name = member.display_name if member else f"<@{row['user_id']}>"
             time_str = str(timedelta(seconds=row['total_voice_time']))
-            lines.append(f"**[{name}](https://discord.com/users/{row['user_id']})** — `{time_str:,}`")  # Add the entry number
+            lines.append(f"**[{name}](https://discord.com/users/{row['user_id']})** — `{time_str}`")  # Add the entry number
 
         return await ctx.paginate(
             discord.Embed(

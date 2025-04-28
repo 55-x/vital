@@ -6,6 +6,20 @@ Distributed on an "AS IS" basis, without warranties or conditions of any kind.
 Full license details: https://www.eclipse.org/legal/epl-2.0/
 """
 
+""" TODO: NOTE: add people to certain whitelist.
+Vanity Protection: :approve~1:
+Role Deletion: :approve~1:
+Mass Member Ban: :approve~1:
+Emoji Deletion: :approve~1:
+Mass Member Kick: :approve~1:
+Channel Creation/Deletion: :approve~1:
+Webhook Creation: :approve~1:
+@everyone ping
+roles creation
+role update 
+role add
+"""
+
 import discord
 from discord.ext.commands import Cog, CommandError, group
 from discord.ext.tasks import loop
@@ -16,7 +30,6 @@ from library.tools import dangerous_permissions
 from library import config
 from typing import List, Literal, Optional, Dict
 from pydantic import BaseModel
-
 
 class Module(BaseModel):
     status: Optional[bool] = False

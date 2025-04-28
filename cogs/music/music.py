@@ -164,7 +164,6 @@ class Music(Cog):
         if not after.channel:
             await player.destroy()
 
-    # get the current player
     async def get_player(self, ctx: VitalContext, *, connect: bool = False) -> VitalPlayer:
         if not hasattr(self.bot, "node"):
             raise CommandError(
