@@ -23,26 +23,69 @@ from library.vital import VitalSuper
 from library import config
 from library.utilities.context import VitalContext
 
-from asyncspotify import ClientCredentialsFlow as SpotifyClientAuthorizationFlow # API connection.
-from asyncspotify import AuthorizationCodeFlow as SpotifyAuthorizationFlow # Web BROWSER connection.
+from asyncspotify import Client as SpotifyClient
+from asyncspotify import ClientCredentialsFlow as SpotifyClientCredentialsFlow
 
 class Spotify(Cog, name="Spotify"):
     def __init__(self, bot: VitalSuper) -> None:
         self.bot: VitalSuper = bot
-        self.spotify_client = SpotifyClientAuthorizationFlow(
-            client_id=config.Authorization.Spotify.client_id,
-            client_secret=config.Authorization.Spotify.client_secret
+        self.spotify_client = SpotifyClient(
+            SpotifyClientCredentialsFlow(
+                client_id=config.Authorization.Spotify.client_id,
+                client_secret=config.Authorization.Spotify.client_secret
+            )
         )
+        self.bot.loop.create_task(self.spotify_client.authorize())
 
-    async def start_client(self):
-        """
-        Start the spotify API node.
-        """
+    @group(
+        name="spotify",
+        usage="<query>",
+        example="Caroline - Sombr",
+        aliases=["sptrack", "sp"],
+        invoke_without_command=True
+    )
+    async def spotify(self, ctx: VitalContext, *, query: str):
+        """Search for a song on Spotify"""
 
-        return
-    
-    # https://niclashaderer.github.io/AsyncSpotify/public_api/authentification/
+        results = await self.spotify_client.search_tracks(
+            q=query,
+            limit=1,
+        )
+        if not results:
+            return await ctx.warn(f"Couldn't find any results for **{query}**")
 
-        # Make spotify client connection.
-        # I'll do this later.
-        # Make spotify client connection loop: display total time connected and connected node.
+        await ctx.reply(results[0].link)
+
+    @spotify.command(
+        name='album',
+        usage="<query>",
+        example="Views - Drake"
+    )
+    async def spotify_album(self, ctx: VitalContext, query: str):
+        """Search for a album on Spotify"""
+
+        results = await self.spotify_client.search_albums(
+            q=query,
+            limit=1,
+        )
+        if not results:
+            return await ctx.warn(f"Couldn't find any results for **{query}**")
+
+        await ctx.reply(results[0].link)
+
+    @spotify.command(
+        name='artist',
+        usage="<query>",
+        example="Drake"
+    )
+    async def spotify_artist(self, ctx: VitalContext, query: str):
+        """Search for a artist on Spotify"""
+
+        results = await self.spotify_client.search_artists(
+            q=query,
+            limit=1,
+        )
+        if not results:
+            return await ctx.warn(f"Couldn't find any results for **{query}**")
+
+        await ctx.reply(results[0].link)

@@ -745,8 +745,8 @@ class Information(Cog, name="Information"):
                     additional = f"with {self.bot.user.mention}"
                 elif len(voice.channel.members) == 1:
                     additional = f"by themselves"
-                else:
-                    f"with {plural(len(voice.channel.members) - 1):other}"
+                elif len(voice.channel.members) > 1:
+                    additional = f"with {plural(len(voice.channel.members) - 1):other}"
             if voice := user.voice:
                 embed.description += (
                     f"\n**In voice chat:** {voice.channel.mention} "

@@ -39,8 +39,8 @@ class Authorization:
         Spotify API credentials
         """
         
-        client_id: str = ""
-        client_secret: str = ""
+        client_id: str = "26b9821617424565b5f635fdb6135268"
+        client_secret: str = "8420472a6685407e897751d8acccb176"
 
     class LastFM:
         """
