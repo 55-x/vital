@@ -25,8 +25,8 @@ import re
 import json
 import asyncio
 
-
-from discord.ext.commands import Cog, CommandError, group
+from discord.ext.commands import BucketType, cooldown
+from discord.ext.commands import Cog, CommandError, group, MissingPermissions
 from discord.ext.tasks import loop
 from discord.ui import Button, View
 from library.vital import VitalSuper
@@ -365,6 +365,7 @@ class AntiNuke(Cog, name="AntiNuke"):
         aliases=["an"],
         invoke_without_command=True,
     )
+    @cooldown(1, 2.5, BucketType.user)
     async def antinuke(self, ctx: VitalContext) -> discord.Message:
         """Displays the Antinuke help message."""
         return await ctx.send_help()
@@ -373,6 +374,7 @@ class AntiNuke(Cog, name="AntiNuke"):
         name="config", 
         aliases=["configuration", "settings"]
     )
+    @cooldown(1, 2.5, BucketType.user)
     async def antinuke_config(self, ctx: VitalContext) -> discord.Message:
         """Displays the current antinuke configuration for the server."""
         configuration: Configuration = Configuration.validate_data(
@@ -438,6 +440,7 @@ class AntiNuke(Cog, name="AntiNuke"):
         example="add @network",
         aliases=["trusted", "trust"]
     )
+    @cooldown(1, 2.5, BucketType.user)
     async def antinuke_whitelist(
         self, 
         ctx: VitalContext, 
@@ -492,6 +495,7 @@ class AntiNuke(Cog, name="AntiNuke"):
         example="add @network",
         aliases=["admins", "superadmin", "superadmins"]
     )
+    @cooldown(1, 2.5, BucketType.user)
     async def antinuke_admin(
         self, 
         ctx: VitalContext, 
@@ -547,6 +551,7 @@ class AntiNuke(Cog, name="AntiNuke"):
         name="list",
         aliases=["show", "view"]
     )
+    @cooldown(1, 2.5, BucketType.user)
     async def antinuke_list(self, ctx: VitalContext) -> discord.Message:
         """Lists all whitelisted members and superadmins."""
         record = await self.bot.db.fetchrow(
@@ -603,20 +608,24 @@ class AntiNuke(Cog, name="AntiNuke"):
     @antinuke.command(
         name="set",
         usage="<module> <status> --(threshold) --(punishment)",
-        example="set ban on --threshold 5 --punishment ban",
+        example="ban on --threshold 5 --punishment ban",
         aliases=['enable']
     )
+    @cooldown(1, 2.5, BucketType.user)
     async def antinuke_set(
         self, 
         ctx: VitalContext,
-        module: Literal["botadd", "webhook", "emoji", "ban", "kick", "channel", "role", "permissions"],
-        status: Literal["on", "off"],
+        module: Literal["botadd", "webhook", "emoji", "ban", "kick", "channel", "role", "permissions"] = None,
+        status: Literal["on", "off"] = None,
         threshold: Optional[int] = None,
         punishment: Optional[Literal["ban", "kick", "stripstaff"]] = None
     ) -> discord.Message:
         """
         Configure antinuke protection modules.
         """
+
+        if not module or status:
+            return await ctx.send_help()
 
         record = await self.bot.db.fetchrow(
             "SELECT * FROM antinuke WHERE guild_id = $1", ctx.guild.id
