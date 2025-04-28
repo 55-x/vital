@@ -8,10 +8,12 @@ Full license: https://www.eclipse.org/legal/epl-2.0/
 
 
 import discord
+import re
+import asyncio
 
 from discord.ext import commands
 from discord.ext.commands import Cog, command, group, hybrid_command, cooldown, BucketType, has_permissions
-from time import time
+from time import time, monotonic
 
 
 
@@ -418,3 +420,150 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         return 
     
         # https://coinmarketcap.com/api/documentation/v1/#operation/getV1CryptocurrencyListingsLatest
+
+
+    @group(
+        name='emoji',
+        usage="<subcommand> (emoji)",
+        example="steal <emoji> | emoji <emoji>",
+        aliases=['emote'],
+        invoke_without_command=True
+    )
+    async def emoji(self, ctx: VitalContext, emoji: discord.PartialEmoji | discord.Emoji | str = None):
+        """
+        Enlarge an emoji.
+        """
+
+        if ctx.invoked_subcommand is not None:
+            return
+
+        if emoji is None:
+            return await ctx.send_help()
+
+        if isinstance(emoji, (discord.PartialEmoji, discord.Emoji)):
+            url = emoji.url
+        elif isinstance(emoji, str):
+            codepoints = '-'.join(f"{ord(char):x}" for char in emoji)
+            url = f"https://cdn.jsdelivr.net/gh/twitter/twemoji@latest/assets/72x72/{codepoints}.png"
+        else:
+            return await ctx.warn("Invalid emoji provided.")
+        dominant = await ctx.dominant(ctx, url)
+        embed = discord.Embed(title="Enlarged Emoji", color=dominant or config.Color.default)
+        embed.set_image(url=url)
+        embed.description = f"[Download Image]({url})"
+        await ctx.send(embed=embed)
+
+    @emoji.command(
+        name='steal',
+        usage="<emoji> (name)",
+        example="<emoji> hi",
+        aliases=['add']
+    )
+    @has_permissions(manage_emojis_and_stickers=True)
+    async def emoji_steal(self, ctx: VitalContext, emoji: discord.PartialEmoji = None, name: str = None):
+        """
+        Steal (copy) an emoji from another server into this one.
+        """
+
+        if emoji is None:
+            return await ctx.send_help()
+
+        if not ctx.guild.me.guild_permissions.manage_emojis_and_stickers:
+            return await ctx.warn("I need the **Manage Emojis and Stickers** permission to do this!")
+
+        try:
+            async with self.bot.session.get(emoji.url) as resp:
+                if resp.status != 200:
+                    return await ctx.warn("Failed to download the emoji.")
+                data = await resp.read()
+
+            if not name:
+                name = emoji.name
+
+            created = await ctx.guild.create_custom_emoji(name=name, image=data)
+        except discord.HTTPException as e:
+            return await ctx.warn(f"Failed to add the emoji: {e}")
+        except Exception as e:
+            return await ctx.warn(f"Something went wrong: {e}")
+
+        await ctx.approve(f"Added new emoji {created} (`:{created.name}:`) successfully!")
+
+    @emoji.command(
+        name='stealmany',
+        usage="<emojis>",
+        example="<emoji><emoji><emoji>",
+        aliases=['addmany']
+    )
+    @has_permissions(manage_emojis_and_stickers=True)
+    async def emoji_steal(self, ctx: VitalContext):
+        """
+        Steal (copy) multiple emojis from other servers into this one.
+        """
+
+        if not ctx.guild.me.guild_permissions.manage_emojis_and_stickers:
+            return await ctx.warn("I need the **Manage Emojis and Stickers** permission to do this!")
+
+        emoji_pattern = r"<(a?):(\w+):(\d+)>"
+        matches = re.findall(emoji_pattern, ctx.message.content)
+
+        if not matches:
+            return await ctx.send_help()
+
+        per_emoji_delay = 1.5
+        estimated_time = len(matches) * per_emoji_delay
+
+        pending_message = await ctx.send(
+            embed=discord.Embed(
+                description=f"{config.Emote.loading} Adding {len(matches)} emoji(s)...\n"
+                            f"Estimated time: **{estimated_time:.1f} seconds**",
+                color=config.Color.default
+            )
+        )
+
+        success = []
+        failed = []
+
+        start_time = monotonic()
+
+        for animated, name, emoji_id in matches:
+            try:
+                url = f"https://cdn.discordapp.com/emojis/{emoji_id}.{'gif' if animated else 'png'}"
+                async with self.bot.session.get(url) as resp:
+                    if resp.status != 200:
+                        failed.append(f"<{'a' if animated else ''}:{name}:{emoji_id}>")
+                        continue
+                    data = await resp.read()
+
+                created = await ctx.guild.create_custom_emoji(name=name, image=data)
+                success.append(f"{created} (`:{created.name}:`)")
+
+                await asyncio.sleep(per_emoji_delay)
+            except discord.HTTPException as e:
+                if e.code == 30008:
+                    await pending_message.edit(
+                        embed=discord.Embed(
+                            description=f"{config.Emote.deny} Server has reached the maximum number of emojis.",
+                            color=discord.Color.red()
+                        )
+                    )
+                    return
+                failed.append(f"<{'a' if animated else ''}:{name}:{emoji_id}>")
+            except Exception:
+                failed.append(f"<{'a' if animated else ''}:{name}:{emoji_id}>")
+
+        elapsed_time = monotonic() - start_time
+
+        result = ""
+        if success:
+            result += f"{config.Emote.approve} Successfully added {len(success)} emoji(s):\n" + "\n".join(success) + "\n"
+        if failed:
+            result += f"{config.Emote.deny} Failed to add {len(failed)} emoji(s):\n" + " ".join(failed) + "\n"
+
+        result += f"\n⏱️ Finished in **{elapsed_time:.1f} seconds**."
+
+        await pending_message.edit(
+            embed=discord.Embed(
+                description=result,
+                color=config.Color.default
+            )
+        )

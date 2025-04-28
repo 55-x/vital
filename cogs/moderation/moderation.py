@@ -469,7 +469,7 @@ class Moderation(Cog, name="Moderation"):
         name='name',
         usage='<role> <name>',
         example='@admin admin',
-        aliases=['n']
+        aliases=['n', 'editname']
     )
     @commands.has_permissions(manage_roles=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
@@ -494,7 +494,7 @@ class Moderation(Cog, name="Moderation"):
         name='color',
         usage='<role> <color>',
         example='@admin #ff0000',
-        aliases=['c']
+        aliases=['c', 'editcolor']
     )
     @commands.has_permissions(manage_roles=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
@@ -524,7 +524,7 @@ class Moderation(Cog, name="Moderation"):
         name='hoist',
         usage='<role> <true/false>',
         example='@admin true',
-        aliases=['h']
+        aliases=['h', 'edithoist']
     )
     @commands.has_permissions(manage_roles=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
@@ -544,6 +544,52 @@ class Moderation(Cog, name="Moderation"):
 
         await role.edit(hoist=hoist, reason=f"Vital Moderation: Edited by {ctx.author} ({ctx.author.id})")
         await ctx.send(embed=Embed(description=f"Edited role {role.mention}"))
+
+    @role.command(
+        name="icon",
+        usage="<role> (url|'none')",
+        example="@admin https://... or @admin none",
+        aliases=['editicon'],
+        information={
+            "note": "Attachments Available"
+        }
+    )
+    async def role_icon(self, ctx: VitalContext, role: discord.Role = None, url: str = None):
+        """
+        Add or Remove the role icon from a role.
+        """
+
+        if "ROLE_ICONS" not in ctx.guild.features:
+            return await ctx.warn("This guild **does not** have the role icons feature.")
+
+        if not role:
+            return await ctx.send_help()
+
+        if not url:
+            if ctx.message.attachments:
+                url = ctx.message.attachments[0].url
+            else:
+                return await ctx.warn("You must provide an image URL, attach an image, or type 'none' to remove the icon.")
+
+        if url.lower() in ("none", "remove", "clear"):
+            try:
+                await role.edit(display_icon=None)
+            except Exception as e:
+                return await ctx.warn(f"Failed to remove the icon from {role.mention}! Error: {e}")
+
+            return await ctx.approve("Removed the role icon successfully.")
+
+        try:
+            async with self.bot.session.get(url) as resp:
+                if resp.status != 200:
+                    return await ctx.warn("Failed to download the image.")
+                data = await resp.read()
+
+            await role.edit(display_icon=data)
+        except Exception as e:
+            return await ctx.warn(f"Failed to set the icon for {role.mention}! Error: {e}")
+
+        await ctx.approve("Set the role icon to the provided image.")
 
     @command(
         name='nuke',
