@@ -525,8 +525,18 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
         start_time = monotonic()
 
-        for animated, name, emoji_id in matches:
+        for index, (animated, name, emoji_id) in enumerate(matches, start=1):
             try:
+                percentage = (index / len(matches)) * 100
+                await pending_message.edit(
+                    embed=discord.Embed(
+                        description=f"{config.Emote.loading} Adding {len(matches)} emoji(s)...\n"
+                                    f"Estimated time: **{estimated_time:.1f} seconds**\n"
+                                    f"Progress: **{index}/{len(matches)}** ({percentage:.1f}%)"
+                        ,
+                        color=config.Color.default
+                    )
+                )
                 url = f"https://cdn.discordapp.com/emojis/{emoji_id}.{'gif' if animated else 'png'}"
                 async with self.bot.session.get(url) as resp:
                     if resp.status != 200:
