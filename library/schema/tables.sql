@@ -60,8 +60,8 @@ CREATE TABLE IF NOT EXISTS antinuke (
     botadd JSONB NOT NULL DEFAULT '{}'::JSONB,
     webhook JSONB NOT NULL DEFAULT '{}'::JSONB,
     emoji JSONB NOT NULL DEFAULT '{}'::JSONB,
-    ban JSONB NOT NULL DEFAULT '{}'::JSONB,
-    kick JSONB NOT NULL DEFAULT '{}'::JSONB,
+    ban JSONB NOT NULL DEFAULT '{"status": false, "punishment": null, "threshold": 3}'::JSONB,  -- Default threshold for ban
+    kick JSONB NOT NULL DEFAULT '{"status": false, "punishment": null, "threshold": 3}'::JSONB,  -- Default threshold for kick
     channel JSONB NOT NULL DEFAULT '{}'::JSONB,
     role JSONB NOT NULL DEFAULT '{}'::JSONB,
     permissions JSONB NOT NULL DEFAULT '{}'::JSONB

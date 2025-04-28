@@ -9,6 +9,7 @@ Full license: https://www.eclipse.org/legal/epl-2.0/
 import typing
 import discord
 import difflib
+import shlex
 from discord.ext import commands
 from discord.utils import as_chunks
 from library import config
@@ -16,16 +17,50 @@ from library.utilities.paginator import Paginator
 from library.tools.text import shorten, plural
 from library.utilities.functions.dominant import dominant
 
-def as_chunks(data, chunk_size):
+def parse_flags(content: str) -> dict[str, object]:
     """
-    Split the data into chunks of a given size.
+    Parses --flags from a message content.
     """
-    for i in range(0, len(data), chunk_size):
-        yield data[i:i + chunk_size]
+    flags = {}
+    if "--" not in content:
+        return flags
 
+    try:
+        parts = shlex.split(content)
+        i = 0
+        while i < len(parts):
+            part = parts[i]
+            if part.startswith("--"):
+                key = part[2:]
+                value = None
+
+                if i + 1 < len(parts) and not parts[i + 1].startswith("--"):
+                    value = parts[i + 1]
+                    i += 1
+                else:
+                    value = True
+
+                if isinstance(value, str):
+                    lowered = value.lower()
+                    if lowered in ("true", "on", "yes"):
+                        value = True
+                    elif lowered in ("false", "off", "no"):
+                        value = False
+                    else:
+                        try:
+                            value = int(value)
+                        except ValueError:
+                            pass  # leave as string if not integer
+
+                flags[key] = value
+            i += 1
+    except Exception:
+        pass
+
+    return flags
 
 class VitalContext(commands.Context):
-    flags: typing.Dict[str, typing.Any] = {}
+    flags: dict[str, typing.Any] = {}
 
     async def send(self, *args, **kwargs) -> discord.Message:
         embed = kwargs.get("embed")
@@ -43,9 +78,7 @@ class VitalContext(commands.Context):
 
         return await super().send(*args, **kwargs)
 
-    async def _send_with_embed(
-        self, content: str, colour: discord.Color, emote: str, **kwargs
-    ) -> discord.Message:
+    async def _send_with_embed(self, content: str, colour: discord.Color, emote: str, **kwargs) -> discord.Message:
         """Helper to send messages with an embed."""
         return await self.send(
             embed=discord.Embed(
@@ -55,27 +88,19 @@ class VitalContext(commands.Context):
         )
 
     async def neutral(self, content: str, colour: discord.Color = config.Color.default, **kwargs) -> discord.Message:
-        """
-        Send a default message
-        """
+        """Send a default message"""
         return await self._send_with_embed(content, colour, "", **kwargs)
 
     async def approve(self, content: str, colour: discord.Color = config.Color.approve, emote: str = config.Emote.approve, **kwargs) -> discord.Message:
-        """
-        Send an approval message
-        """
+        """Send an approval message"""
         return await self._send_with_embed(content, colour, emote, **kwargs)
 
     async def deny(self, content: str, colour: discord.Color = config.Color.deny, emote: str = config.Emote.deny, **kwargs) -> discord.Message:
-        """
-        Send a denial message
-        """
+        """Send a denial message"""
         return await self._send_with_embed(content, colour, emote, **kwargs)
 
     async def warn(self, content: str, colour: discord.Color = config.Color.warn, emote: str = config.Emote.warn, **kwargs) -> discord.Message:
-        """
-        Send a warning message
-        """
+        """Send a warning message"""
         return await self._send_with_embed(content, colour, emote, **kwargs)
 
     async def paginate(
@@ -92,45 +117,38 @@ class VitalContext(commands.Context):
             temp_data: list[discord.Embed] = []
             embed: discord.Embed = data.copy()
 
-            # Handle descriptions (text within the embed)
             if description := data.description:
-                # Split the description text into chunks properly
                 description_chunks = as_chunks(description.split('\n'), chunk_after)
                 for chunk in description_chunks:
                     _chunk = []
                     for entry in chunk:
                         entries += 1
-                        # Add numbering if display_entries is True
                         _chunk.append((f"`{entries}` " if display_entries else "") + entry)
 
-                    embed.description = "\n".join(_chunk)  # Set chunked description to embed
-                    temp_data.append(embed.copy())  # Store the chunked embed
+                    embed.description = "\n".join(_chunk)
+                    temp_data.append(embed.copy())
 
-            # Handle fields (embed fields)
             elif fields := data._fields:
-                # Split fields into chunks properly
                 fields_chunks = as_chunks(fields, chunk_after)
                 for chunk in fields_chunks:
                     embed._fields = list()
                     for field in chunk:
                         entries += 1
-                        embed.add_field(**field)  # Add the field to the embed
+                        embed.add_field(**field)
 
-                    temp_data.append(embed.copy())  # Store the chunked embed
+                    temp_data.append(embed.copy())
 
-            data = temp_data  # Final list of embeds after chunking
+            data = temp_data
 
         else:
-            entries = len(data)  # If data is a list, just count the entries
+            entries = len(data)
 
-        # Handle pagination of embeds
         if isinstance(data[0], discord.Embed):
             if entry_difference:
                 entries -= entry_difference
 
             for page, embed in enumerate(data):
-                await self.style_embed(embed)  # Style the embed before sending
-                # Set the embed footer with page and entry info
+                await self.style_embed(embed)
                 if footer := embed.footer:
                     embed.set_footer(
                         text=(
@@ -145,17 +163,14 @@ class VitalContext(commands.Context):
                         text=(
                             f"Page {page + 1}/{len(data)} "
                             + (f"({plural(entries):{text}})" if of_text is None else f"of {of_text}")
-                            + (f" ∙ {footer.text}" if footer.text else "")
                         ),
                     )
 
-        paginator = Paginator(self, data)  # Set up the paginator
-        return await paginator.start()  # Start the pagination process
+        paginator = Paginator(self, data)
+        return await paginator.start()
 
     async def style_embed(self, embed: discord.Embed) -> discord.Embed:
-        """
-        Style the embed with color and text length limits
-        """
+        """Style the embed with color and text length limits"""
         if not embed.color:
             embed.color = (
                 self.author.color if self.author.color != discord.Colour.default() and embed.title else config.Color.default
@@ -178,9 +193,7 @@ class VitalContext(commands.Context):
         return embed
 
     async def send_help(self) -> discord.Message:
-        """
-        Sends the help message for the current command
-        """
+        """Sends the help message for the current command"""
         return await self.send(
             embed=discord.Embed(
                 color=config.Color.info,
@@ -197,25 +210,26 @@ class VitalContext(commands.Context):
         )
 
     def find_member(self, name: str) -> typing.Optional[discord.Member]:
-        """
-        Find a member by their name using fuzzy matching
-        """
+        """Find a member by their name using fuzzy matching"""
         closest = difflib.get_close_matches(name.lower(), [m.name.lower() for m in self.guild.members], n=3, cutoff=0.5)
         if closest:
             return next((m for m in self.guild.members if m.name.lower() == closest[0].lower()), None)
         return None
 
     def find_role(self, name: str) -> typing.Optional[discord.Role]:
-        """
-        Find a role by its name using fuzzy matching
-        """
+        """Find a role by its name using fuzzy matching"""
         closest = difflib.get_close_matches(name.lower(), [r.name.lower() for r in self.guild.roles], n=3, cutoff=0.5)
         if closest:
             return next((r for r in self.guild.roles if r.name.lower() == closest[0].lower()), None)
         return None
 
     async def dominant(self, ctx, image: str) -> str:
-        """
-        Get the dominant color of an image
-        """
+        """Get the dominant color of an image"""
         return await dominant(self.bot.session, url=image)
+
+    @classmethod
+    async def from_message(cls, message: discord.Message, *args, **kwargs) -> "VitalContext":
+        """Override from_message to parse flags"""
+        self = await super().from_message(message, *args, **kwargs)
+        self.flags = parse_flags(message.content)
+        return self
