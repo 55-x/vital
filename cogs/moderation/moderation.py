@@ -554,6 +554,8 @@ class Moderation(Cog, name="Moderation"):
             "note": "Attachments Available"
         }
     )
+    @commands.has_permissions(manage_roles=True)
+    @commands.cooldown(1, 5, commands.BucketType.user)
     async def role_icon(self, ctx: VitalContext, role: discord.Role = None, url: str = None):
         """
         Add or Remove the role icon from a role.
