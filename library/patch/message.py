@@ -10,8 +10,13 @@ from discord import Embed
 from discord.message import Message as DiscordMessage
 from library import config
 
+
 async def send_embed_response(
-    self, content: str, color: int, emoji: str, **kwargs
+    self: DiscordMessage,
+    content: str,
+    color: int,
+    emoji: str,
+    **kwargs
 ) -> DiscordMessage:
     """
     Sends an embed response with the provided content, color, and emoji.
@@ -31,7 +36,12 @@ async def send_embed_response(
     )
 
 
-async def neutral(self, content: str, emoji: str = "", **kwargs) -> DiscordMessage:
+async def neutral(
+    self: DiscordMessage,
+    content: str,
+    emoji: str = "",
+    **kwargs
+) -> DiscordMessage:
     """
     Sends a neutral message with the given content and optional emoji.
 
@@ -40,7 +50,7 @@ async def neutral(self, content: str, emoji: str = "", **kwargs) -> DiscordMessa
     :param kwargs: Additional arguments for `send_embed_response()`.
     :return: The sent message.
     """
-    return await self.send_embed_response(content, color=config.Color.default, emoji=emoji, **kwargs)
+    return await send_embed_response(self, content=content, color=config.Color.default, emoji=emoji, **kwargs)
 
 
 # Extend the Message class with custom methods

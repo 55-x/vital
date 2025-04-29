@@ -56,21 +56,26 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
     @Cog.listener("on_message_delete")
     async def snipe_add(self, message: discord.Message) -> None:
-
         if message.author.bot:
             return
-        
 
+        attachments = []
+        if message.attachments:
+            # Collect the URLs of the attachments
+            attachments = [attachment.url for attachment in message.attachments]
+
+        # Store the message content and attachments in the database
         await self.bot.db.execute(
             """
-            INSERT INTO message_snipe (guild_id, user_id, username, content, channel_id)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO message_snipe (guild_id, user_id, username, content, channel_id, attachments)
+            VALUES ($1, $2, $3, $4, $5, $6)
             """,
             message.guild.id,
             message.author.id,
             message.author.name,
             message.content,
-            message.channel.id
+            message.channel.id,
+            attachments  # Store the list of attachment URLs
         )
  
     @Cog.listener("on_message")
@@ -660,6 +665,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             else:
                 message_type = "message"
 
+            # Start building the embed
             embed = discord.Embed(
                 color=config.Color.default,
                 description=snipe['content']
@@ -669,6 +675,18 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             ).set_footer(
                 text=f"Deleted {human_timedelta(snipe['timestamp'], suffix=True)} ∙ 1/{snipe['id']} {message_type}"
             )
+
+            attachments = snipe['attachments']
+            if attachments:
+                for attachment_url in attachments:
+                    if attachment_url.lower().endswith(('png', 'jpg', 'jpeg', 'gif', 'bmp')):
+                        embed.set_image(url=attachment_url)
+                    else:
+                        embed.add_field(
+                            name="Attachment",
+                            value=f"[Click here to download]({attachment_url})",
+                            inline=False
+                        )
 
             await ctx.send(embed=embed)
         else:
@@ -688,7 +706,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         """
         Clear the deleted messages for your guild and reset the ID sequence.
         """
-        # Delete the messages from the database for the guild and channel
         result = await self.bot.db.execute(
             """
             DELETE FROM message_snipe
@@ -698,14 +715,12 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         )
 
         if result:
-            # Reset the auto-incrementing id sequence after deletion
             await self.bot.db.execute(
                 """
                 ALTER SEQUENCE message_snipe_id_seq RESTART WITH 1
                 """
             )
 
-            # Check if there are any remaining snipe records to display
             snipe_count = await self.bot.db.fetchval(
                 """
                 SELECT COUNT(*) FROM message_snipe WHERE guild_id = $1 AND channel_id = $2
@@ -714,8 +729,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             )
 
             if snipe_count == 0:
-                # If there are no remaining deleted messages, change the footer accordingly
-                await ctx.approve("Deleted the server's deleted messages and reset the ID sequence.")
+                await ctx.approve("Deleted the server's deleted messages.")
             else:
                 await ctx.approve("Deleted the server's deleted messages, but some still exist in the database.")
         else:

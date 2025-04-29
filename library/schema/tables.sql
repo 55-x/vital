@@ -59,7 +59,8 @@ CREATE TABLE IF NOT EXISTS message_snipe (
     username TEXT NOT NULL,
     content TEXT NOT NULL,
     channel_id BIGINT NOT NULL,
-    timestamp TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+    timestamp TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    attachments TEXT[] DEFAULT '{}'  -- New column to store attachment URLs as an array of text
 );
 
 --- AntiNuke ---

@@ -197,11 +197,39 @@ class AntiNuke(Cog, name="AntiNuke"):
         self.bot: VitalSuper = bot
         self.config: Dict[int, Configuration] = {}
 
+    async def is_trusted(self, guild: discord.Guild, user_id: int) -> bool:
+        """Check if a user is trusted (whitelist/admin/owner/bot itself)."""
+        whitelist = Configuration["whitelist"]
+        admins = Configuration["admins"]
+        return user_id in (whitelist + admins + [guild.owner_id, guild.me.id])
+
     async def cog_load(self) -> None:
         self.revalidate_config.start()
 
     async def cog_unload(self) -> None:
         self.revalidate_config.cancel()
+
+    async def cog_check(self, ctx: VitalContext) -> bool:
+        config = await self.get_config(ctx.guild.id)
+        check = await self.is_trusted(ctx.guild, ctx.author.id, config)
+        if not check:
+            await ctx.warn("You need to be an **antinuke** admin to use this command.")
+            return
+        else:
+            return check
+
+    async def get_config(self, guild_id: int):
+        query = "SELECT whitelist, admins FROM antinuke WHERE guild_id = $1"
+        row = await self.bot.db.fetchrow(query, guild_id)
+        if row:
+            return dict(row)
+        return {"whitelist": [], "admins": []}
+
+    async def is_trusted(self, guild: discord.Guild, user_id: int, config) -> bool:
+        whitelist = config["whitelist"]
+        admins = config["admins"]
+        return user_id in (whitelist + admins + [guild.owner_id, guild.me.id])
+
 
     @loop(seconds=30)
     async def revalidate_config(self):
@@ -317,9 +345,6 @@ class AntiNuke(Cog, name="AntiNuke"):
             pass
         return None
 
-    def is_trusted(self, guild: discord.Guild, user_id: int, config: Configuration) -> bool:
-        return user_id in (config.whitelist + config.admins + [guild.owner_id, guild.me.id])
-
     @Cog.listener()
     async def on_guild_role_delete(self, role: discord.Role):
         guild = role.guild
@@ -328,7 +353,7 @@ class AntiNuke(Cog, name="AntiNuke"):
             return
 
         entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.role_delete, role.id)
-        if not entry or self.is_trusted(guild, entry.user.id, config):
+        if not entry or await self.is_trusted(guild, entry.user.id, Configuration):
             return
 
         await self.notify_owner(guild, f"🚨 **Role deleted:** {role.name} by {entry.user.mention}")
@@ -342,7 +367,7 @@ class AntiNuke(Cog, name="AntiNuke"):
             return
 
         entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.channel_delete, channel.id)
-        if not entry or self.is_trusted(guild, entry.user.id, config):
+        if not entry or await self.is_trusted(guild, entry.user.id, Configuration):
             return
 
         await self.notify_owner(guild, f"🚨 **Channel deleted:** {channel.name} by {entry.user.mention}")
@@ -366,7 +391,7 @@ class AntiNuke(Cog, name="AntiNuke"):
             return
 
         entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.channel_create, channel.id)
-        if not entry or self.is_trusted(guild, entry.user.id, config):
+        if not entry or await self.is_trusted(guild, entry.user.id, Configuration):
             return
 
         await self.notify_owner(guild, f"🚨 **Channel created:** {channel.name} by {entry.user.mention}")
@@ -381,7 +406,7 @@ class AntiNuke(Cog, name="AntiNuke"):
         deleted = set(before) - set(after)
         for emoji in deleted:
             entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.emoji_delete, emoji.id)
-            if not entry or self.is_trusted(guild, entry.user.id, config):
+            if not entry or await self.is_trusted(guild, entry.user.id, Configuration):
                 continue
 
             await self.notify_owner(guild, f"🚨 **Emoji deleted:** {emoji.name} by {entry.user.mention}")
@@ -393,8 +418,8 @@ class AntiNuke(Cog, name="AntiNuke"):
         if not config or not config.ban.status:
             return
 
-        entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.member_ban_add, user.id)
-        if not entry or self.is_trusted(guild, entry.user.id, config):
+        entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.ban, user.id)
+        if not entry or await self.is_trusted(guild, entry.user.id, Configuration):
             return
 
         if not ratelimiter(
@@ -415,8 +440,8 @@ class AntiNuke(Cog, name="AntiNuke"):
         if not config or not config.kick.status:
             return
 
-        entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.member_kick, member.id)
-        if not entry or self.is_trusted(guild, entry.user.id, config):
+        entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.kick, member.id)
+        if not entry or await self.is_trusted(guild, entry.user.id, Configuration):
             return
 
         if not ratelimiter(
@@ -441,7 +466,7 @@ class AntiNuke(Cog, name="AntiNuke"):
             return
 
         entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.bot_add, member.id)
-        if not entry or self.is_trusted(guild, entry.user.id, config):
+        if not entry or await self.is_trusted(guild, entry.user.id, Configuration):
             return
 
         await self.notify_owner(guild, f"🚨 **Bot joined:** {member.name} added by {entry.user.mention}")
@@ -461,7 +486,7 @@ class AntiNuke(Cog, name="AntiNuke"):
             return
 
         entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.webhook_create, channel.id)
-        if not entry or self.is_trusted(guild, entry.user.id, config):
+        if not entry or await self.is_trusted(guild, entry.user.id, Configuration):
             return
 
         await self.notify_owner(guild, f"🚨 **Webhook created by:** {entry.user.mention} in {channel.mention}")
@@ -477,7 +502,7 @@ class AntiNuke(Cog, name="AntiNuke"):
         if before.default_role.permissions != after.default_role.permissions:
             if after.default_role.permissions.administrator:
                 entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.guild_update, guild.id)
-                if entry and not self.is_trusted(guild, entry.user.id, config):
+                if entry and not await self.is_trusted(guild, entry.user.id, Configuration):
                     await self.notify_owner(guild, f"🚨 **ADMINISTRATOR permission detected given to @everyone by {entry.user.mention}!**")
                     if config.permissions and config.permissions.permissions:
                         for perm in config.permissions.permissions:
@@ -497,6 +522,7 @@ class AntiNuke(Cog, name="AntiNuke"):
     @cooldown(1, 2.5, BucketType.user)
     async def antinuke(self, ctx: VitalContext) -> discord.Message:
         """Displays the Antinuke help message."""
+
         return await ctx.send_help()
         
 
@@ -644,10 +670,14 @@ class AntiNuke(Cog, name="AntiNuke"):
     async def antinuke_whitelist(
         self, 
         ctx: VitalContext, 
-        action: Literal["add", "remove"],
-        member: discord.Member, 
+        action: Literal["add", "remove"] = None,
+        member: discord.Member = None, 
     ) -> discord.Message:
         """Adds or removes a member or bot from the antinuke whitelist."""
+
+        if not action or not member:
+            return await ctx.send_help()
+        
         record = await self.bot.db.fetchrow(
             "SELECT whitelist FROM antinuke WHERE guild_id = $1", ctx.guild.id
         ) or {"whitelist": []}
@@ -707,12 +737,17 @@ class AntiNuke(Cog, name="AntiNuke"):
     async def antinuke_admin(
         self, 
         ctx: VitalContext, 
-        member: discord.Member, 
-        action: Literal["add", "remove"],
+        action: Literal["add", "remove"] = None,
+        member: discord.Member = None, 
     ) -> discord.Message:
         """Adds or removes an antinuke super admin."""
+
+        if not action or not member:
+            return await ctx.send_help()
+        
         if member.id == ctx.guild.owner_id:
             return await ctx.send("The server owner is already an antinuke admin by default.")
+        
             
         record = await self.bot.db.fetchrow(
             "SELECT admins FROM antinuke WHERE guild_id = $1", ctx.guild.id
@@ -762,6 +797,8 @@ class AntiNuke(Cog, name="AntiNuke"):
     @cooldown(1, 2.5, BucketType.user)
     async def antinuke_list(self, ctx: VitalContext) -> discord.Message:
         """Lists all whitelisted members and superadmins."""
+        
+
         record = await self.bot.db.fetchrow(
             "SELECT whitelist, admins FROM antinuke WHERE guild_id = $1", ctx.guild.id
         ) or {"whitelist": [], "admins": []}
@@ -811,7 +848,7 @@ class AntiNuke(Cog, name="AntiNuke"):
             color=config.Color.default,
         )
 
-        return await ctx.paginate(embed)
+        return await ctx.send(embed=embed)
     
     @antinuke.command(
         name="set",
@@ -1024,6 +1061,7 @@ class AntiNuke(Cog, name="AntiNuke"):
         Enable all antinuke protection modules.
         """
 
+
         record = await self.bot.db.fetchrow(
             "SELECT * FROM antinuke WHERE guild_id = $1", ctx.guild.id
         )
@@ -1125,6 +1163,7 @@ class AntiNuke(Cog, name="AntiNuke"):
         """
         Disable all antinuke protection modules.
         """
+
 
         record = await self.bot.db.fetchrow(
             "SELECT * FROM antinuke WHERE guild_id = $1", ctx.guild.id

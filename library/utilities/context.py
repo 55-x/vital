@@ -59,6 +59,24 @@ def parse_flags(content: str) -> dict[str, object]:
 
     return flags
 
+async def send_embed(self, content: str, color: int, emoji: str, **kwargs) -> discord.Message:
+    """
+    A helper function to send an embed message with the specified content, color, and emoji.
+    
+    :param content: The content to display in the embed.
+    :param color: The color to use for the embed.
+    :param emoji: The emoji to prepend to the content.
+    :param kwargs: Additional keyword arguments for `self.send()`.
+    :return: The sent message.
+    """
+    return await self.send(
+        embed=discord.Embed(
+            color=color,
+            description=f"{emoji} {content}",
+        ),
+        **kwargs,
+    )
+
 class VitalContext(commands.Context):
     flags: dict[str, typing.Any] = {}
 
