@@ -52,6 +52,16 @@ CREATE TABLE IF NOT EXISTS boosters_lost (
     PRIMARY KEY (guild_id, user_id)
 );
 
+CREATE TABLE IF NOT EXISTS message_snipe (
+    id SERIAL PRIMARY KEY,
+    guild_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    username TEXT NOT NULL,
+    content TEXT NOT NULL,
+    channel_id BIGINT NOT NULL,
+    timestamp TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+
 --- AntiNuke ---
 CREATE TABLE IF NOT EXISTS antinuke (
     guild_id BIGINT UNIQUE NOT NULL,

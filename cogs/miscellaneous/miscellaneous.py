@@ -11,9 +11,10 @@ import discord
 import re
 import asyncio
 
-from discord.ext import commands
+from discord.ext import commands, tasks
 from discord.ext.commands import Cog, command, group, hybrid_command, cooldown, BucketType, has_permissions
 from time import time, monotonic
+from discord.utils import format_dt
 
 
 
@@ -29,7 +30,49 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         bot: VitalSuper
     ) -> None:
         self.bot: VitalSuper = bot
+        self.delete_snipe_task.start()
 
+    @tasks.loop(hours=2)
+    async def delete_snipe_task(self):
+        """
+        Deletes all snipes from the database every 2 hours.
+        """
+        try:
+            await self.bot.db.execute(
+                """
+                DELETE FROM message_snipe WHERE timestamp < NOW() - INTERVAL '2 hours'
+                """
+            )
+            print("Deleted all snipes older than 2 hours.")
+        except Exception as e:
+            print(f"An error occurred while deleting snipes: {e}")
+
+    @delete_snipe_task.before_loop
+    async def before_delete_snipe_task(self):
+        """
+        Wait until the bot is ready before starting the task.
+        """
+        await self.bot.wait_until_ready()
+
+    @Cog.listener("on_message_delete")
+    async def snipe_add(self, message: discord.Message) -> None:
+
+        if message.author.bot:
+            return
+        
+
+        await self.bot.db.execute(
+            """
+            INSERT INTO message_snipe (guild_id, user_id, username, content, channel_id)
+            VALUES ($1, $2, $3, $4, $5)
+            """,
+            message.guild.id,
+            message.author.id,
+            message.author.name,
+            message.content,
+            message.channel.id
+        )
+ 
     @Cog.listener("on_message")
     async def check_afk(self, message: discord.Message) -> None:
         if message.author.bot:
@@ -577,3 +620,108 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 color=config.Color.default
             )
         )
+
+
+    @group(
+        name="snipe",
+        usage="<subcommand> (args)",
+        example="clear",
+        aliases=['recentdeleted', "s"],
+        invoke_without_command=True
+    )
+    async def snipe(self, ctx: VitalContext, index: int = None):
+        """
+        Get the most recent deleted message.
+        """
+
+        if not index:
+            snipe = await self.bot.db.fetchrow(
+                """
+                SELECT * FROM message_snipe WHERE guild_id = $1 AND channel_id = $2 ORDER BY id DESC LIMIT 1
+                """,
+                ctx.guild.id, ctx.channel.id
+            )
+        else:
+            snipe = await self.bot.db.fetchrow(
+                """
+                SELECT * FROM message_snipe WHERE guild_id = $1 AND channel_id = $2 AND id = $3
+                """,
+                ctx.guild.id, ctx.channel.id, index
+            )
+
+            if not snipe:
+                return await ctx.deny("There isn't a message deleted with this ID.")
+
+        if snipe:
+            get_author = ctx.guild.get_member(snipe['user_id'])
+
+            if snipe["id"] > 2:
+                message_type = "messages"
+            else:
+                message_type = "message"
+
+            embed = discord.Embed(
+                color=config.Color.default,
+                description=snipe['content']
+            ).set_author(
+                name=get_author.name,
+                icon_url=get_author.display_avatar
+            ).set_footer(
+                text=f"Deleted {human_timedelta(snipe['timestamp'], suffix=True)} ∙ 1/{snipe['id']} {message_type}"
+            )
+
+            await ctx.send(embed=embed)
+        else:
+            await ctx.send(
+                embed=discord.Embed(
+                    color=config.Color.default,
+                    description=f"🔎 {ctx.author.mention}: No **deleted messages** found in the past **2 hours!**"
+                )
+            )
+
+    @snipe.command(
+        name="clear",
+        aliases=["purge", "prune", "c"]
+    )
+    @has_permissions(manage_messages=True)
+    async def snipe_clear(self, ctx: VitalContext):
+        """
+        Clear the deleted messages for your guild and reset the ID sequence.
+        """
+        # Delete the messages from the database for the guild and channel
+        result = await self.bot.db.execute(
+            """
+            DELETE FROM message_snipe
+            WHERE guild_id = $1 AND channel_id = $2
+            """,
+            ctx.guild.id, ctx.channel.id
+        )
+
+        if result:
+            # Reset the auto-incrementing id sequence after deletion
+            await self.bot.db.execute(
+                """
+                ALTER SEQUENCE message_snipe_id_seq RESTART WITH 1
+                """
+            )
+
+            # Check if there are any remaining snipe records to display
+            snipe_count = await self.bot.db.fetchval(
+                """
+                SELECT COUNT(*) FROM message_snipe WHERE guild_id = $1 AND channel_id = $2
+                """,
+                ctx.guild.id, ctx.channel.id
+            )
+
+            if snipe_count == 0:
+                # If there are no remaining deleted messages, change the footer accordingly
+                await ctx.approve("Deleted the server's deleted messages and reset the ID sequence.")
+            else:
+                await ctx.approve("Deleted the server's deleted messages, but some still exist in the database.")
+        else:
+            await ctx.send(
+                embed=discord.Embed(
+                    color=config.Color.default,
+                    description=f"🔎 {ctx.author.mention}: No **deleted messages** found in the past **2 hours!**"
+                )
+            )

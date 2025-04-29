@@ -138,10 +138,13 @@ class VoiceMaster(Cog):
                 title="Voice Leaderboard - Top 10",
                 description=description,
                 color=config.Color.default
-            ).set_author(
-                name=guild.name,
-                icon_url=guild.icon.url if guild.icon else discord.Embed.Empty
             )
+
+            if guild.icon:
+                embed.set_author(
+                    name=guild.name,
+                    icon_url=guild.icon
+                )
 
             try:
                 await message.edit(embed=embed)
