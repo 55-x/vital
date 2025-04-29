@@ -612,11 +612,9 @@ class Moderation(Cog, name="Moderation"):
         if channel.permissions_for(ctx.guild.me).manage_channels is False:
             return await ctx.deny("I don't have permission to manage channels.")
         get_category = channel.category
-        if get_category is None:
-            return await ctx.deny("Channel has no category.")
         
         await channel.delete(reason=f"Vital Moderation: Nuked by {ctx.author.name} ({ctx.author.id}).")
-        channel = await channel.clone(reason=f"Vital Moderation: Nuked by {ctx.author.name} ({ctx.author.id}).")
+        channel = await channel.clone(category=get_category or None, reason=f"Vital Moderation: Nuked by {ctx.author.name} ({ctx.author.id}).")
         await asyncio.sleep(0.01)
         await channel.send("first")
 
