@@ -21,7 +21,7 @@ class ChannelMixin:
         """Helper to send an embed with color and emoji."""
         return await self.send(
             embed=Embed(
-                color=color,
+                color=config.Color.default,
                 description=f"{emoji} {content}",
             ),
             **kwargs,

@@ -13,7 +13,7 @@ import asyncio
 import random
 
 from discord.ext import commands, tasks
-from discord.ext.commands import Cog, command, group, hybrid_command, cooldown, BucketType, has_permissions
+from discord.ext.commands import Cog, command, group, cooldown, BucketType, has_permissions
 from time import time, monotonic
 from discord.utils import format_dt, utcnow
 import datetime
@@ -361,7 +361,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
         await self.bot.process_commands(message)
 
-    @hybrid_command(
+    @command(
         name="help",
         usage="<command>",
         example="lastfm",
@@ -583,6 +583,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         name="prefix",
         invoke_without_command=True,
     )
+    @cooldown(1, 2.5, BucketType.user)
     async def prefix(self, ctx: VitalContext) -> discord.Message:
         """
         View guild prefix
@@ -617,6 +618,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             "clear",
         ],
     )
+    @cooldown(1, 10, BucketType.guild)
     @commands.has_permissions(manage_guild=True)
     async def prefix_remove(self, ctx: VitalContext) -> discord.Message:
         """
@@ -644,6 +646,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         aliases=["add"],
     )
     @has_permissions(manage_guild=True)
+    @cooldown(1, 5, BucketType.guild)
     async def prefix_set(self, ctx: VitalContext, prefix: str) -> discord.Message:
         """
         Set command prefix for guild
@@ -722,6 +725,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         aliases=['emote'],
         invoke_without_command=True
     )
+    @cooldown(1, 2.5, BucketType.user)
     async def emoji(self, ctx: VitalContext, emoji: discord.PartialEmoji | discord.Emoji | str = None):
         """
         Enlarge an emoji.
@@ -752,6 +756,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         example="<emoji> hi",
         aliases=['add']
     )
+    @cooldown(1, 10, BucketType.guild)
     @has_permissions(manage_emojis_and_stickers=True)
     async def emoji_steal(self, ctx: VitalContext, emoji: discord.PartialEmoji = None, name: str = None):
         """
@@ -788,6 +793,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         aliases=['addmany']
     )
     @has_permissions(manage_emojis_and_stickers=True)
+    @cooldown(1, 10, BucketType.guild)
     async def emoji_steal(self, ctx: VitalContext):
         """
         Steal (copy) multiple emojis from other servers into this one.
@@ -879,6 +885,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         aliases=['recentdeleted', "s"],
         invoke_without_command=True
     )
+    @cooldown(1, 2.5, BucketType.user)
     async def snipe(self, ctx: VitalContext, index: int = None):
         """
         Get the most recent deleted message.
@@ -910,7 +917,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             else:
                 message_type = "message"
 
-            # Start building the embed
             embed = discord.Embed(
                 color=config.Color.default,
                 description=snipe['content']
@@ -947,6 +953,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         aliases=["purge", "prune", "c"]
     )
     @has_permissions(manage_messages=True)
+    @cooldown(1, 10, BucketType.guild)
     async def snipe_clear(self, ctx: VitalContext):
         """
         Clear the deleted messages for your guild and reset the ID sequence.
@@ -985,7 +992,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 )
             )
 
-
     @group(
         name='giveaways',
         usage="(subcommand) <args>",
@@ -993,6 +999,8 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         aliases=["giveaway", "gw"],
         invoke_without_command=True
     )
+    @cooldown(1, 10, BucketType.guild)
+    @has_permissions(manage_channels=True)
     async def giveaways(self, ctx: VitalContext):
         """
         Start a giveaway quickly and easily
@@ -1003,40 +1011,49 @@ class Miscellaneous(Cog, name="Miscellaneous"):
     @giveaways.command(
         name="start",
         usage="(channel) (duration) (winners) (prize)",
-        example="#gw 24h 2 Concert Tickets",
+        example="#giveaways 24h 2 Nitro Classic",
         aliases=['s']
     )
     @has_permissions(manage_channels=True)
-    async def giveaway_start(
-        self,
-        ctx: VitalContext,
-        channel: discord.TextChannel = None,
-        duration: str = None,
-        winners: int = None,
-        *,
-        prize: str = None
-        ):
+    @cooldown(1, 10, BucketType.guild)
+    async def giveaway_start(self, ctx: VitalContext, *args):
         """
-        Start a giveaway with your provided duration, winners and prize description
+        Start a giveaway with an optional channel, a required duration, number of winners, and a prize.
         """
-        if channel is None:
+
+        if len(args) < 3:
+            return await ctx.send_help()
+
+        potential_channel = args[0]
+        channel = None
+        try:
+            if potential_channel.startswith("<#") and potential_channel.endswith(">"):
+                channel_id = int(potential_channel[2:-1])
+                channel = ctx.guild.get_channel(channel_id)
+            else:
+                channel = await commands.TextChannelConverter().convert(ctx, potential_channel)
+            args = args[1:]
+        except commands.ChannelNotFound:
             channel = ctx.channel
-        else:
-            channel = await ctx.guild.fetch_channel(channel.id)
-            
-        if not duration:
-            duration = "1h"
-        if winners == 0:
+
+        try:
+            duration = args[0]
+            winners = int(args[1])
+            prize = " ".join(args[2:])
+        except (IndexError, ValueError):
             return await ctx.send_help()
-        if not prize:
+
+        if winners <= 0 or not prize:
             return await ctx.send_help()
-       
-        duration_delta = parse_eta(duration)
+
+        try:
+            duration_delta = parse_eta(duration)
+        except Exception:
+            return await ctx.warn("Invalid duration format. Use something like `10m`, `2h`, `1d`.")
+
         end_time = utcnow() + duration_delta
-       
-        now = utcnow()
-        current_time_str = now.strftime("Today at %I:%M %p")
-        
+        current_time_str = utcnow().strftime("Today at %I:%M %p")
+
         embed = discord.Embed(
             title=f"{shorten(prize, 30)}",
             description=(
@@ -1049,7 +1066,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             color=config.Color.default
         )
         embed.set_footer(text=f"{current_time_str}")
-        
+
         message = await channel.send(embed=embed)
         await message.add_reaction("🎉")
 
@@ -1057,6 +1074,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             "INSERT INTO giveaways (guild_id, channel_id, message_id, prize, winners, end_time) VALUES ($1, $2, $3, $4, $5, $6)",
             ctx.guild.id, channel.id, message.id, prize, winners, end_time
         )
-        
+
         await ctx.send(f"Giveaway created in {channel.mention}!", delete_after=5)
         await ctx.message.delete()
