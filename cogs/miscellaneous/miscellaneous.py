@@ -146,7 +146,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 
                 await channel.send(
                     f"Congratulations {', '.join(winner_mentions)}! You won the giveaway for **{prize}**!",
-                    embed=announce_embed
+                    embed=announce_embed, delete_after=30
                 )
                 
                 for winner_id in winners:
@@ -191,16 +191,15 @@ class Miscellaneous(Cog, name="Miscellaneous"):
     async def on_raw_reaction_add(self, payload):
         """Updates entries count when someone reacts to a giveaway"""
         if payload.user_id == self.bot.user.id:
-            return  # Don't count bot's own reactions
+            return
             
-        # Check if reaction is for a giveaway message
         giveaway = await self.bot.db.fetchrow(
             "SELECT * FROM giveaways WHERE message_id = $1 AND is_ended = false AND is_cancelled = false", 
             payload.message_id
         )
         
         if not giveaway or payload.emoji.name != "🎉":
-            return  # Not a giveaway or not the giveaway emoji
+            return
             
         channel = self.bot.get_channel(payload.channel_id)
         if not channel:
@@ -209,19 +208,11 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         try:
             message = await channel.fetch_message(payload.message_id)
             
-            # Get the reaction object for the giveaway emoji
             for reaction in message.reactions:
                 if reaction.emoji == "🎉":
-                    # Subtract 1 to not count the bot's reaction
                     entry_count = reaction.count - 1
-                    
-                    # Update the embed
                     embed = message.embeds[0]
-                    
-                    # Update description with new entry count
                     desc_lines = embed.description.split('\n')
-                    
-                    # Check if entries line exists, if not, prepare to add it
                     entries_line_index = None
                     for i, line in enumerate(desc_lines):
                         if line.startswith("**Entries**:"):
@@ -233,16 +224,13 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                     else:
                         desc_lines.append(f"**Entries**: {entry_count}")
                     
-                    # Reconstruct the description
                     embed.description = '\n'.join(desc_lines)
                     
-                    # Add or update entry in the database
                     await self.bot.db.execute(
                         "INSERT INTO giveaway_entries (giveaway_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", 
                         giveaway['id'], payload.user_id
                     )
                     
-                    # Update the message
                     await message.edit(embed=embed)
                     break
         except (discord.NotFound, discord.Forbidden, discord.HTTPException) as e:
@@ -251,14 +239,13 @@ class Miscellaneous(Cog, name="Miscellaneous"):
     @commands.Cog.listener()
     async def on_raw_reaction_remove(self, payload):
         """Updates entries count when someone removes their reaction from a giveaway"""
-        # Check if reaction is for a giveaway message
         giveaway = await self.bot.db.fetchrow(
             "SELECT * FROM giveaways WHERE message_id = $1 AND is_ended = false AND is_cancelled = false", 
             payload.message_id
         )
         
         if not giveaway or payload.emoji.name != "🎉":
-            return  # Not a giveaway or not the giveaway emoji
+            return
             
         channel = self.bot.get_channel(payload.channel_id)
         if not channel:
@@ -267,34 +254,26 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         try:
             message = await channel.fetch_message(payload.message_id)
             
-            # Get the reaction object for the giveaway emoji
             for reaction in message.reactions:
                 if reaction.emoji == "🎉":
-                    # Subtract 1 to not count the bot's reaction
                     entry_count = reaction.count - 1
                     
-                    # Update the embed
                     embed = message.embeds[0]
                     
-                    # Update description with new entry count
                     desc_lines = embed.description.split('\n')
                     
-                    # Update the entries line
                     for i, line in enumerate(desc_lines):
                         if line.startswith("**Entries**:"):
-                            desc_lines[i] = f"**Entries**: {entry_count}"
+                            desc_lines[i] = f"**Entries**: {entry_count:,}"
                             break
                     
-                    # Reconstruct the description
                     embed.description = '\n'.join(desc_lines)
                     
-                    # Remove entry from the database
                     await self.bot.db.execute(
                         "DELETE FROM giveaway_entries WHERE giveaway_id = $1 AND user_id = $2", 
                         giveaway['id'], payload.user_id
                     )
                     
-                    # Update the message
                     await message.edit(embed=embed)
                     break
         except (discord.NotFound, discord.Forbidden, discord.HTTPException) as e:
@@ -1047,10 +1026,10 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             
         if not duration:
             duration = "1h"
-        if not winners:
-            winners = 1
+        if winners == 0:
+            return await ctx.send_help()
         if not prize:
-            return await ctx.send_help(ctx.command)
+            return await ctx.send_help()
        
         duration_delta = parse_eta(duration)
         end_time = utcnow() + duration_delta
