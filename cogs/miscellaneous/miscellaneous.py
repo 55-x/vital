@@ -1079,4 +1079,5 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             ctx.guild.id, channel.id, message.id, prize, winners, end_time
         )
         
-        await ctx.send(f"Giveaway created in {channel.mention}!")
+        await ctx.send(f"Giveaway created in {channel.mention}!", delete_after=5)
+        await ctx.message.delete()
