@@ -6,20 +6,6 @@ Distributed on an "AS IS" basis, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND.
 Full license available at: https://www.eclipse.org/legal/epl-2.0/
 """
 
-# TODO: Expand whitelist support for specific actions.
-# Protections pending whitelist implementation:
-# - Vanity URL Protection
-# - Role Deletion
-# - Mass Member Ban
-# - Emoji Deletion
-# - Mass Member Kick
-# - Channel Creation/Deletion
-# - Webhook Creation
-# - @everyone ping
-# - Role creation
-# - Role updates
-# - Role grants/removals
-
 import discord
 import re
 import json
@@ -199,8 +185,9 @@ class AntiNuke(Cog, name="AntiNuke"):
 
     async def is_trusted(self, guild: discord.Guild, user_id: int) -> bool:
         """Check if a user is trusted (whitelist/admin/owner/bot itself)."""
-        whitelist = Configuration["whitelist"]
-        admins = Configuration["admins"]
+        guild_config = await self.get_config(guild.id)
+        whitelist = guild_config["whitelist"]
+        admins = guild_config["admins"]
         return user_id in (whitelist + admins + [guild.owner_id, guild.me.id])
 
     async def cog_load(self) -> None:
@@ -211,12 +198,12 @@ class AntiNuke(Cog, name="AntiNuke"):
 
     async def cog_check(self, ctx: VitalContext) -> bool:
         config = await self.get_config(ctx.guild.id)
-        check = await self.is_trusted(ctx.guild, ctx.author.id, config)
+        check = await self.is_trusted(ctx.guild, ctx.author.id)
         if not check:
             await ctx.warn("You need to be an **antinuke** admin to use this command.")
-            return
+            return False
         else:
-            return check
+            return True
 
     async def get_config(self, guild_id: int):
         query = "SELECT whitelist, admins FROM antinuke WHERE guild_id = $1"
@@ -225,9 +212,10 @@ class AntiNuke(Cog, name="AntiNuke"):
             return dict(row)
         return {"whitelist": [], "admins": []}
 
-    async def is_trusted(self, guild: discord.Guild, user_id: int, config) -> bool:
-        whitelist = config["whitelist"]
-        admins = config["admins"]
+    async def is_trusted(self, guild: discord.Guild, user_id: int) -> bool:
+        get_config = await self.get_config(guild.id)
+        whitelist = get_config["whitelist"]
+        admins = get_config["admins"]
         return user_id in (whitelist + admins + [guild.owner_id, guild.me.id])
 
 
@@ -367,7 +355,7 @@ class AntiNuke(Cog, name="AntiNuke"):
             return
 
         entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.channel_delete, channel.id)
-        if not entry or await self.is_trusted(guild, entry.user.id, Configuration):
+        if not entry or await self.is_trusted(guild, entry.user.id):
             return
 
         await self.notify_owner(guild, f"🚨 **Channel deleted:** {channel.name} by {entry.user.mention}")
@@ -391,7 +379,7 @@ class AntiNuke(Cog, name="AntiNuke"):
             return
 
         entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.channel_create, channel.id)
-        if not entry or await self.is_trusted(guild, entry.user.id, Configuration):
+        if not entry or await self.is_trusted(guild, entry.user.id):
             return
 
         await self.notify_owner(guild, f"🚨 **Channel created:** {channel.name} by {entry.user.mention}")
@@ -406,7 +394,7 @@ class AntiNuke(Cog, name="AntiNuke"):
         deleted = set(before) - set(after)
         for emoji in deleted:
             entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.emoji_delete, emoji.id)
-            if not entry or await self.is_trusted(guild, entry.user.id, Configuration):
+            if not entry or await self.is_trusted(guild, entry.user.id):
                 continue
 
             await self.notify_owner(guild, f"🚨 **Emoji deleted:** {emoji.name} by {entry.user.mention}")
@@ -419,7 +407,7 @@ class AntiNuke(Cog, name="AntiNuke"):
             return
 
         entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.ban, user.id)
-        if not entry or await self.is_trusted(guild, entry.user.id, Configuration):
+        if not entry or await self.is_trusted(guild, entry.user.id):
             return
 
         if not ratelimiter(
@@ -441,7 +429,7 @@ class AntiNuke(Cog, name="AntiNuke"):
             return
 
         entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.kick, member.id)
-        if not entry or await self.is_trusted(guild, entry.user.id, Configuration):
+        if not entry or await self.is_trusted(guild, entry.user.id):
             return
 
         if not ratelimiter(
@@ -466,7 +454,7 @@ class AntiNuke(Cog, name="AntiNuke"):
             return
 
         entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.bot_add, member.id)
-        if not entry or await self.is_trusted(guild, entry.user.id, Configuration):
+        if not entry or await self.is_trusted(guild, entry.user.id):
             return
 
         await self.notify_owner(guild, f"🚨 **Bot joined:** {member.name} added by {entry.user.mention}")
@@ -486,7 +474,7 @@ class AntiNuke(Cog, name="AntiNuke"):
             return
 
         entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.webhook_create, channel.id)
-        if not entry or await self.is_trusted(guild, entry.user.id, Configuration):
+        if not entry or await self.is_trusted(guild, entry.user.id):
             return
 
         await self.notify_owner(guild, f"🚨 **Webhook created by:** {entry.user.mention} in {channel.mention}")
@@ -502,7 +490,7 @@ class AntiNuke(Cog, name="AntiNuke"):
         if before.default_role.permissions != after.default_role.permissions:
             if after.default_role.permissions.administrator:
                 entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.guild_update, guild.id)
-                if entry and not await self.is_trusted(guild, entry.user.id, Configuration):
+                if entry and not await self.is_trusted(guild, entry.user.id):
                     await self.notify_owner(guild, f"🚨 **ADMINISTRATOR permission detected given to @everyone by {entry.user.mention}!**")
                     if config.permissions and config.permissions.permissions:
                         for perm in config.permissions.permissions:

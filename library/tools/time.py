@@ -67,15 +67,10 @@ def human_timedelta(
     brief: bool = False,
     suffix: bool = True,
 ) -> str:
-    if isinstance(dt, (int, float)):
-        dt = datetime.datetime.utcfromtimestamp(dt)
-    elif isinstance(dt, datetime.timedelta):
-        dt = datetime.datetime.utcnow() + dt
-    elif not isinstance(dt, datetime.datetime):
-        raise TypeError(f"Expected datetime, int, float, or timedelta, got {type(dt).__name__}")
+    if isinstance(dt, datetime.timedelta):
+        dt = datetime.datetime.utcfromtimestamp(dt.total_seconds())
 
     now = source or datetime.datetime.now(datetime.timezone.utc)
-
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=datetime.timezone.utc)
 

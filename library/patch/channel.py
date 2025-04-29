@@ -39,7 +39,6 @@ class ChannelMixin:
     async def deny(self: Messageable, content: str, emoji: str = config.Emote.deny, **kwargs) -> Message:
         return await self.send_embed(content, color=config.Color.deny, emoji=emoji, **kwargs)
 
-# Patch the TextChannel (and optionally DMChannel, Thread, etc.)
 from discord import TextChannel
 
 TextChannel.send_embed = ChannelMixin.send_embed

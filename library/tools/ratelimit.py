@@ -10,7 +10,7 @@ from typing import Any, Callable, Dict, Optional
 
 from discord.ext.commands import CooldownMapping
 
-# Stores all cooldown mappings by bucket name
+
 mappings: Dict[str, CooldownMapping] = {}
 
 
@@ -29,15 +29,6 @@ def ratelimiter(
 ) -> Optional[float]:
     """
     Applies and manages a cooldown bucket.
-
-    Args:
-        bucket: The bucket name to use.
-        key: The key identifying the requester (e.g., user, guild, etc.).
-        rate: Number of uses allowed.
-        per: Time period in seconds for the rate.
-
-    Returns:
-        The time until the cooldown resets if limited, or None otherwise.
     """
     mapping = mappings.get(bucket)
 

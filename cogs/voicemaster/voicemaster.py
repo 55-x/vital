@@ -38,8 +38,6 @@ class VoiceMaster(Cog):
         self.locks: dict[int, asyncio.Lock] = {}
         self.bot.loop.create_task(self.channel_creation_worker())
         self.bot.add_view(Interface(bot))
-        self.unmute_queue = asyncio.Queue()
-        self.bot.loop.create_task(self.unmute_worker())
 
     async def cog_load(self) -> None:
         self.leaderboard_sync.start()
@@ -150,73 +148,6 @@ class VoiceMaster(Cog):
                 await message.edit(embed=embed)
             except discord.HTTPException as e:
                 print(f"Failed to edit message in guild {guild.id}: {e}")
-
-    @commands.Cog.listener()
-    async def on_voice_state_update(self, member: discord.Member, before: VoiceState, after: VoiceState):
-        if after.channel and (not before.channel or before.channel.id != after.channel.id):
-            config_row = await self.bot.db.fetchrow(
-                "SELECT * FROM voicemaster.configuration WHERE guild_id = $1",
-                member.guild.id,
-            )
-            if not config_row:
-                return
-
-            unmute_channel_id = config_row.get("unmute_channel_id")
-            join_to_create_id = config_row.get("channel_id")
-
-            if after.channel.id == join_to_create_id:
-                return
-
-            if after.channel.id == unmute_channel_id:
-                await self.unmute_queue.put((member, after))
-
-    async def unmute_worker(self):
-        while True:
-            member, after = await self.unmute_queue.get()
-            try:
-                await self._handle_unmute_move(member, after)
-            except Exception as e:
-                print(f"[VoiceMaster] Unmute handler error for {member}: {e}")
-            await asyncio.sleep(1)
-
-    async def _handle_unmute_move(self, member: discord.Member, after: VoiceState):
-        config_row = await self.bot.db.fetchrow(
-            "SELECT * FROM voicemaster.configuration WHERE guild_id = $1",
-            member.guild.id,
-        )
-        if not config_row:
-            return
-
-        unmute_channel_id = config_row.get("unmute_channel_id")
-        join_to_create_id = config_row.get("channel_id")
-
-        if after.channel.id != unmute_channel_id:
-            return
-
-        if retry_after := ratelimiter("Vital Voicemaster:create", key=member, rate=2, per=5):
-            try:
-                await member.move_to(None)
-            except HTTPException:
-                pass
-            return
-
-        try:
-            if member.voice:
-                if member.voice.mute or member.voice.deaf:
-                    await member.edit(
-                        mute=False,
-                        deafen=False,
-                        reason="Vital Voicemaster: Auto unmuted in unmute channel"
-                    )
-
-                await asyncio.sleep(2)
-
-                join_channel = member.guild.get_channel(join_to_create_id)
-                if join_channel:
-                    return await member.move_to(join_channel, reason="Vital Voicemaster: Moved to join-to-create")
-                
-        except HTTPException:
-            pass
 
     @Cog.listener("on_voice_state_update")
     async def create_channel(self, member: discord.Member, before: VoiceState, after: VoiceState):

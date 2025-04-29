@@ -44,7 +44,6 @@ class VitalInteractionMixin:
     async def deny(self: Interaction, content: str, emoji: str = config.Emote.deny, **kwargs) -> WebhookMessage:
         return await self.send_embed_response(content, color=config.Color.deny, emoji=emoji, **kwargs)
 
-# Patch the Interaction class
 Interaction.send_embed_response = VitalInteractionMixin.send_embed_response
 Interaction.neutral = VitalInteractionMixin.neutral
 Interaction.approve = VitalInteractionMixin.approve

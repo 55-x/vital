@@ -58,8 +58,6 @@ class ClientSession(aiohttp.ClientSession):
     ) -> aiohttp.ClientResponse | dict | bytes | BeautifulSoup:
         """
         Sends an HTTP request and automatically parses response based on Content-Type.
-        - raise_for: optional dict mapping status codes to error messages.
-        - proxy: whether to route request through a proxy.
         """
         url = URL(url)
 

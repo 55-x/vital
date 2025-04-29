@@ -8,8 +8,6 @@ Full license: https://www.eclipse.org/legal/epl-2.0/
 
 import re
 
-# --- Regular Expressions ---
-
 PERCENTAGE = re.compile(r"(?P<percentage>\d+)%")
 BITRATE = re.compile(r"(?P<bitrate>\d+)kbps")
 IMAGE_URL = re.compile(r"(?:http:|https:)?//.*\.(?P<mime>png|jpg|jpeg|webp|gif)")
@@ -28,8 +26,6 @@ class Position:
     HUMAN = re.compile(r"(?:(?P<m>\d+)\s*m\s*)?(?P<s>\d+)\s*[sm]")
     OFFSET = re.compile(r"(?P<s>[+-]?\d+)\s*s")
 
-# --- Dangerous Permissions ---
-
 dangerous_permissions = [
     "administrator",
     "kick_members",
@@ -45,7 +41,6 @@ dangerous_permissions = [
     "view_audit_log",
 ]
 
-# --- Discord Activity Types ---
 
 activity_types = [
     {"id": 755827207812677713, "name": "Poker Night", "emoji": "♠"},
@@ -62,7 +57,6 @@ activity_types = [
     {"id": 947957217959759964, "name": "Bobble League", "emoji": "⚽"},
 ]
 
-# --- Available Regions ---
 
 regions = [
     "brazil", "hongkong", "india", "japan", "rotterdam", "russia",
@@ -70,7 +64,6 @@ regions = [
     "us-central", "us-east", "us-south", "us-west",
 ]
 
-# --- Named Colours ---
 
 colours = {
     "aliceblue": "#f0f8ff",

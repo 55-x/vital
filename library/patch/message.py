@@ -19,13 +19,7 @@ async def send_embed_response(
     **kwargs
 ) -> DiscordMessage:
     """
-    Sends an embed response with the provided content, color, and emoji.
-
-    :param content: The content to display in the embed.
-    :param color: The color to use for the embed.
-    :param emoji: The emoji to prepend to the content.
-    :param kwargs: Additional arguments for `self.channel.send()`.
-    :return: The sent message.
+    Sends an embed response.
     """
     return await self.channel.send(
         embed=Embed(
@@ -43,15 +37,9 @@ async def neutral(
     **kwargs
 ) -> DiscordMessage:
     """
-    Sends a neutral message with the given content and optional emoji.
-
-    :param content: The message content.
-    :param emoji: The emoji to prepend (default is an empty string).
-    :param kwargs: Additional arguments for `send_embed_response()`.
-    :return: The sent message.
+    Sends a neutral message.
     """
     return await send_embed_response(self, content=content, color=config.Color.default, emoji=emoji, **kwargs)
 
 
-# Extend the Message class with custom methods
 DiscordMessage.neutral = neutral

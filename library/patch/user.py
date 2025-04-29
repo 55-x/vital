@@ -18,30 +18,24 @@ def badges(self: User | Member) -> list[str]:
     """
     result = []
 
-    # Nitro/boost checks
     if isinstance(self, Member):
         if self.premium_since:
             result.extend([config.Emote.Badges.nitro, config.Emote.Badges.boost])
     else:
-        # Note: .banner might not always be available without fetching user
         if getattr(self, "banner", None):
             result.extend([config.Emote.Badges.nitro, config.Emote.Badges.boost])
 
-    # Animated avatar check
     if self.display_avatar.is_animated() and config.Emote.Badges.nitro not in result:
         result.append(config.Emote.Badges.nitro)
 
-    # Public flags
     flags: PublicUserFlags = self.public_flags
-    for name in flags.__class__.__members__:
-        if getattr(flags, name.lower(), False):
-            badge = getattr(config.Emote.Badges, name.lower(), None)
+    for name in flags.all():
+        if getattr(flags, name, False):
+            badge = getattr(config.Emote.Badges, name, None)
             if badge:
                 result.append(badge)
 
     return result
 
-
-# Patch to classes
 User.badges = badges
 Member.badges = badges

@@ -85,7 +85,7 @@ class VitalSuper(AutoShardedBot):
     async def on_ready(self) -> None:
         """Handles the on_ready event when the bot has successfully logged in."""
         if self.ready:
-            return  # Skip if the bot is already ready
+            return
 
         self.ready = True
         self.session = ClientSession()
@@ -104,7 +104,6 @@ class VitalSuper(AutoShardedBot):
         print(f"Logged in as {self.user} ({self.user.id})")
         print(f"{self.shard_count:,} shards with {len(self.users):,} users and {len(self.guilds):,} guilds")
 
-        # Load extensions from cogs folder
         for category in pathlib.Path("cogs").iterdir():
             if category.is_dir() and (category / "__init__.py").is_file():
                 module = ".".join(category.parts)
@@ -114,7 +113,6 @@ class VitalSuper(AutoShardedBot):
                 except Exception as e:
                     print(f"Failed to load {module}: {e}")
 
-        # Load backend configuration files
         load_patches()
 
     async def create_pool(self) -> None:

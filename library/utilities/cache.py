@@ -31,7 +31,6 @@ class VitalCache:
         """
         Loads fake permissions from the database into the cache.
         """
-        # Clear existing permissions in cache
         self.fakepermissions.clear()
 
         query = 'SELECT guild_id, role_id, permission FROM fake_permissions'
