@@ -12,6 +12,8 @@ import discord
 import typing
 import time
 
+from functools import lru_cache
+
 from discord.ext import commands
 from discord import Embed, Message, Member, ButtonStyle, Interaction
 from discord.ext.commands import Cog, command, group, has_permissions, Greedy, cooldown, BucketType
@@ -58,81 +60,85 @@ class ConfirmLastFMRemovalView(View):
 class LastFM(Cog, name="LastFM"):
     def __init__(self, bot: VitalSuper) -> None:
         self.bot: VitalSuper = bot
-        self.network = LastFMNetwork(
+        self.network = pylast.LastFMNetwork(
             api_key=config.Authorization.LastFM.api_key,
             api_secret=config.Authorization.LastFM.client_secret
         )
 
-    async def get_lastfm_user(self, user: discord.User | discord.Member = None, all_data: bool = False):
+    @lru_cache(maxsize=128)
+    def _cached_lastfm_fetch(self, username: str, include_track: bool, ttl: int = 30) -> typing.Dict[str, typing.Any]:
         """
-        Get a user's last.fm profile.
-
-        data:
-            data["username"] - Get the username of the user.
-            data["icon"] - Get the profile image of the user.
-            data["registered"] - Get the registered time of the user.
-            data["nowplaying"] - Get the now playing.
-            data["nowplaying_url"] - Get the now playing URL.
-            data["nowplaying_artist] - Get the now playing artist.
-            data["nowplaying_cover"] - Get the now playing track cover.
-            data["nowplaying_album"] - Get the now playing album.
-            data["nowplaying_artist_url"] - Get the now playing artist's url.
-            data["scrobbles"] - Get the total profile plays.
-            data["playcount"] - Get the now playing track play count.
+        The real, blocking work. Runs inside a thread.
+        Because of @lru_cache it is automatically cached.
+        ttl is only here to let different calls after X seconds bypass the cache;
+        we include it into the key so the cache entry expires naturally.
         """
+        import time
 
-        if not user:
+        user = self.network.get_user(username)
+        if user is None:
+            raise ValueError("user not linked")
+
+        # Get user info
+        result: typing.Dict[str, typing.Any] = {
+            "username": user.name,
+            "icon": user.get_image(3),  # Extra Large (Higher Quality)
+            "registered": user.get_registered(),
+            "scrobbles": user.get_playcount(),
+        }
+
+        # Optional second request for NP info
+        if include_track:
+            np_track = user.get_now_playing()
+            if np_track:
+                result.update({
+                    "nowplaying": np_track.get_name(),
+                    "nowplaying_url": np_track.get_url(),
+                    "nowplaying_artist": np_track.get_artist().get_name(),
+                    "nowplaying_artist_url": np_track.get_artist().get_url(),
+                    "nowplaying_album": np_track.get_album().get_name() if np_track.get_album() else None,
+                    "nowplaying_cover": np_track.get_cover_image(3),  # Extra Large
+                    "playcount": np_track.get_userplaycount(),
+                })
+
+        # tiny trick so lru_cache entry auto-expires
+        result["_fetched_at"] = int(time.time())
+        return result
+
+    async def get_lastfm_user(self,
+                            user: discord.User | discord.Member | None = None,
+                            all_data: bool = False) -> Optional[dict]:
+
+        if user is None:
             return "Please **provide** a user."
 
-        fetch_user = await self.bot.db.fetchval(
-            """
-            SELECT username FROM lastfm
-            WHERE user_id = $1
-            """,
-            user.id
+        # grab linked last.fm username from DB
+        username = await self.bot.db.fetchval(
+            "SELECT username FROM lastfm WHERE user_id = $1",
+            user.id,
         )
+        if not username:
+            return f"**{user.name}** isn't connected to Last.fm!"
+
+        # Run blocking stuff in a thread → non-blocking for our event loop
+        try:
+            data = await asyncio.to_thread(
+                self._cached_lastfm_fetch,
+                username,
+                include_track=not all_data,     # still only 1–2 requests
+                ttl=int(asyncio.get_event_loop().time() // 30),  # 30-s cache
+            )
+        except ValueError:
+            return f"**{user.name}** isn't connected to Last.fm!"
+
         if all_data:
-            x = self.network.get_user(fetch_user)
-            if not x:
-                return f"**{user.name}** isn't connected to last.fm!"
-            else:
-                return x
-            
-        x = self.network.get_user(fetch_user)
-        if not x:
-            return f"**{user.name}** isn't connected to last.fm!"
-            
-        if x.get_now_playing():
-        
-            username = x.name
-            profile_icon = x.get_image(3) # Extra Large (Higher Quality)
-            registered = x.get_registered()
-            playcount = x.get_now_playing().get_userplaycount()
-            scrobbles = x.get_playcount()
-            nowplaying_album = x.get_now_playing().get_album()
-            nowplaying_cover = x.get_now_playing().get_cover_image(3) # Extra Large (Higher Quality)
-            nowplaying = x.get_now_playing().get_name()
-            nowplaying_url = x.get_now_playing().get_url()
-            nowplaying_artist = x.get_now_playing().get_artist()
-            nowplaying_artist_url = x.get_now_playing().get_artist().get_url()
-
-            data = {
-                "username": username,
-                "icon": profile_icon,
-                "registered": registered,
-                "nowplaying": nowplaying,
-                "nowplaying_url": nowplaying_url,
-                "nowplaying_artist": nowplaying_artist,
-                "nowplaying_cover": nowplaying_cover,
-                "nowplaying_album": nowplaying_album,
-                "nowplaying_artist_url": nowplaying_artist_url,
-                "scrobbles": scrobbles,
-                "playcount": playcount
-            }
-
             return data
-        else:
+            
+        if not data.get("nowplaying"):
+            # User is not scrobbling right now
             return None
+
+        return data
 
 
 
@@ -303,18 +309,20 @@ class LastFM(Cog, name="LastFM"):
         else:
             message_type = f"{user.name}'s"
             
+        start_time = time.time()
+        
         message = await ctx.send(
             embed=Embed(
                 colour=config.Color.default,
                 description=f"{config.Emote.loading} {ctx.author.mention}: Loading {message_type} currently playing track..."
             ).set_footer(
-                text="Estimated time: 2 seconds"
+                text="Estimated time: 3-4 seconds due to API latency."
             )
         )
 
         x = await self.get_lastfm_user(user)
+        
         if not x:
-
             if user == ctx.author:
                 user_type = "You aren't" 
             else:
@@ -335,9 +343,7 @@ class LastFM(Cog, name="LastFM"):
         url = x["nowplaying_url"]
         artist_url = x["nowplaying_artist_url"]
         playcount = x["playcount"]
-        
         scrobbles = x["scrobbles"]
-
 
         embed = discord.Embed(
             colour=await ctx.dominant(ctx, image=track_cover)
@@ -355,8 +361,11 @@ class LastFM(Cog, name="LastFM"):
             inline=True
         )
 
+        load_time = time.time() - start_time
+        load_time_str = f"{load_time:.2f} seconds"
+
         embed.set_footer(
-            text=f"Playcount: {playcount} ∙ Total Scrobbles: {scrobbles} ∙ Album: {album}"
+            text=f"Playcount: {playcount} ∙ Total Scrobbles: {scrobbles} ∙ Album: {album} ∙ Loaded in {load_time_str}"
         )
 
         embed.set_author(
@@ -374,6 +383,14 @@ class LastFM(Cog, name="LastFM"):
 
         await e.add_reaction("👍")
         await e.add_reaction("👎")
+
+        await asyncio.sleep(2.5)
+
+        embed.set_footer(
+            text=f"Playcount: {playcount} ∙ Total Scrobbles: {scrobbles} ∙ Album: {album}"
+        )
+
+        await message.edit(embed=embed)
 
         
     @lastfm.command(

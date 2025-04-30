@@ -65,9 +65,8 @@ class VitalPlayer(Player):
                     self.track = await self.queue.get()
             except TimeoutError:
                 if text_channel := self.guild.get_channel(self.invoke_id):
-                    await text_channel.neutral(
+                    await text_channel.warn(
                         f"vital has left {self.channel.mention} due to **3 minutes** of inactivity.",
-                        color=config.Color.warn,
                     )
                 return await self.destroy()
 
@@ -104,7 +103,6 @@ class VitalPlayer(Player):
         
             await message.edit(
                 embed=Embed(
-                    colour=config.Color.default,
                     description=(
                         f"{emote} Now playing [**{self.track.title}**]({self.track.uri}) in {self.channel.mention} [{self.track.requester.mention}]"
                     )
@@ -331,7 +329,7 @@ class Music(Cog):
                                 ),
                                 suffix=False,
                             )
-                            + f"** left of this track `{format_duration(player.position)}`/`{format_duration(track.length)}`\n\n"
+                            + f"** left of this track `{format_duration(player.position)}`/`{format_duration(track.length)}`\n"
                         )
                         if not track.is_stream
                         else ""
@@ -361,7 +359,7 @@ class Music(Cog):
                     description="\n".join(tracks),
                 ),
                 chunk_after=11,
-                entry_difference=1,
+                entry_difference=len(tracks),
                 display_entries=False,
                 text="track queued|tracks queued",
             )
@@ -388,7 +386,6 @@ class Music(Cog):
 
             await ctx.channel.neutral(
                 f"Enqueued **{result.track_count} tracks** from [**{result.name}**]({result.uri}) [{track.requester.mention}]",
-                color=config.Color.default,
             )
 
         else:
@@ -397,7 +394,6 @@ class Music(Cog):
             if player.is_playing:
                 await ctx.channel.neutral(
                     f"Enqueued [**{track.title}**]({track.uri}) [{track.requester.mention}]",
-                    color=config.Color.default,
                 )
 
         if not player.is_playing:
@@ -637,19 +633,18 @@ class Music(Cog):
         message = await ctx.send(
             embed=Embed(
                 description=f"{config.Emote.loading} {ctx.author.mention}: Adjusting the **bassboost** filter...",
-                color=config.Color.default,
             )
         )
 
         player.filters.reset_filters()
-        await player.add_filter(Equalizer.boost())
-
-        await message.edit(
-            embed=Embed(
-                description=f"{config.Emote.approve} {ctx.author.mention}: Adjusted the **bassboost** filter",
-                color=config.Color.approve,
-            )   
-        )
+        check = await player.add_filter(Equalizer.boost())
+        if check:
+            await message.edit(
+                embed=Embed(
+                    description=f"{config.Emote.approve} {ctx.author.mention}: Adjusted the **bassboost** filter",
+                    color=config.Color.approve,
+                )   
+            )
 
     @command(
         name='removebassboost',
@@ -673,15 +668,13 @@ class Music(Cog):
         message = await ctx.send(
             embed=Embed(
                 description=f"{config.Emote.loading} {ctx.author.mention}: Removing the **bassboost** filter...",
-                color=config.Color.default,
             )
         )
 
         player.filters.reset_filters()
-
         await message.edit(
             embed=Embed(
                 description=f"{config.Emote.approve} {ctx.author.mention}: Removed the **bassboost** filter",
-                color=config.Color.approve,
+                color=config.Color.approve
             )   
         )

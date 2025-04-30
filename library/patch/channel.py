@@ -19,13 +19,11 @@ class ChannelMixin:
         **kwargs,
     ) -> Message:
         """Helper to send an embed with color and emoji."""
-        return await self.send(
-            embed=Embed(
-                color=config.Color.default,
-                description=f"{emoji} {content}",
-            ),
-            **kwargs,
+        embed = Embed(
+            color=color,
+            description=f"{emoji} {content}",
         )
+        return await self.send(embed=embed, **kwargs)
 
     async def neutral(self: Messageable, content: str, emoji: str = "", **kwargs) -> Message:
         return await self.send_embed(content, color=config.Color.default, emoji=emoji, **kwargs)
