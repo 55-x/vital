@@ -34,7 +34,7 @@ from library.utilities.context import VitalContext
 from library.tools import plural, human_join, tuuid
 from library.utilities.cache import VitalCache
 from library import load_patches
-from library.utilities.functions.permissions import has_permissions
+from library.utilities.functions.permissions import has_permissions, CustomMissingPermissions
 from library.tools.network import ClientSession
 
 setup_logging()
@@ -202,21 +202,21 @@ class VitalSuper(AutoShardedBot):
         ignored_errors = (
             commands.CommandNotFound,
             commands.NotOwner,
-            commands.CheckFailure,
             commands.DisabledCommand,
             commands.UserInputError,
         )
         if isinstance(error, ignored_errors):
             return
 
-        # Handle various error cases
+        # Get the original error if it's wrapped
+        error = getattr(error, 'original', error)
+
         if isinstance(error, commands.MissingRequiredArgument):
             return await ctx.send_help()
 
-        elif isinstance(error, commands.MissingPermissions):
-            missing_permissions = plural(error.missing_permissions, number=False)
+        elif isinstance(error, CustomMissingPermissions):
             permissions_list = ", ".join([f"`{perm}`" for perm in error.missing_permissions])
-            return await ctx.warn(f"You're missing {missing_permissions}: {permissions_list}")
+            return await ctx.warn(f"You're missing the following permissions: {permissions_list}")
 
         elif isinstance(error, commands.CommandOnCooldown):
             retry_after = error.retry_after
@@ -228,39 +228,6 @@ class VitalSuper(AutoShardedBot):
                 delete_after=int(retry_after),
             )
 
-        elif isinstance(error, commands.BadArgument):
-            return await ctx.warn(error)
-
-        elif isinstance(error, commands.BadUnionArgument):
-            if error.converters == (Member, User):
-                return await ctx.warn("I was unable to find that **member** or the **ID** is invalid")
-            elif error.converters == (discord.Guild, discord.Invite):
-                return await ctx.warn("Invalid **invite code** given")
-            else:
-                return await ctx.warn(
-                    f"Could not convert **{error.param.name}** into "
-                    + human_join([f"`{converter.__name__}`" for converter in error.converters])
-                )
-
-        elif isinstance(error, commands.MemberNotFound):
-            return await ctx.warn("I was unable to find that **member** or the **ID** is invalid")
-
-        # Handle other error types
-        elif isinstance(error, commands.UserNotFound):
-            return await ctx.warn("I was unable to find that **user** or the **ID** is invalid")
-
-        elif isinstance(error, commands.RoleNotFound):
-            return await ctx.warn(f"I was unable to find a role with the name: **{error.argument}**")
-
-        elif isinstance(error, commands.ChannelNotFound):
-            return await ctx.warn(f"I was unable to find a channel with the name: **{error.argument}**")
-
-        elif isinstance(error, commands.GuildNotFound):
-            return await ctx.warn(f"I do not **share a server** with the ID `{error.argument}`" if error.argument.isdigit() else f"I do not **share a server** with the name `{error.argument}`")
-
-        elif isinstance(error, commands.BadInviteArgument):
-            return await ctx.warn("Invalid **invite code** given")
-
         elif isinstance(error, commands.CommandInvokeError):
             if isinstance(error.original, HTTPException):
                 if error.original.code == 50035:
@@ -269,15 +236,7 @@ class VitalSuper(AutoShardedBot):
                     return await ctx.warn("I'm missing necessary **permissions**!")
                 elif error.original.code == 60003:
                     return await ctx.warn(f"**{self.application.owner}** doesn't have **2FA** enabled!")
-            elif isinstance(error.original, aiohttp.ClientConnectorError):
-                return await ctx.warn("**API** no longer exists")
-            elif isinstance(error.original, aiohttp.ClientResponseError):
-                if error.original.status == 522:
-                    return await ctx.warn("**Timed out** while requesting data - probably the API's fault")
-                else:
-                    return await ctx.warn(f"**API** returned a `{error.original.status}` - try again later")
-            elif isinstance(error.original, aiohttp.ContentTypeError):
-                return await ctx.warn("**API** returned an error for that request - try again later")
+            # ... rest of your CommandInvokeError handlers ...
 
         # Handle uncaught errors
         if "*" in str(error) or "`" in str(error):

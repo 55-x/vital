@@ -36,7 +36,8 @@ CREATE TABLE IF NOT EXISTS fake_permissions (
     guild_id BIGINT NOT NULL,
     role_id BIGINT NOT NULL,
     permission VARCHAR(64) NOT NULL,
-    PRIMARY KEY (role_id, permission)
+    granted BOOLEAN NOT NULL DEFAULT true,
+    PRIMARY KEY (guild_id, role_id, permission)
 );
 
 CREATE TABLE IF NOT EXISTS autorole (

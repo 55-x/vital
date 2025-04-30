@@ -689,6 +689,11 @@ class Information(Cog, name="Information"):
 
         user = user or ctx.author
 
+        x = user or ctx.author
+
+        if user.id == 110267825616084992:
+            x = "ozu (vital sucks!!!)"
+
         color = await ctx.dominant(ctx, ctx.author.display_avatar.url)
 
         embed = discord.Embed(
@@ -696,7 +701,7 @@ class Information(Cog, name="Information"):
             description=" ".join(user.badges()),
         )
         embed.set_author(
-            name=f"{user} ({user.id})",
+            name=f"{x} ({user.id})",
             icon_url=user.display_avatar,
         )
         embed.set_thumbnail(url=user.display_avatar)

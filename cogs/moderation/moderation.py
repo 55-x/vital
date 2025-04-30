@@ -13,7 +13,7 @@ import typing
 
 from discord.ext import commands
 from discord import Embed, Message, Member
-from discord.ext.commands import Cog, command, group, has_permissions, Greedy
+from discord.ext.commands import Cog, command, group, has_permissions, Greedy, cooldown, BucketType
 from typing import Union
 
 from library.vital import VitalSuper
@@ -340,14 +340,22 @@ class Moderation(Cog, name="Moderation"):
             "note": "Multiple Roles Allowed"
         }
     )
-    @commands.has_permissions(manage_roles=True)
-    @commands.cooldown(1, 5, commands.BucketType.user)
+    @has_permissions(manage_roles=True)
+    @cooldown(1, 2.5, commands.BucketType.user)
     async def role(self, ctx: VitalContext, member: discord.Member = None, roles: Greedy[Union[discord.Role, str]] = None, *, reason: str = None) -> None:
         """
         Add or remove roles from a member.
         """
         if not member:
             return await ctx.send_help()
+        
+        check = 0
+        for role in roles:
+            check += 1
+            if role.position >= ctx.author.top_role.position:
+                return await ctx.deny(f"You cannot manage the {role.mention} role as it is higher than or equal to your highest role.")
+            if check > 1:
+                return
 
         resolved_roles = []
         for role in roles:
@@ -599,8 +607,8 @@ class Moderation(Cog, name="Moderation"):
         example='general',
         aliases=['n']
     )
-    @commands.has_permissions(manage_channels=True)
-    @commands.cooldown(1, 5, commands.BucketType.user)
+    @has_permissions(manage_channels=True)
+    @cooldown(1, 5, commands.BucketType.user)
     async def nuke(self, ctx: VitalContext, channel: discord.TextChannel = None) -> None:
         """
         Nuke a channel by deleting and recreating it.
@@ -618,20 +626,18 @@ class Moderation(Cog, name="Moderation"):
         await asyncio.sleep(0.01)
         await channel.send("first")
 
-    @commands.group(
+    @group(
         name='fakepermissions',
         usage='(subcommand) (args)',
         example='grant @mod ban_members',
         aliases=['fp', 'fakepermission', 'fakeperms'],
         invoke_without_command=True
     )
-    @commands.has_permissions(administrator=True)
+    @has_permissions(administrator=True)
     async def fakepermissions(self, ctx: VitalContext):
         """
         Set up fake permissions for role through the bot!
         """
-        return await ctx.warn("This command is disabled globally due to a bug.")
-    
         return await ctx.send_help()
 
     @fakepermissions.command(
@@ -639,15 +645,56 @@ class Moderation(Cog, name="Moderation"):
         usage="<role> <permission>",
         example="@mod ban_members",
         aliases=['create', 'add']
-        )
-    @commands.has_permissions(administrator=True)
-    async def fakepermissions_grant(self, ctx: VitalContext, role: typing.Union[discord.Role, str, discord.Member], permission: str):
+    )
+    @has_permissions(administrator=True)
+    async def fakepermissions_grant(self, ctx: VitalContext, role: typing.Union[discord.Role, discord.Member], permission: str):
         """
         Grant a fake permission to a role
         """
+        if permission:
+            perm = permission.replace(" ", "_")
+            permission = perm.lower()
 
-        return await ctx.warn("This command is disabled globally due to a bug.")
-            
+        if permission not in discord.Permissions.VALID_FLAGS:
+            return await ctx.warn('Please provide a **valid** permission')
+
+        if permission == 'administrator':
+            return await ctx.warn('Cannot bind `administrator` permission to a role.')
+
+        existing = await self.bot.db.fetch(
+            'SELECT permission, granted FROM fake_permissions WHERE guild_id = $1 AND role_id = $2 AND permission = $3',
+            ctx.guild.id, role.id, permission
+        )
+        
+        if existing:
+            if existing[0]['granted']:
+                return await ctx.warn(f'The role **already has** the fake permission `{permission}`')
+            else:
+                await self.bot.db.execute(
+                    'UPDATE fake_permissions SET granted = true WHERE guild_id = $1 AND role_id = $2 AND permission = $3',
+                    ctx.guild.id, role.id, permission
+                )
+        else:
+            await self.bot.db.execute(
+                'INSERT INTO fake_permissions (guild_id, role_id, permission, granted) VALUES ($1, $2, $3, true)',
+                ctx.guild.id, role.id, permission
+            )
+
+        self.bot.cache.fakepermissions.setdefault(ctx.guild.id, {}).setdefault(role.id, set()).add(permission)
+
+        return await ctx.approve(f'Successfully **granted** the fake permission `{permission}` to {role.mention}')
+
+    @fakepermissions.command(
+        name='deny',
+        usage="<role> <permission>",
+        example="@mod administrator",
+        aliases=['forbid']
+    )
+    @has_permissions(administrator=True)
+    async def fakepermissions_deny(self, ctx: VitalContext, role: typing.Union[discord.Role, discord.Member], permission: str):
+        """
+        Deny a permission to a role
+        """
         if permission:
             perm = permission.replace(" ", "_")
             permission = perm.lower()
@@ -656,47 +703,49 @@ class Moderation(Cog, name="Moderation"):
             return await ctx.warn('Please provide a **valid** permission')
 
         existing = await self.bot.db.fetch(
-            'SELECT permission FROM fake_permissions WHERE guild_id = $1 AND role_id = $2',
-            ctx.guild.id, role.id
-        )
-        if permission in {row['permission'] for row in existing}:
-            return await ctx.warn(f'The role **already has** the fake permission `{permission}`')
-
-        if permission == 'administrator':
-            return await ctx.warn('Cannot bind `administrator` permission to a role.')
-
-        await self.bot.db.execute(
-            'INSERT INTO fake_permissions (guild_id, role_id, permission) VALUES ($1, $2, $3)',
+            'SELECT permission, granted FROM fake_permissions WHERE guild_id = $1 AND role_id = $2 AND permission = $3',
             ctx.guild.id, role.id, permission
         )
+        
+        if existing:
+            if not existing[0]['granted']:
+                return await ctx.warn(f'The role is **already denied** the permission `{permission}`')
+            else:
+                await self.bot.db.execute(
+                    'UPDATE fake_permissions SET granted = false WHERE guild_id = $1 AND role_id = $2 AND permission = $3',
+                    ctx.guild.id, role.id, permission
+                )
+        else:
+            await self.bot.db.execute(
+                'INSERT INTO fake_permissions (guild_id, role_id, permission, granted) VALUES ($1, $2, $3, false)',
+                ctx.guild.id, role.id, permission
+            )
 
-        self.bot.cache.fakepermissions.setdefault(ctx.guild.id, {}).setdefault(role.id, set()).add(permission)
+        self.bot.cache.fakepermissions.setdefault(ctx.guild.id, {}).setdefault(role.id, {}).add(f"deny_{permission}")
 
-        return await ctx.approve(f'Successfully **added** the fake permission `{permission}` to {role.mention}')
+        return await ctx.approve(f'Successfully **denied** the permission `{permission}` to {role.mention}')
 
     @fakepermissions.command(
         name='remove',
         usage='(role) (permission)',
         example='@mod ban_members',
         aliases=['delete', 'del']
-        )
-    @commands.has_permissions(administrator=True)
+    )
+    @has_permissions(administrator=True)
     async def fakepermissions_remove(self, ctx: VitalContext, role: typing.Union[discord.Role, str], permission: str):
         """
-        Remove a fake permission from a role
+        Remove a fake permission from a role (both granted and denied)
         """
-
-        return await ctx.warn("This command is disabled globally due to a bug.")
-
         if permission not in discord.Permissions.VALID_FLAGS:
             return await ctx.warn('Please provide a **valid** permission')
 
         existing = await self.bot.db.fetch(
-            'SELECT permission FROM fake_permissions WHERE guild_id = $1 AND role_id = $2',
-            ctx.guild.id, role.id
+            'SELECT permission, granted FROM fake_permissions WHERE guild_id = $1 AND role_id = $2 AND permission = $3',
+            ctx.guild.id, role.id, permission
         )
-        if permission not in {row['permission'] for row in existing}:
-            return await ctx.warn(f'That role **does not have** the fake permission `{permission}`')
+        
+        if not existing:
+            return await ctx.warn(f'That role **has no settings** for the permission `{permission}`')
 
         await self.bot.db.execute(
             'DELETE FROM fake_permissions WHERE guild_id = $1 AND role_id = $2 AND permission = $3',
@@ -705,36 +754,33 @@ class Moderation(Cog, name="Moderation"):
 
         if ctx.guild.id in self.bot.cache.fakepermissions and role.id in self.bot.cache.fakepermissions[ctx.guild.id]:
             self.bot.cache.fakepermissions[ctx.guild.id][role.id].discard(permission)
+            self.bot.cache.fakepermissions[ctx.guild.id][role.id].discard(f"deny_{permission}")
 
-        return await ctx.approve(f'Successfully **removed** the `{permission}` permission from {role.mention}')
+        return await ctx.approve(f'Successfully **removed** all settings for the `{permission}` permission from {role.mention}')
 
     @fakepermissions.command(
         name='clear'
-        )
+    )
     @commands.has_permissions(administrator=True)
     async def fakepermissions_clear(self, ctx: VitalContext):
         """
         Clear all fake permissions in the server
         """
-        return await ctx.warn("This command is disabled globally due to a bug.")
-    
         await self.bot.db.execute('DELETE FROM fake_permissions WHERE guild_id = $1', ctx.guild.id)
         self.bot.cache.fakepermissions.pop(ctx.guild.id, None)
         return await ctx.approve('Successfully **cleared** all fake permissions in this server')
-
+    
     @fakepermissions.command(
-            name='list',
-            aliases=['show']
-        )
-    @commands.has_permissions(administrator=True)
+        name='list',
+        aliases=['show']
+    )
+    @has_permissions(administrator=True)
     async def fakepermissions_list(self, ctx: VitalContext):
         """
         View the list of roles/users with fake permissions in the server
         """
-        return await ctx.warn("This command is disabled globally due to a bug.")
-    
         permissions_data = await self.bot.db.fetch(
-            'SELECT role_id, permission FROM fake_permissions WHERE guild_id = $1',
+            'SELECT role_id, permission, granted FROM fake_permissions WHERE guild_id = $1',
             ctx.guild.id
         )
 
@@ -743,20 +789,29 @@ class Moderation(Cog, name="Moderation"):
 
         roles_permissions = {}
         for row in permissions_data:
-            roles_permissions.setdefault(row['role_id'], []).append(row['permission'])
+            status = "granted" if row['granted'] else "denied"
+            roles_permissions.setdefault(row['role_id'], {"granted": [], "denied": []})
+            roles_permissions[row['role_id']][status].append(row['permission'])
+
+        lines = []
+        for role_id, perms in roles_permissions.items():
+            role = ctx.guild.get_role(role_id)
+            if role:
+                granted_perms = f"{config.Emote.approve} `{', '.join(perms['granted'])}`" if perms['granted'] else ""
+                denied_perms = f"{config.Emote.deny} `{', '.join(perms['denied'])}`" if perms['denied'] else ""
+                perm_text = "\n".join(filter(None, [granted_perms, denied_perms]))
+                lines.append(f"{role.mention} (`{role.id}`)\n{perm_text}")
+
+        if not lines:
+            return await ctx.warn("No **fake permissions** are set")
 
         embed = discord.Embed(
             color=config.Color.info,
             title=f'Fake Permissions in {ctx.guild.name}',
-            description=''
+            description="\n\n".join(lines)
         )
 
-        for role_id, perms in roles_permissions.items():
-            role = ctx.guild.get_role(role_id)
-            if role:
-                embed.description += f"{role.mention} - `{', '.join(perms)}`\n\n"
-
-        return await ctx.paginate(embed)
+        return await ctx.paginate([embed])
     
     @group(
         name="autorole",

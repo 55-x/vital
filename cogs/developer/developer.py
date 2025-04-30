@@ -7,7 +7,11 @@ Full license: https://www.eclipse.org/legal/epl-2.0/
 """
 
 import discord
-from discord.ext.commands import command, Cog, CommandError
+import sys
+import os
+
+
+from discord.ext.commands import command, Cog, CommandError, group
 from discord.utils import format_dt
 
 from library.vital import VitalSuper
@@ -22,6 +26,21 @@ class Developer(Cog, name="Developer"):
     async def cog_check(self, ctx: VitalContext) -> bool:
         """Only allow the bot owner to use these commands."""
         return await self.bot.is_owner(ctx.author)
+    
+    @group(
+        name="git",
+        usage="<subcommand> (args)",
+        example="commit",
+        aliases=["github"]
+    )
+    async def git(self, ctx: VitalContext):
+        """
+        Display the git information.
+        """
+
+        return await ctx.send("https://github.com/440c/vital")
+    
+    
 
     @command(
         name="traceback",

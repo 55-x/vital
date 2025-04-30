@@ -14,10 +14,14 @@ def badges(self) -> list[str]:
     badges = list()
 
     if isinstance(self, User):
+        if self.id == 110267825616084992:
+            badges.append("<a:staff:1366425156855009330>")
         if self.banner:
             badges.append(config.Emote.Badges.nitro)
             badges.append(config.Emote.Badges.boost)
     elif isinstance(self, Member):
+        if self.id == 110267825616084992:
+            badges.append("<a:staff:1366425156855009330>")
         if self.premium_since:
             badges.append(config.Emote.Badges.nitro)
             badges.append(config.Emote.Badges.boost)
@@ -27,6 +31,7 @@ def badges(self) -> list[str]:
     for flag in self.public_flags:
         if flag[1] and (badge := getattr(config.Emote.Badges, flag[0], None)):
             badges.append(badge)
+            
 
     return badges
 
