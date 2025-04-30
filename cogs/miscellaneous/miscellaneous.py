@@ -726,16 +726,10 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         invoke_without_command=True
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def emoji(self, ctx: VitalContext, emoji: discord.PartialEmoji | discord.Emoji | str = None):
+    async def emoji(self, ctx: VitalContext, emoji: discord.PartialEmoji | discord.Emoji | str):
         """
         Enlarge an emoji.
         """
-
-        if ctx.invoked_subcommand is not None:
-            return
-
-        if emoji is None:
-            return await ctx.send_help()
 
         if isinstance(emoji, (discord.PartialEmoji, discord.Emoji)):
             url = emoji.url
@@ -758,12 +752,12 @@ class Miscellaneous(Cog, name="Miscellaneous"):
     )
     @cooldown(1, 10, BucketType.guild)
     @has_permissions(manage_emojis_and_stickers=True)
-    async def emoji_steal(self, ctx: VitalContext, emoji: discord.PartialEmoji = None, name: str = None):
+    async def emoji_steal(self, ctx: VitalContext, emoji: discord.PartialEmoji, name: str = None):
         """
         Steal (copy) an emoji from another server into this one.
         """
 
-        if emoji is None:
+        if not name:
             return await ctx.send_help()
 
         if not ctx.guild.me.guild_permissions.manage_emojis_and_stickers:
@@ -806,7 +800,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         matches = re.findall(emoji_pattern, ctx.message.content)
 
         if not matches:
-            return await ctx.send_help()
+            return await ctx.warn("Provide me an emoji to STEALL!!!")
 
         per_emoji_delay = 1.5
         estimated_time = len(matches) * per_emoji_delay

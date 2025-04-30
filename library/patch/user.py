@@ -10,32 +10,26 @@ from discord import Member, User, PublicUserFlags
 from library import config
 
 
-def badges(self: User | Member) -> list[str]:
-    """
-    Returns a list of badges for a given User or Member.
+def badges(self) -> list[str]:
+    badges = list()
 
-    :return: A list of badge emojis based on the user's attributes.
-    """
-    result = []
-
-    if isinstance(self, Member):
+    if isinstance(self, User):
+        if self.banner:
+            badges.append(config.Emote.Badges.nitro)
+            badges.append(config.Emote.Badges.boost)
+    elif isinstance(self, Member):
         if self.premium_since:
-            result.extend([config.Emote.Badges.nitro, config.Emote.Badges.boost])
-    else:
-        if getattr(self, "banner", None):
-            result.extend([config.Emote.Badges.nitro, config.Emote.Badges.boost])
+            badges.append(config.Emote.Badges.nitro)
+            badges.append(config.Emote.Badges.boost)
+    if self.display_avatar.is_animated() and (not config.Emote.Badges.nitro in badges):
+        badges.append(config.Emote.Badges.nitro)
 
-    if self.display_avatar.is_animated() and config.Emote.Badges.nitro not in result:
-        result.append(config.Emote.Badges.nitro)
+    for flag in self.public_flags:
+        if flag[1] and (badge := getattr(config.Emote.Badges, flag[0], None)):
+            badges.append(badge)
 
-    flags: PublicUserFlags = self.public_flags
-    for name in flags.all():
-        if getattr(flags, name, False):
-            badge = getattr(config.Emote.Badges, name, None)
-            if badge:
-                result.append(badge)
+    return badges
 
-    return result
 
 User.badges = badges
 Member.badges = badges

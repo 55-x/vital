@@ -48,15 +48,26 @@ def format_duration(value: int, ms: bool = True) -> str:
 
 def parse_eta(eta: str) -> timedelta:
     """
-    Parses a time string like '1h', '30m', '2d4h' into a timedelta object.
+    Parses a time string like '1h', '30m', '2d4h', '45s', '3M', '2y' into a timedelta object.
+    Supports: y (years), M (months), d (days), h (hours), m (minutes), s (seconds)
     """
-    pattern = r"(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?"
+    pattern = r"(?:(\d+)y)?(?:(\d+)M)?(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?"
     match = re.fullmatch(pattern, eta.lower().replace(" ", ""))
     if not match:
-        raise ValueError("Invalid ETA format. Use formats like '1h', '30m', '2d', etc.")
+        raise ValueError("Invalid ETA format. Use formats like '1h', '30m', '2d', '45s', '3M', '2y', etc.")
 
-    days, hours, minutes = (int(x) if x else 0 for x in match.groups())
-    return timedelta(days=days, hours=hours, minutes=minutes)
+    years, months, days, hours, minutes, seconds = (int(x) if x else 0 for x in match.groups())
+    
+    # Convert years and months to days (approximate)
+    days += years * 365  # Simplified year calculation
+    days += months * 30  # Simplified month calculation (30 days per month)
+    
+    return timedelta(
+        days=days,
+        hours=hours,
+        minutes=minutes,
+        seconds=seconds
+    )
 
 
 def human_timedelta(

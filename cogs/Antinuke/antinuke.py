@@ -55,12 +55,12 @@ class Configuration(BaseModel):
     whitelist: List[int] = []
     admins: List[int] = []
     botadd: Optional[Module] = Module()
-    webhook: Optional[Module] = Module(punishment="stripstaff")
+    webhook: Optional[Module] = Module(punishment="kick")
     emoji: Optional[Module] = Module()
-    ban: Optional[Module] = Module(punishment="stripstaff")
-    kick: Optional[Module] = Module(punishment="stripstaff")
-    channel: Optional[Module] = Module(punishment="stripstaff")
-    role: Optional[Module] = Module(punishment="stripstaff")
+    ban: Optional[Module] = Module(punishment="kick")
+    kick: Optional[Module] = Module(punishment="kick")
+    channel: Optional[Module] = Module(punishment="kick")
+    role: Optional[Module] = Module(punishment="kick")
     permissions: PermissionsConfig = PermissionsConfig()
 
     @classmethod
@@ -197,7 +197,6 @@ class AntiNuke(Cog, name="AntiNuke"):
         self.revalidate_config.cancel()
 
     async def cog_check(self, ctx: VitalContext) -> bool:
-        config = await self.get_config(ctx.guild.id)
         check = await self.is_trusted(ctx.guild, ctx.author.id)
         if not check:
             await ctx.warn("You need to be an **antinuke** admin to use this command.")
@@ -1222,6 +1221,7 @@ class AntiNuke(Cog, name="AntiNuke"):
                 ctx.guild.id
             )
         else:
+            
             await self.bot.db.execute(
                 """
                 INSERT INTO antinuke (guild_id, botadd, webhook, emoji, ban, kick, channel, role, permissions)
@@ -1237,6 +1237,7 @@ class AntiNuke(Cog, name="AntiNuke"):
                 json.dumps(module_data["role"]),
                 json.dumps(module_data["permissions"]),
             )
+
 
         self.config[ctx.guild.id] = configuration
 
