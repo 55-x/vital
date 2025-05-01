@@ -290,6 +290,11 @@ class Music(Cog):
 
         player: VitalPlayer = await self.get_player(ctx, connect=True)
 
+        if not query:
+            query = ctx.message.attachments[0]
+            if not query:
+                return await ctx.send_help()
+            
         if not query and ctx.invoked_with in ("queue", "q"):
             if not (queue := player.queue._queue):
                 return await ctx.send_help()

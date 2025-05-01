@@ -26,6 +26,21 @@ CREATE TABLE IF NOT EXISTS afk (
     date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
 
+--- Antinuke ---
+CREATE TABLE IF NOT EXISTS antinuke (
+    guild_id BIGINT UNIQUE NOT NULL,
+    whitelist BIGINT[] NOT NULL DEFAULT '{}'::BIGINT[],
+    admins BIGINT[] NOT NULL DEFAULT '{}'::BIGINT[],
+    botadd JSONB NOT NULL DEFAULT '{}'::JSONB,
+    webhook JSONB NOT NULL DEFAULT '{}'::JSONB,
+    emoji JSONB NOT NULL DEFAULT '{}'::JSONB,
+    ban JSONB NOT NULL DEFAULT '{}'::JSONB,
+    kick JSONB NOT NULL DEFAULT '{}'::JSONB,
+    channel JSONB NOT NULL DEFAULT '{}'::JSONB,
+    role JSONB NOT NULL DEFAULT '{}'::JSONB,
+    permissions JSONB NOT NULL DEFAULT '[]'::JSONB  -- Changed from JSONB[] to JSONB
+);
+
 --- SERVERS --- 
 CREATE TABLE IF NOT EXISTS config (
     guild_id BIGINT UNIQUE NOT NULL,
@@ -62,21 +77,6 @@ CREATE TABLE IF NOT EXISTS message_snipe (
     channel_id BIGINT NOT NULL,
     timestamp TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
     attachments TEXT[] DEFAULT '{}'  -- New column to store attachment URLs as an array of text
-);
-
---- AntiNuke ---
-CREATE TABLE IF NOT EXISTS antinuke (
-    guild_id BIGINT UNIQUE NOT NULL,
-    whitelist BIGINT[] NOT NULL DEFAULT '{}'::BIGINT[],
-    admins BIGINT[] NOT NULL DEFAULT '{}'::BIGINT[],
-    botadd JSONB NOT NULL DEFAULT '{}'::JSONB,
-    webhook JSONB NOT NULL DEFAULT '{}'::JSONB,
-    emoji JSONB NOT NULL DEFAULT '{}'::JSONB,
-    ban JSONB NOT NULL DEFAULT '{"status": false, "punishment": null, "threshold": 3}'::JSONB,  -- Default threshold for ban
-    kick JSONB NOT NULL DEFAULT '{"status": false, "punishment": null, "threshold": 3}'::JSONB,  -- Default threshold for kick
-    channel JSONB NOT NULL DEFAULT '{}'::JSONB,
-    role JSONB NOT NULL DEFAULT '{}'::JSONB,
-    permissions JSONB NOT NULL DEFAULT '{"status": false, "type": "grant", "permissions": []}'::JSONB
 );
 
 --- VoiceMaster ---

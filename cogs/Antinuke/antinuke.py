@@ -1,194 +1,82 @@
-"""
-Vital Bot Framework
-(c) 2025–present 440c
-Licensed under the Eclipse Public License v2.0 (EPL-2.0).
-Distributed on an "AS IS" basis, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND.
-Full license available at: https://www.eclipse.org/legal/epl-2.0/
-"""
-
-import discord
-import re
+from typing import Dict, List, Optional, Literal, Union
 import json
-import asyncio
-
-from discord.ext.commands import BucketType, cooldown
-from discord.ext.commands import Cog, CommandError, group, MissingPermissions
+import discord
+import datetime
+from discord import AuditLogEntry, Embed, Message
+from discord.ext.commands import Cog, CommandError, group
 from discord.ext.tasks import loop
-from discord.ui import Button, View
+from pydantic import BaseModel, Field, field_validator, ValidationInfo
+from library import config
 from library.vital import VitalSuper
+from library.utilities.convertors import Member, User, Status
 from library.utilities.context import VitalContext
 from library.tools.ratelimit import ratelimiter
-from library.tools import dangerous_permissions
-from library import config
-from typing import List, Literal, Optional, Dict, Union, Any
-from pydantic import BaseModel, ValidationError, validator
-
-import logging
+from library.tools.variables import dangerous_permissions
+from library.flags.antinuke import Parameters
 
 class Module(BaseModel):
     status: bool = False
-    punishment: Optional[Literal["ban", "kick", "stripstaff"]] = None
-    threshold: Optional[int] = 3
-    command: Optional[bool] = False
+    punishment: Optional[str] = Field(default="ban")
+    threshold: Optional[int] = Field(default=3)
+    command: Optional[bool] = Field(default=False)
 
-class Permission(BaseModel):
-    type: Literal["grant", "remove"]
-    punishment: Literal["ban", "kick", "stripstaff"]
-    permission: str
-
-class PermissionsConfig(BaseModel):
-    status: bool = False
-    type: Literal["grant", "remove"] = "grant"
-    permissions: List[Permission] = []
-
-    @validator('permissions', pre=True, always=True)
-    def check_permissions(cls, v):
-        """Ensure permissions is always a list, even if None or empty string."""
-        if isinstance(v, str) and not v.strip():
-            return []
-        if v is None:
-            return []
+    @field_validator('punishment')
+    @classmethod
+    def validate_punishment(cls, v: Optional[str], info: ValidationInfo) -> Optional[str]:
+        if info.data.get('status') and v is None:
+            raise ValueError("Punishment is required when module is enabled")
         return v
-    
+
+class PermissionModule(BaseModel):
+    type: str
+    permission: str
+    punishment: str
+
 class Configuration(BaseModel):
-    guild_id: Optional[int] = None
-    whitelist: List[int] = []
-    admins: List[int] = []
-    botadd: Optional[Module] = Module()
-    webhook: Optional[Module] = Module(punishment="kick")
-    emoji: Optional[Module] = Module()
-    ban: Optional[Module] = Module(punishment="kick")
-    kick: Optional[Module] = Module(punishment="kick")
-    channel: Optional[Module] = Module(punishment="kick")
-    role: Optional[Module] = Module(punishment="kick")
-    permissions: PermissionsConfig = PermissionsConfig()
+    guild_id: int
+    botadd: Module = Field(default_factory=Module)
+    webhook: Module = Field(default_factory=Module)
+    emoji: Module = Field(default_factory=Module)
+    ban: Module = Field(default_factory=Module)
+    kick: Module = Field(default_factory=Module)
+    channel: Module = Field(default_factory=Module)
+    role: Module = Field(default_factory=Module)
+    permissions: List[PermissionModule] = Field(default_factory=list)
+    whitelist: List[int] = Field(default_factory=list)
+    admins: List[int] = Field(default_factory=list)
 
-    @classmethod
-    def parse_permissions(cls, permissions_data: Any) -> PermissionsConfig:
-        """
-        Helper function to safely parse permissions data into PermissionsConfig.
-        """
-        try:
-            logging.debug(f"Raw permissions data received for parsing: {permissions_data}")
 
-            if isinstance(permissions_data, str):
-                if not permissions_data.strip():
-                    logging.warning("Permissions string is empty or whitespace. Returning default config.")
-                    return PermissionsConfig()
-
+    @staticmethod
+    def convert_row_to_dict(row: Dict) -> Dict:
+        result = {}
+        for key, value in row.items():
+            if key == 'permissions':
+                if isinstance(value, str):
+                    try:
+                        parsed = json.loads(value)
+                        if isinstance(parsed, dict):
+                            result[key] = [parsed]
+                        else:
+                            result[key] = parsed if isinstance(parsed, list) else []
+                    except json.JSONDecodeError:
+                        result[key] = []
+                elif isinstance(value, dict):
+                    result[key] = [value]
+                else:
+                    result[key] = value if isinstance(value, list) else []
+            elif isinstance(value, str):
                 try:
-                    permissions_data = json.loads(permissions_data)
-                except json.JSONDecodeError as e:
-                    logging.error(f"Error parsing permissions JSON: {e}")
-                    return PermissionsConfig()
-
-            logging.debug(f"Permissions data after deserialization: {permissions_data}")
-
-            if isinstance(permissions_data, dict):
-                if "permissions" not in permissions_data:
-                    logging.error("Permissions data is missing 'permissions' key. Returning default config.")
-                    return PermissionsConfig()
-
-                permissions_list = permissions_data.get("permissions", [])
-                if not isinstance(permissions_list, list):
-                    logging.error("'permissions' field is not a list. Returning default config.")
-                    return PermissionsConfig()
-
-                permissions_objects = []
-                for perm in permissions_list:
-                    if isinstance(perm, dict):
-                        try:
-                            permissions_objects.append(Permission(**perm))
-                        except ValidationError as e:
-                            logging.error(f"Error validating permission data: {e} | Permission: {perm}")
-                    else:
-                        logging.warning(f"Invalid permission entry: {perm}")
-
-                return PermissionsConfig(
-                    status=bool(permissions_objects),
-                    permissions=permissions_objects
-                )
-
-            logging.error(f"Unexpected permissions data type: {type(permissions_data)}. Returning default config.")
-            return PermissionsConfig()
-
-        except (json.JSONDecodeError, TypeError) as e:
-            logging.error(f"Error parsing permissions data: {e}")
-            return PermissionsConfig()
-
-    @classmethod
-    def parse_permissions_data(cls, permissions_data: Any) -> PermissionsConfig:
-        """
-        Helper function to safely parse permissions data into PermissionsConfig.
-        """
-        try:
-            logging.debug(f"Attempting to parse permissions data: {permissions_data}")
-
-            if isinstance(permissions_data, str) and not permissions_data.strip():
-                permissions_data = None
-
-            if not permissions_data:
-                logging.warning("Permissions data is empty or None.")
-                return PermissionsConfig()
-
-            if isinstance(permissions_data, dict) and "permissions" in permissions_data:
-                permissions_list = permissions_data["permissions"]
-                if isinstance(permissions_list, list):
-                    permissions_objects = []
-                    for perm in permissions_list:
-                        try:
-                            permissions_objects.append(Permission(**perm))
-                        except ValidationError as e:
-                            logging.error(f"Error validating permission data: {e} | Permission: {perm}")
-                    return PermissionsConfig(
-                        status=bool(permissions_objects),
-                        permissions=permissions_objects
-                    )
+                    result[key] = json.loads(value)
+                except json.JSONDecodeError:
+                    result[key] = value
             else:
-                logging.warning("Permissions data is incorrectly structured.")
-                return PermissionsConfig()
+                result[key] = value
+        return result
 
-        except (json.JSONDecodeError, TypeError) as e:
-            logging.error(f"Error parsing permissions data: {e}")
-            return PermissionsConfig()
-        
-    @classmethod
-    def validate_data(cls, data: Optional[Dict[str, Any]]) -> 'Configuration':
-        """
-        Validates and formats the configuration data into an instance of Configuration.
-        """
-        if data is None:
-            return cls()
-
-        data = dict(data)
-        for field in ("botadd", "webhook", "emoji", "ban", "kick", "channel", "role"):
-            if isinstance(data.get(field), str):
-                try:
-                    data[field] = json.loads(data[field])
-                except (json.JSONDecodeError, TypeError):
-                    data[field] = {}
-
-        if isinstance(data.get("permissions"), str):
-            try:
-                data["permissions"] = json.loads(data["permissions"])
-            except (json.JSONDecodeError, TypeError):
-                data["permissions"] = {"status": False, "type": "grant", "permissions": []}
-
-        return cls(**data)
-
-class AntiNuke(Cog, name="AntiNuke"):
-    """Cog providing anti-nuke protections against server nukes."""
-
+class Antinuke(Cog, name="Antinuke"):
     def __init__(self, bot: VitalSuper) -> None:
         self.bot: VitalSuper = bot
-        self.config: Dict[int, Configuration] = {}
-
-    async def is_trusted(self, guild: discord.Guild, user_id: int) -> bool:
-        """Check if a user is trusted (whitelist/admin/owner/bot itself)."""
-        guild_config = await self.get_config(guild.id)
-        whitelist = guild_config["whitelist"]
-        admins = guild_config["admins"]
-        return user_id in (whitelist + admins + [guild.owner_id, guild.me.id])
+        self.config: Dict[int, Configuration] = dict()
 
     async def cog_load(self) -> None:
         self.revalidate_config.start()
@@ -196,1053 +84,1661 @@ class AntiNuke(Cog, name="AntiNuke"):
     async def cog_unload(self) -> None:
         self.revalidate_config.cancel()
 
-    async def cog_check(self, ctx: VitalContext) -> bool:
-        check = await self.is_trusted(ctx.guild, ctx.author.id)
-        if not check:
-            await ctx.warn("You need to be an **antinuke** admin to use this command.")
-            return False
-        else:
-            return True
-
-    async def get_config(self, guild_id: int):
-        query = "SELECT whitelist, admins FROM antinuke WHERE guild_id = $1"
-        row = await self.bot.db.fetchrow(query, guild_id)
-        if row:
-            return dict(row)
-        return {"whitelist": [], "admins": []}
-
-    async def is_trusted(self, guild: discord.Guild, user_id: int) -> bool:
-        get_config = await self.get_config(guild.id)
-        whitelist = get_config["whitelist"]
-        admins = get_config["admins"]
-        return user_id in (whitelist + admins + [guild.owner_id, guild.me.id])
-
-
     @loop(seconds=30)
     async def revalidate_config(self):
-        if not self.bot.is_ready():
-            return
+        schedule_deletion: List[int] = list()
 
-        schedule_deletion: List[int] = []
-        
-        try:
-            rows = await self.bot.db.fetch("SELECT * FROM antinuke")
-        except Exception as e:
-            logging.error(f"Error fetching antinuke configurations: {e}")
-            return
-        
-        for row in rows:
+        for row in await self.bot.db.fetch("SELECT * FROM antinuke"):
             guild_id: int = row.get("guild_id")
-            if guild_id is None:
-                continue
-            
             if guild := self.bot.get_guild(guild_id):
                 try:
-                    row_dict = dict(row)
-                    
-                    module_fields = ["botadd", "webhook", "emoji", "ban", "kick", "channel", "role"]
-                    for field in module_fields:
-                        row_dict[field] = self.safe_deserialize(field, row_dict.get(field))
-                    
-                    row_dict["permissions"] = self.safe_deserialize("permissions", row_dict.get("permissions"))
-
-                    if isinstance(row_dict.get("permissions"), list):
-                        row_dict["permissions"] = PermissionsConfig(
-                            status=True if row_dict.get("permissions") else False,
-                            permissions=[Permission(**p) for p in row_dict["permissions"]]
-                        )
-
-                    self.config[guild_id] = Configuration.parse_obj(row_dict)
+                    processed_row = Configuration.convert_row_to_dict(dict(row))
+                    self.config[guild_id] = Configuration(**processed_row)
                 except Exception as e:
-                    logging.error(f"Error validating configuration for guild {guild_id}: {e}")
+                    print(f"Error loading config for guild {guild_id}: {e}")
             else:
                 schedule_deletion.append(guild_id)
 
         if schedule_deletion:
-            try:
-                await self.bot.db.executemany(
-                    "DELETE FROM antinuke WHERE guild_id = $1",
-                    [(gid,) for gid in schedule_deletion]
+            await self.bot.db.executemany(
+                "DELETE FROM antinuke WHERE guild_id = $1",
+                [(guild_id,) for guild_id in schedule_deletion],
+            )
+
+    @group(
+        name="antinuke",
+        usage="<subcommand> (args)",
+        example="config",
+        aliases=["an"],
+        invoke_without_command=True
+    )
+    async def antinuke(self, ctx: VitalContext) -> Message:
+        """Antinuke to protect your server"""
+        return await ctx.send_help()
+
+    def _parse_flags(self, flags: str) -> dict:
+        if not flags:
+            return {}
+        return {k: v for k, v in [part.split('=') for part in flags.split() if '=' in part]}
+
+    async def _handle_module_command(self, ctx: VitalContext, module_name: str, status: Status, flags: str = None) -> Message:
+        flags_dict = self._parse_flags(flags)
+        punishment = flags_dict.get("do")
+        threshold = int(flags_dict.get("threshold", 3)) if status else None
+        command = flags_dict.get("command", "off").lower() == "on" if status else None
+
+        if status and not punishment:
+            return await ctx.warn(f"You must specify a punishment with `--do` when enabling {module_name}")
+
+        data = {
+            "status": bool(status),
+            "punishment": punishment,
+            "threshold": threshold,
+            "command": command
+        }
+
+        await self.bot.db.execute(
+            f"""
+            INSERT INTO antinuke (guild_id, {module_name})
+            VALUES ($1, $2)
+            ON CONFLICT (guild_id) DO UPDATE SET
+                {module_name} = EXCLUDED.{module_name};
+            """,
+            ctx.guild.id,
+            json.dumps({k: v for k, v in data.items() if v is not None})
+        )
+
+        if status:
+            msg = f"Enabled **{module_name}** protection"
+            if punishment:
+                msg += f" with punishment: **{punishment}**"
+            if threshold:
+                msg += f" and threshold: **{threshold}**"
+            if command is not None:
+                msg += f" (command detection: {'on' if command else 'off'})"
+            return await ctx.approve(msg)
+        return await ctx.approve(f"Disabled **{module_name}** protection")
+    
+    @antinuke.command(
+        name="config",
+        aliases=["configuration", "settings"],
+    )
+    async def antinuke_config(self, ctx: VitalContext) -> Message:
+        """
+        View server configuration for Antinuke
+        """
+        try:
+            row = await self.bot.db.fetchrow(
+                "SELECT * FROM antinuke WHERE guild_id = $1",
+                ctx.guild.id
+            )
+            
+            if not row:
+                return await ctx.warn("No antinuke configuration found for this server")
+
+            config_data = Configuration.convert_row_to_dict(dict(row))
+            configuration = Configuration(**config_data)
+
+            enabled = 0
+            module_fields = [
+                'botadd', 'webhook', 'emoji', 
+                'ban', 'kick', 'channel', 'role',
+            ]
+            
+            for field in module_fields:
+                module = getattr(configuration, field)
+                if module and module.status:
+                    enabled += 1
+
+            grant_count = 0
+            remove_count = 0
+            perm_status = []
+            
+            if configuration.permissions:
+                for perm in configuration.permissions:
+                    if perm.type == "grant":
+                        grant_count += 1
+                        perm_status.append(f"<:add:1365494195178967180> {perm.permission} → {perm.punishment}")
+                    else:
+                        remove_count += 1
+                        perm_status.append(f"<:remove:1365494158646706247> {perm.permission} → {perm.punishment}")
+
+            embed = Embed(
+                color=config.Color.default,
+                title="Antinuke Settings",
+                description=(
+                    f"Antinuke is {f'**enabled**' if enabled > 0 else f'**disabled**'} in this server."
                 )
-            except Exception as e:
-                logging.error(f"Error deleting antinuke configurations for guilds {schedule_deletion}: {e}")
+            )
 
-    def safe_deserialize(self, field_name: str, value: Any) -> Any:
-        """
-        Safely deserializes a value from a string to a JSON object, logging errors if necessary.
-        """
-        if isinstance(value, str):
-            logging.debug(f"Attempting to deserialize field {field_name}: {value}")
+            module_status = []
+            for field in module_fields:
+                module = getattr(configuration, field)
+                status = config.Emote.approve if module and module.status else config.Emote.deny
+                name = field.capitalize()
+                
+                if module and module.status:
+                    if name.lower() == "botadd":
+                        name = "Bot Joins"
+                    if name.lower() == "webhook":
+                        name = "Webhook Creation"
+                    if name.lower() == "emoji":
+                        name = "Emoji Deletion"
+                    if name.lower() == "ban":
+                        name = "Mass Member Ban"
+                    if name.lower() == "kick":
+                        name = "Mass Member Kick"
+                    if name.lower() == "channel":
+                        name = "Channel Creation/Deletion"
+                    if name.lower() == "role":
+                        name = "Role Deletion"
 
-            if not value or value.strip() == "":
-                logging.warning(f"Field {field_name} is an empty string. Using default value.")
-                return {}
+                    name = f"**{name}**: {status}"
+                
+                module_status.append(f"{name}")
 
-            try:
-                return json.loads(value)
-            except (json.JSONDecodeError, TypeError) as e:
-                logging.error(f"Invalid JSON for field {field_name}: {e}")
-                return {}
-        return value
+            embed.add_field(
+                name="Modules",
+                value="\n".join(module_status),
+                inline=True
+            )
 
-    async def handle_punishment(self, guild: discord.Guild, user: discord.User, 
-                                module: Module, reason: str) -> None:
-        if not module.punishment:
-            return
+            whitelisted_users = 0
+            whitelisted_bots = 0
+            for user_id in configuration.whitelist:
+                user = self.bot.get_user(user_id)
+                if not user.bot:
+                    whitelisted_users += 1
+                else:
+                    whitelisted_bots += 1
 
-        try:
-            if module.punishment == "ban":
-                await guild.ban(user, reason=reason)
-            elif module.punishment == "kick":
-                await guild.kick(user, reason=reason)
-            elif module.punishment == "stripstaff":
-                member = guild.get_member(user.id)
-                if member:
-                    roles_to_remove = [r for r in member.roles if r.position > 0]
-                    if roles_to_remove:
-                        await member.remove_roles(*roles_to_remove, reason=reason)
-        except discord.Forbidden:
-            try:
-                await guild.owner.send(f"Failed to punish {user.name}: Missing permissions.")
-            except:
-                pass
+
+            admin_users = 0
+            admin_bots = 0
+            for user_id in configuration.admins:
+                user = self.bot.get_user(user_id)
+                if user.bot:
+                    admin_bots += 1
+                else:
+                    admin_users += 1
+
+            embed.add_field(
+                name="General",
+                value=(
+                    f"**Super Admins**: {admin_users + admin_bots}\n"
+                    f"**Whitelisted Bots**: {whitelisted_bots}\n"
+                    f"**Whitelisted Members**: {whitelisted_users}\n"
+                    f"**Enabled Modules**: {enabled}/8\n"
+                    f"**Watch Permission Grant**: {grant_count}/12\n"
+                    f"**Watch Permission Remove**: {remove_count}/12\n"
+                ),
+                inline=True
+            )
+
+            if configuration.permissions:
+                embed.add_field(
+                    name=f"🔐 Permission Monitoring ({grant_count} granted, {remove_count} removed)",
+                    value="\n".join(perm_status) or "None",
+                    inline=False
+                )
+
+            return await ctx.send(embed=embed)
+
         except Exception as e:
-            try:
-                await guild.owner.send(f"Error punishing {user.name}: {e}")
-            except:
+            self.bot.logger.error(f"Error loading antinuke config: {e}")
+            return await ctx.warn(
+                "Failed to load configuration. "
+                "This has been logged and will be investigated."
+            )
+
+    @antinuke.command(
+        name="botadd",
+        usage="(on|off) --do <punishment>",
+        example="on --do ban",
+        flags=Parameters
+    )
+    async def antinuke_botadd(
+        self,
+        ctx: VitalContext,
+        status: Status,
+        *,
+        flags: str = None
+    ) -> Message:
+        """
+        Prevent unauthorized bot additions
+        """
+        flags_dict = self._parse_flags(flags) if flags else {}
+        punishment = flags_dict.get("do", "ban" if status else None)
+
+        if not status:
+            return await ctx.send_help()
+
+        if status and not punishment:
+            return await ctx.send_help()
+
+        data = {
+            "status": bool(status),
+            "punishment": punishment
+        }
+
+        await self.bot.db.execute(
+            """
+            INSERT INTO antinuke (guild_id, botadd)
+            VALUES ($1, $2)
+            ON CONFLICT (guild_id) DO UPDATE SET
+                botadd = EXCLUDED.botadd;
+            """,
+            ctx.guild.id,
+            json.dumps({k: v for k, v in data.items() if v is not None})
+        )
+
+        if status:
+            return await ctx.approve(
+                f"Enabled **bot add** protection\n"
+                f"Unauthorized bot additions will be punished with: `{punishment}`"
+            )
+        return await ctx.approve("Disabled **bot add** protection")
+
+    @Cog.listener()
+    async def on_member_join(self, member: discord.Member) -> None:
+        """Handle new member joins (for bot detection)"""
+        if not member.bot:
+            return
+
+        guild = member.guild
+        config = self.config.get(guild.id)
+        
+        if not config or not config.botadd.status:
+            return
+
+        async for entry in guild.audit_logs(
+            limit=1,
+            action=discord.AuditLogAction.bot_add,
+            after=discord.utils.utcnow() - datetime.timedelta(minutes=5)
+        ):
+            if entry.user.id == guild.owner_id:
+                return
+
+            inviter = entry.user
+            break
+        else:
+            return
+
+        if inviter.id in (config.whitelist + config.admins + [guild.me.id]):
+            return
+
+        punishment = config.botadd.punishment.lower()
+        reason = "Antinuke: Added unauthorized bot to server"
+        
+        try:
+            if punishment == "ban":
+                await inviter.ban(reason=reason)
+                await member.ban(reason=reason)
+            elif punishment == "kick":
+                await inviter.kick(reason=reason)
+                await member.kick(reason=reason)
+            elif punishment == "stripstaff":
                 pass
-
-    async def notify_owner(self, guild: discord.Guild, message: str) -> None:
-        try:
-            await guild.owner.send(message)
-        except:
-            for name in ("mod-log", "antinuke-log", "logs", "bot-logs"):
-                channel = discord.utils.get(guild.text_channels, name=name)
-                if channel and channel.permissions_for(guild.me).send_messages:
-                    await channel.send(message)
-                    return
-
-    async def get_recent_audit_entry(self, guild: discord.Guild, action: discord.AuditLogAction, target_id: int) -> Optional[discord.AuditLogEntry]:
-        await asyncio.sleep(1)
-        try:
-            async for entry in guild.audit_logs(limit=5, action=action):
-                if entry.target and entry.target.id == target_id:
-                    return entry
-        except:
-            pass
-        return None
+            elif punishment == "timeout":
+                if isinstance(inviter, discord.Member):
+                    await inviter.timeout(datetime.timedelta(hours=1), reason=reason)
+            await member.kick(reason="Unauthorized bot added to server")
+        except discord.Forbidden:
+            print(f"Missing permissions to punish {inviter} in {guild}")
+        except discord.HTTPException as e:
+            print(f"Failed to punish {inviter}: {e}")
 
     @Cog.listener()
-    async def on_guild_role_delete(self, role: discord.Role):
-        guild = role.guild
+    async def on_audit_log_entry_bot_add(self, entry: AuditLogEntry) -> None:
+        """Alternative bot add detection"""
+        guild = entry.guild
         config = self.config.get(guild.id)
-        if not config or not config.role.status:
+        
+        if not config or not config.botadd.status:
             return
 
-        entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.role_delete, role.id)
-        if not entry or await self.is_trusted(guild, entry.user.id, Configuration):
+        if entry.user.id == guild.owner_id:
             return
 
-        await self.notify_owner(guild, f"🚨 **Role deleted:** {role.name} by {entry.user.mention}")
-        await self.handle_punishment(guild, entry.user, config.role, "Role Deletion Protection Triggered")
+        if entry.user.id in (config.whitelist + config.admins + [guild.me.id]):
+            return
+
+        punishment = config.botadd.punishment.lower()
+        reason = "Antinuke: Added unauthorized bot to server"
+        
+        try:
+            if punishment == "ban":
+                await entry.user.ban(reason=reason)
+            elif punishment == "kick":
+                await entry.user.kick(reason=reason)
+            elif punishment == "stripstaff":
+                pass
+            elif punishment == "timeout":
+                if isinstance(entry.user, discord.Member):
+                    await entry.user.timeout(datetime.timedelta(hours=1), reason=reason)
+            
+            if entry.target:
+                if isinstance(entry.target, discord.User) and entry.target.bot:
+                    await entry.target.kick(reason="Unauthorized bot added to server")
+        except discord.Forbidden:
+            print(f"Missing permissions to punish {entry.user} in {guild}")
+
+    @antinuke.command(
+        name="webhook",
+        usage="(on|off) --do <punishment> --threshold <number>",
+        example="on --do ban --threshold 3",
+        flags=Parameters
+    )
+    async def antinuke_webhook(
+        self,
+        ctx: VitalContext,
+        status: Status,
+        *,
+        flags: str = None
+    ) -> Message:
+        """
+        Prevent mass webhook creation
+        """
+        flags_dict = self._parse_flags(flags) if flags else {}
+        punishment = flags_dict.get("do", "ban" if status else None)
+        threshold = int(flags_dict.get("threshold", 3)) if status else None
+
+        if not status:
+            return await ctx.send_help()
+
+        if status and not punishment:
+            return await ctx.warn("You must specify a punishment with `--do` when enabling")
+        if status and threshold is None:
+            threshold = 3
+
+        data = {
+            "status": bool(status),
+            "punishment": punishment,
+            "threshold": threshold
+        }
+
+        await self.bot.db.execute(
+            """
+            INSERT INTO antinuke (guild_id, webhook)
+            VALUES ($1, $2)
+            ON CONFLICT (guild_id) DO UPDATE SET
+                webhook = EXCLUDED.webhook;
+            """,
+            ctx.guild.id,
+            json.dumps({k: v for k, v in data.items() if v is not None})
+        )
+
+        if status:
+            message = [
+                "Enabled **webhook** protection with:",
+                f"- Punishment: `{punishment}`",
+                f"- Threshold: `{threshold}` webhooks"
+            ]
+            return await ctx.approve("\n".join(message))
+        return await ctx.approve("Disabled **webhook** protection")
 
     @Cog.listener()
-    async def on_guild_channel_delete(self, channel: discord.abc.GuildChannel):
+    async def on_webhooks_update(self, channel: discord.TextChannel) -> None:
+        """Handle webhook creation events"""
         guild = channel.guild
         config = self.config.get(guild.id)
-        if not config or not config.channel.status:
+        
+        if not config or not config.webhook.status:
             return
 
-        entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.channel_delete, channel.id)
-        if not entry or await self.is_trusted(guild, entry.user.id):
+        async for entry in guild.audit_logs(
+            limit=1,
+            action=discord.AuditLogAction.webhook_create,
+            after=discord.utils.utcnow() - datetime.timedelta(seconds=5)
+        ):
+            user = entry.user
+            break
+        else:
             return
 
-        await self.notify_owner(guild, f"🚨 **Channel deleted:** {channel.name} by {entry.user.mention}")
+        if user.id in (config.whitelist + config.admins + [guild.owner_id, guild.me.id]):
+            return
+
+        if not ratelimiter(
+            bucket=f"antinuke:webhook:{guild.id}",
+            key=user.id,
+            rate=config.webhook.threshold,
+            per=30
+        ):
+            return
+
+        punishment = config.webhook.punishment.lower()
+        reason = f"Antinuke: Created {config.webhook.threshold}+ webhooks in 30 seconds"
+        
         try:
-            if isinstance(channel, discord.TextChannel):
-                await guild.create_text_channel(name=channel.name, reason="Channel Deletion Protection")
-            elif isinstance(channel, discord.VoiceChannel):
-                await guild.create_voice_channel(name=channel.name, reason="Channel Deletion Protection")
-            elif isinstance(channel, discord.CategoryChannel):
-                await guild.create_category(name=channel.name, reason="Channel Deletion Protection")
-        except:
-            pass
-
-        await self.handle_punishment(guild, entry.user, config.channel, "Channel Deletion Protection Triggered")
-
-    @Cog.listener()
-    async def on_guild_channel_create(self, channel: discord.abc.GuildChannel):
-        guild = channel.guild
-        config = self.config.get(guild.id)
-        if not config or not config.channel.status:
-            return
-
-        entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.channel_create, channel.id)
-        if not entry or await self.is_trusted(guild, entry.user.id):
-            return
-
-        await self.notify_owner(guild, f"🚨 **Channel created:** {channel.name} by {entry.user.mention}")
-        await self.handle_punishment(guild, entry.user, config.channel, "Channel Creation Protection Triggered")
+            if punishment == "ban":
+                await user.ban(reason=reason)
+            elif punishment == "kick":
+                await user.kick(reason=reason)
+            elif punishment == "stripstaff":
+                pass
+            elif punishment == "timeout":
+                if isinstance(user, discord.Member):
+                    await user.timeout(datetime.timedelta(hours=1), reason=reason)
+        except discord.Forbidden:
+            print(f"Missing permissions to punish {user} in {guild}")
+        except discord.HTTPException as e:
+            print(f"Failed to punish {user}: {e}")
 
     @Cog.listener()
-    async def on_guild_emojis_update(self, guild: discord.Guild, before: List[discord.Emoji], after: List[discord.Emoji]):
+    async def on_audit_log_entry_webhook_create(self, entry: AuditLogEntry) -> None:
+        """Alternative webhook creation detection"""
+        if entry.action != discord.AuditLogAction.webhook_create:
+            return
+            
+        guild = entry.guild
         config = self.config.get(guild.id)
+        
+        if not config or not config.webhook.status:
+            return
+
+        if entry.user.id in (config.whitelist + config.admins + [guild.owner_id, guild.me.id]):
+            return
+
+        if not ratelimiter(
+            bucket=f"antinuke:webhook:{guild.id}",
+            key=entry.user.id,
+            rate=config.webhook.threshold,
+            per=30
+        ):
+            return
+
+        punishment = config.webhook.punishment.lower()
+        reason = f"Antinuke: Created {config.webhook.threshold}+ webhooks in 30 seconds"
+        
+        try:
+            if punishment == "ban":
+                await entry.user.ban(reason=reason)
+            elif punishment == "kick":
+                await entry.user.kick(reason=reason)
+            elif punishment == "stripstaff":
+                pass
+            elif punishment == "timeout":
+                if isinstance(entry.user, discord.Member):
+                    await entry.user.timeout(datetime.timedelta(hours=1), reason=reason)
+        except discord.Forbidden:
+            print(f"Missing permissions to punish {entry.user} in {guild}")
+
+    @antinuke.command(
+        name="emoji",
+        usage="(on|off) --do <punishment> --threshold <number>",
+        example="on --do ban --threshold 3",
+        flags=Parameters
+    )
+    async def antinuke_emoji(
+        self,
+        ctx: VitalContext,
+        status: Status,
+        *,
+        flags: str = None
+    ) -> Message:
+        """
+        Prevent mass emoji deletion
+        """
+        flags_dict = self._parse_flags(flags) if flags else {}
+        punishment = flags_dict.get("do", "ban" if status else None)
+        threshold = int(flags_dict.get("threshold", 3)) if status else None
+
+        if not status:
+            return await ctx.send_help()
+
+        if status and not punishment:
+            return await ctx.warn("You must specify a punishment with `--do` when enabling")
+        if status and threshold is None:
+            threshold = 3
+
+        data = {
+            "status": bool(status),
+            "punishment": punishment,
+            "threshold": threshold
+        }
+
+        await self.bot.db.execute(
+            """
+            INSERT INTO antinuke (guild_id, emoji)
+            VALUES ($1, $2)
+            ON CONFLICT (guild_id) DO UPDATE SET
+                emoji = EXCLUDED.emoji;
+            """,
+            ctx.guild.id,
+            json.dumps({k: v for k, v in data.items() if v is not None})
+        )
+
+        if status:
+            message = [
+                "Enabled **emoji** protection with:",
+                f"- Punishment: `{punishment}`",
+                f"- Threshold: `{threshold}` emojis"
+            ]
+            return await ctx.approve("\n".join(message))
+        return await ctx.approve("Disabled **emoji** protection")
+
+    @Cog.listener()
+    async def on_guild_emojis_update(self, guild: discord.Guild, before: List[discord.Emoji], after: List[discord.Emoji]) -> None:
+        """Handle emoji deletion events"""
+        config = self.config.get(guild.id)
+        
         if not config or not config.emoji.status:
             return
 
-        deleted = set(before) - set(after)
-        for emoji in deleted:
-            entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.emoji_delete, emoji.id)
-            if not entry or await self.is_trusted(guild, entry.user.id):
-                continue
+        deleted_emojis = set(e.id for e in before) - set(e.id for e in after)
+        if not deleted_emojis:
+            return
 
-            await self.notify_owner(guild, f"🚨 **Emoji deleted:** {emoji.name} by {entry.user.mention}")
-            await self.handle_punishment(guild, entry.user, config.emoji, "Emoji Deletion Protection Triggered")
+        async for entry in guild.audit_logs(
+            limit=1,
+            action=discord.AuditLogAction.emoji_delete,
+            after=discord.utils.utcnow() - datetime.timedelta(seconds=5)
+        ):
+            user = entry.user
+            break
+        else:
+            return
+
+        if user.id in (config.whitelist + config.admins + [guild.owner_id, guild.me.id]):
+            return
+
+        if not ratelimiter(
+            bucket=f"antinuke:emoji:{guild.id}",
+            key=user.id,
+            rate=config.emoji.threshold,
+            per=30
+        ):
+            return
+
+        punishment = config.emoji.punishment.lower()
+        reason = f"Antinuke: Deleted {config.emoji.threshold}+ emojis in 30 seconds"
+        
+        try:
+            if punishment == "ban":
+                await user.ban(reason=reason)
+            elif punishment == "kick":
+                await user.kick(reason=reason)
+            elif punishment == "stripstaff":
+                pass
+            elif punishment == "timeout":
+                if isinstance(user, discord.Member):
+                    await user.timeout(datetime.timedelta(hours=1), reason=reason)
+        except discord.Forbidden:
+            print(f"Missing permissions to punish {user} in {guild}")
+        except discord.HTTPException as e:
+            print(f"Failed to punish {user}: {e}")
 
     @Cog.listener()
-    async def on_member_ban(self, guild: discord.Guild, user: discord.User):
+    async def on_audit_log_entry_emoji_delete(self, entry: AuditLogEntry) -> None:
+        """Alternative emoji deletion detection"""
+        if entry.action != discord.AuditLogAction.emoji_delete:
+            return
+            
+        guild = entry.guild
         config = self.config.get(guild.id)
+        
+        if not config or not config.emoji.status:
+            return
+
+        if entry.user.id in (config.whitelist + config.admins + [guild.owner_id, guild.me.id]):
+            return
+
+        if not ratelimiter(
+            bucket=f"antinuke:emoji:{guild.id}",
+            key=entry.user.id,
+            rate=config.emoji.threshold,
+            per=30
+        ):
+            return
+        
+        punishment = config.emoji.punishment.lower()
+        reason = f"Antinuke: Deleted {config.emoji.threshold}+ emojis in 30 seconds"
+        
+        try:
+            if punishment == "ban":
+                await entry.user.ban(reason=reason)
+            elif punishment == "kick":
+                await entry.user.kick(reason=reason)
+            elif punishment == "stripstaff":
+                pass
+            elif punishment == "timeout":
+                if isinstance(entry.user, discord.Member):
+                    await entry.user.timeout(datetime.timedelta(hours=1), reason=reason)
+        except discord.Forbidden:
+            print(f"Missing permissions to punish {entry.user} in {guild}")
+
+    @antinuke.command(
+        name="ban",
+        usage="(on|off) --do <punishment> --threshold <number> --command <on|off>",
+        example="on --do ban --threshold 5 --command on",
+        flags=Parameters
+    )
+    async def antinuke_ban(
+        self,
+        ctx: VitalContext,
+        status: Status,
+        *,
+        flags: str = None
+    ) -> Message:
+        """
+        Prevent mass member banning
+        """
+        flags_dict = self._parse_flags(flags) if flags else {}
+        punishment = flags_dict.get("do", "ban" if status else None)
+        threshold = int(flags_dict.get("threshold", 5)) if status else None
+        command = flags_dict.get("command", "off").lower() == "on" if status else None
+
+        if not status:
+            return await ctx.send_help()
+
+        if status and not punishment:
+            return await ctx.warn("You must specify a punishment with `--do` when enabling")
+        if status and threshold is None:
+            threshold = 5
+
+        data = {
+            "status": bool(status),
+            "punishment": punishment,
+            "threshold": threshold,
+            "command": command
+        }
+
+        await self.bot.db.execute(
+            """
+            INSERT INTO antinuke (guild_id, ban)
+            VALUES ($1, $2)
+            ON CONFLICT (guild_id) DO UPDATE SET
+                ban = EXCLUDED.ban;
+            """,
+            ctx.guild.id,
+            json.dumps({k: v for k, v in data.items() if v is not None})
+        )
+
+        if status:
+            message = [
+                "Enabled **ban** protection with:",
+                f"- Punishment: `{punishment}`",
+                f"- Threshold: `{threshold}` bans",
+                f"- Command detection: `{'on' if command else 'off'}`"
+            ]
+            return await ctx.approve("\n".join(message))
+        return await ctx.approve("Disabled **ban** protection")
+
+    @Cog.listener()
+    async def on_member_ban(self, guild: discord.Guild, user: discord.User) -> None:
+        """Handle member ban events"""
+        config = self.config.get(guild.id)
+        
         if not config or not config.ban.status:
             return
 
-        entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.ban, user.id)
-        if not entry or await self.is_trusted(guild, entry.user.id):
+        async for entry in guild.audit_logs(
+            limit=1,
+            action=discord.AuditLogAction.ban,
+            after=discord.utils.utcnow() - datetime.timedelta(seconds=5)
+        ):
+            if not config.ban.command and entry.reason and entry.reason.startswith("antinuke:"):
+                return
+
+            banner = entry.user
+            break
+        else:
+            return
+
+        if banner.id in (config.whitelist + config.admins + [guild.owner_id, guild.me.id]):
+            return
+
+        if not ratelimiter(
+            bucket=f"antinuke:ban:{guild.id}",
+            key=banner.id,
+            rate=config.ban.threshold,
+            per=15
+        ):
+            return
+
+        punishment = config.ban.punishment.lower()
+        reason = f"Antinuke: Banned {config.ban.threshold}+ members in 15 seconds"
+        
+        try:
+            if punishment == "ban":
+                await banner.ban(reason=reason)
+            elif punishment == "kick":
+                await banner.kick(reason=reason)
+            elif punishment == "stripstaff":
+                pass
+            elif punishment == "timeout":
+                if isinstance(banner, discord.Member):
+                    await banner.timeout(datetime.timedelta(hours=1), reason=reason)
+        except discord.Forbidden:
+            print(f"Missing permissions to punish {banner} in {guild}")
+        except discord.HTTPException as e:
+            print(f"Failed to punish {banner}: {e}")
+
+    @Cog.listener()
+    async def on_audit_log_entry_ban(self, entry: AuditLogEntry) -> None:
+        """Alternative ban detection for older discord.py versions"""
+        if entry.action != discord.AuditLogAction.ban:
+            return
+            
+        guild = entry.guild
+        config = self.config.get(guild.id)
+        
+        if not config or not config.ban.status:
+            return
+
+        if not config.ban.command and entry.reason and entry.reason.startswith("antinuke:"):
+            return
+
+        if entry.user.id in (config.whitelist + config.admins + [guild.owner_id, guild.me.id]):
             return
 
         if not ratelimiter(
             bucket=f"antinuke:ban:{guild.id}",
             key=entry.user.id,
-            rate=config.ban.threshold or 3,
-            per=9,
+            rate=config.ban.threshold,
+            per=15
         ):
             return
 
-        await self.notify_owner(guild, f"🚨 **Mass ban detected by:** {entry.user.mention}")
-        await self.handle_punishment(guild, entry.user, config.ban, "Mass Ban Protection Triggered")
+        punishment = config.ban.punishment.lower()
+        reason = f"Antinuke: Banned {config.ban.threshold}+ members in 15 seconds"
+        
+        try:
+            if punishment == "ban":
+                await entry.user.ban(reason=reason)
+            elif punishment == "kick":
+                await entry.user.kick(reason=reason)
+            elif punishment == "stripstaff":
+                pass
+            elif punishment == "timeout":
+                if isinstance(entry.user, discord.Member):
+                    await entry.user.timeout(datetime.timedelta(hours=1), reason=reason)
+        except discord.Forbidden:
+            print(f"Missing permissions to punish {entry.user} in {guild}")
+
+    @antinuke.command(
+        name="kick",
+        usage="(on|off) --do <punishment> --threshold <number> --command <on|off>",
+        example="on --do ban --threshold 5 --command on",
+        flags=Parameters
+    )
+    async def antinuke_kick(
+        self,
+        ctx: VitalContext,
+        status: Status,
+        *,
+        flags: str = None
+    ) -> Message:
+        """
+        Prevent mass member kicking
+        """
+        flags_dict = self._parse_flags(flags) if flags else {}
+        punishment = flags_dict.get("do", "ban" if status else None)
+        threshold = int(flags_dict.get("threshold", 5)) if status else None
+        command = flags_dict.get("command", "off").lower() == "on" if status else None
+
+        if not status:
+            return await ctx.send_help()
+        
+        if status and not punishment:
+            return await ctx.warn("You must specify a punishment with `--do` when enabling")
+        if status and threshold is None:
+            threshold = 5
+
+        data = {
+            "status": bool(status),
+            "punishment": punishment,
+            "threshold": threshold,
+            "command": command
+        }
+
+        await self.bot.db.execute(
+            """
+            INSERT INTO antinuke (guild_id, kick)
+            VALUES ($1, $2)
+            ON CONFLICT (guild_id) DO UPDATE SET
+                kick = EXCLUDED.kick;
+            """,
+            ctx.guild.id,
+            json.dumps({k: v for k, v in data.items() if v is not None})
+        )
+
+        if status:
+            message = [
+                "Enabled **kick** protection with:",
+                f"- Punishment: `{punishment}`",
+                f"- Threshold: `{threshold}` kicks",
+                f"- Command detection: `{'on' if command else 'off'}`"
+            ]
+            return await ctx.approve("\n".join(message))
+        return await ctx.approve("Disabled **kick** protection")
 
     @Cog.listener()
-    async def on_member_remove(self, member: discord.Member):
+    async def on_member_remove(self, member: discord.Member) -> None:
+        """Handle member kick events"""
         guild = member.guild
         config = self.config.get(guild.id)
+        
         if not config or not config.kick.status:
             return
 
-        entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.kick, member.id)
-        if not entry or await self.is_trusted(guild, entry.user.id):
+        async for entry in guild.audit_logs(
+            limit=1,
+            action=discord.AuditLogAction.kick,
+            after=discord.utils.utcnow() - datetime.timedelta(seconds=5)
+        ):
+            if not config.kick.command and entry.reason and entry.reason.startswith("antinuke:"):
+                return
+
+            user = entry.user
+            break
+        else:
+            return
+
+        if user.id in (config.whitelist + config.admins + [guild.owner_id, guild.me.id]):
             return
 
         if not ratelimiter(
             bucket=f"antinuke:kick:{guild.id}",
-            key=entry.user.id,
-            rate=config.kick.threshold or 3,
-            per=9,
+            key=user.id,
+            rate=config.kick.threshold,
+            per=15
         ):
             return
 
-        await self.notify_owner(guild, f"🚨 **Mass kick detected by:** {entry.user.mention}")
-        await self.handle_punishment(guild, entry.user, config.kick, "Mass Kick Protection Triggered")
-
-    @Cog.listener()
-    async def on_member_join(self, member: discord.Member):
-        guild = member.guild
-        config = self.config.get(guild.id)
-        if not config or not config.botadd.status:
-            return
-
-        if not member.bot:
-            return
-
-        entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.bot_add, member.id)
-        if not entry or await self.is_trusted(guild, entry.user.id):
-            return
-
-        await self.notify_owner(guild, f"🚨 **Bot joined:** {member.name} added by {entry.user.mention}")
+        punishment = config.kick.punishment.lower()
+        reason = f"Antinuke: Kicked {config.kick.threshold}+ members in 15 seconds"
+        
         try:
-            await guild.kick(member, reason="Bot Join Protection Triggered")
-        except:
-            pass
+            if punishment == "ban":
+                await user.ban(reason=reason)
+            elif punishment == "kick":
+                await user.kick(reason=reason)
+            elif punishment == "stripstaff":
+                pass
+            elif punishment == "timeout":
+                await user.timeout(datetime.timedelta(hours=1), reason=reason)
+        except discord.Forbidden:
+            print(f"Missing permissions to punish {user} in {guild}")
 
-        await self.handle_punishment(guild, entry.user, config.botadd, "Bot Join Protection Triggered")
+    @antinuke.command(
+        name="channel",
+        usage="(on|off) --do <punishment> --threshold <number>",
+        example="on --do ban --threshold 3",
+        flags=Parameters
+    )
+    async def antinuke_channel(
+        self,
+        ctx: VitalContext,
+        status: Status,
+        *,
+        flags: str = None
+    ) -> Message:
+        """
+        Prevent mass channel creation/deletion
+        """
+        flags_dict = self._parse_flags(flags) if flags else {}
+        punishment = flags_dict.get("do", "ban" if status else None)
+        threshold = int(flags_dict.get("threshold", 3)) if status else None
+
+        if not status:
+            return await ctx.send_help()
+
+        if status and not punishment:
+            return await ctx.warn("You must specify a punishment with `--do` when enabling")
+        if status and threshold is None:
+            threshold = 3
+
+        data = {
+            "status": bool(status),
+            "punishment": punishment,
+            "threshold": threshold
+        }
+
+        await self.bot.db.execute(
+            """
+            INSERT INTO antinuke (guild_id, channel)
+            VALUES ($1, $2)
+            ON CONFLICT (guild_id) DO UPDATE SET
+                channel = EXCLUDED.channel;
+            """,
+            ctx.guild.id,
+            json.dumps({k: v for k, v in data.items() if v is not None})
+        )
+
+        if status:
+            message = [
+                "Enabled **channel** protection with:",
+                f"- Punishment: `{punishment}`",
+                f"- Threshold: `{threshold}` channels"
+            ]
+            return await ctx.approve("\n".join(message))
+        return await ctx.approve("Disabled **channel** protection")
 
     @Cog.listener()
-    async def on_webhooks_update(self, channel: discord.abc.GuildChannel):
-        print("webhook enabled.")
+    async def on_guild_channel_create(self, channel: discord.abc.GuildChannel) -> None:
+        """Handle channel creation events"""
+        await self._handle_channel_event(channel, "create")
+
+    @Cog.listener()
+    async def on_guild_channel_delete(self, channel: discord.abc.GuildChannel) -> None:
+        """Handle channel deletion events"""
+        await self._handle_channel_event(channel, "delete")
+
+    async def _handle_channel_event(self, channel: discord.abc.GuildChannel, action: str) -> None:
         guild = channel.guild
         config = self.config.get(guild.id)
-        if not config or not config.webhook.status:
+        
+        if not config or not config.channel.status:
             return
 
-        entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.webhook_create, channel.id)
-        if not entry or await self.is_trusted(guild, entry.user.id):
+        async for entry in guild.audit_logs(
+            limit=1,
+            action=discord.AuditLogAction.channel_create if action == "create" 
+                else discord.AuditLogAction.channel_delete
+        ):
+            user = entry.user
+            break
+        else:
             return
 
-        await self.notify_owner(guild, f"🚨 **Webhook created by:** {entry.user.mention} in {channel.mention}")
-        await self.handle_punishment(guild, entry.user, config.webhook, "Webhook Creation Protection Triggered")
+        if user.id in (config.whitelist + config.admins + [guild.owner_id, guild.me.id]):
+            return
+
+        if not ratelimiter(
+            bucket=f"antinuke:channel:{action}:{guild.id}",
+            key=user.id,
+            rate=config.channel.threshold,
+            per=30
+        ):
+            return
+
+        punishment = config.channel.punishment.lower()
+        reason = f"Antinuke: {action.capitalize()}d {config.channel.threshold}+ channels in 30 seconds"
+        
+        try:
+            if punishment == "ban":
+                await user.ban(reason=reason)
+            elif punishment == "kick":
+                await user.kick(reason=reason)
+            elif punishment == "stripstaff":
+                pass
+        except discord.Forbidden:
+            print(f"Missing permissions to punish {user} in {guild}")
+
+    @antinuke.command(
+        name="role",
+        usage="(on|off) --do <punishment> --threshold <number> --command <on|off>",
+        example="on --do ban --threshold 3 --command on",
+        flags=Parameters
+    )
+    async def antinuke_role(
+        self, 
+        ctx: VitalContext, 
+        status: Status, 
+        *, 
+        flags: str = None
+    ) -> Message:
+        """
+        Prevent mass role deletions
+        """
+        flags_dict = self._parse_flags(flags) if flags else {}
+        punishment = flags_dict.get("do", "ban" if status else None)
+        threshold = int(flags_dict.get("threshold", 3)) if status else None
+        command = flags_dict.get("command", "off").lower() == "on" if status else None
+
+        if status and not punishment:
+            return await ctx.send_help()
+        if status and threshold is None:
+            threshold = 3
+
+        data = {
+            "status": bool(status),
+            "punishment": punishment,
+            "threshold": threshold,
+            "command": command
+        }
+
+        await self.bot.db.execute(
+            """
+            INSERT INTO antinuke (guild_id, role)
+            VALUES ($1, $2)
+            ON CONFLICT (guild_id) DO UPDATE SET
+                role = EXCLUDED.role;
+            """,
+            ctx.guild.id,
+            json.dumps({k: v for k, v in data.items() if v is not None})
+        )
+
+        if status:
+            message = [
+                "Enabled **role deletion** protection with:",
+                f"- Punishment: `{punishment}`",
+                f"- Threshold: `{threshold}` roles",
+                f"- Command detection: `{'on' if command else 'off'}`"
+            ]
+            return await ctx.approve("\n".join(message))
+        return await ctx.approve("Disabled **role deletion** protection")
 
     @Cog.listener()
-    async def on_guild_update(self, before: discord.Guild, after: discord.Guild):
-        guild = after
+    async def on_guild_role_delete(self, role: discord.Role) -> None:
+        """Handle role deletion events"""
+        guild = role.guild
         config = self.config.get(guild.id)
-        if not config or not config.permissions.status:
+        
+        if not config or not config.role.status:
             return
 
-        if before.default_role.permissions != after.default_role.permissions:
-            if after.default_role.permissions.administrator:
-                entry = await self.get_recent_audit_entry(guild, discord.AuditLogAction.guild_update, guild.id)
-                if entry and not await self.is_trusted(guild, entry.user.id):
-                    await self.notify_owner(guild, f"🚨 **ADMINISTRATOR permission detected given to @everyone by {entry.user.mention}!**")
-                    if config.permissions and config.permissions.permissions:
-                        for perm in config.permissions.permissions:
-                            if perm.permission == 'administrator':
-                                await self.handle_punishment(guild, entry.user, Module(punishment=perm.punishment), "Dangerous Permission Detected")
-                                break
-                        else:
-                            await self.handle_punishment(guild, entry.user, Module(punishment="stripstaff"), "Dangerous Permission Detected")
+        async for entry in guild.audit_logs(
+            limit=1,
+            action=discord.AuditLogAction.role_delete
+        ):
+            user = entry.user
+            break
+        else:
+            return
 
-    @group(
-        name="antinuke",
-        usage="(subcommand) <args>",
-        example="set ban on --threshold 5 --punishment ban",
-        aliases=["an"],
-        invoke_without_command=True,
-    )
-    @cooldown(1, 2.5, BucketType.user)
-    async def antinuke(self, ctx: VitalContext) -> discord.Message:
-        """Displays the Antinuke help message."""
+        if user.id in (config.whitelist + config.admins + [guild.owner_id, guild.me.id]):
+            return
 
-        return await ctx.send_help()
-        
+        if not ratelimiter(
+            bucket=f"antinuke:role:{guild.id}",
+            key=user.id,
+            rate=config.role.threshold,
+            per=30
+        ):
+            return
 
-    @antinuke.command(
-        name="config", 
-        aliases=["configuration", "settings"]
-    )
-    @cooldown(1, 2.5, BucketType.user)
-    async def antinuke_config(self, ctx: VitalContext) -> discord.Message:
-        """Displays the current antinuke configuration for the server."""
-
-        record = await self.bot.db.fetchrow(
-            "SELECT * FROM antinuke WHERE guild_id = $1", ctx.guild.id
-        )
-
-        if not record:
-            return await ctx.warn("No antinuke configuration found for this server.")
-
-        record_dict = dict(record)
-
-        def deserialize_json(field, field_name):
-            if isinstance(field, str) and field.strip():
-                try:
-                    return json.loads(field)
-                except json.JSONDecodeError as e:
-                    logging.error(f"Invalid JSON for field '{field_name}': {e} | Value: {field}")
-                    return {}
-            elif field in (None, ""):
-                return {}
-            return field
-
-        record_dict['botadd'] = deserialize_json(record_dict.get('botadd'), 'botadd')
-        record_dict['webhook'] = deserialize_json(record_dict.get('webhook'), 'webhook')
-        record_dict['emoji'] = deserialize_json(record_dict.get('emoji'), 'emoji')
-        record_dict['ban'] = deserialize_json(record_dict.get('ban'), 'ban')
-        record_dict['kick'] = deserialize_json(record_dict.get('kick'), 'kick')
-        record_dict['channel'] = deserialize_json(record_dict.get('channel'), 'channel')
-        record_dict['role'] = deserialize_json(record_dict.get('role'), 'role')
-
-        permissions_data = record_dict.get('permissions')
-
-        if isinstance(permissions_data, str):
-            try:
-                permissions_data = json.loads(permissions_data) if permissions_data.strip() else {}
-            except json.JSONDecodeError as e:
-                logging.error(f"Invalid JSON for permissions field: {e}")
-                permissions_data = {}
-
-        permissions_objects = []
-        if isinstance(permissions_data.get("permissions", []), list):
-            for p in permissions_data["permissions"]:
-                try:
-                    permissions_objects.append(Permission(**p))
-                except (json.JSONDecodeError, TypeError) as e:
-                    logging.error(f"Error parsing permission: {e} | Permission: {p}")
-                    continue
-
-        permissions_config = PermissionsConfig(
-            status=len(permissions_objects) > 0,
-            permissions=permissions_objects
-        )
-
-        record_dict['permissions'] = permissions_config
-
-        try:
-            configuration = Configuration.parse_obj(record_dict)
-        except Exception as e:
-            logging.error(f"Error parsing configuration for guild {ctx.guild.id}: {e}")
-            return await ctx.warn("An error occurred while parsing the antinuke configuration.")
-
-        enabled_modules = [
-            module for module, value in {
-                "role": configuration.role.status,
-                "emoji": configuration.emoji.status,
-                "ban": configuration.ban.status,
-                "kick": configuration.kick.status,
-                "channel": configuration.channel.status,
-                "webhook": configuration.webhook.status,
-                "botadd": configuration.botadd.status,
-                "permissions": configuration.permissions.status
-            }.items() if value
-        ]
-
-        enabled = len(enabled_modules) > 0
-
-        embed = discord.Embed(
-            color=config.Color.default,
-            title="Antinuke Settings",
-            description=f"Antinuke is **{'enabled' if enabled else 'disabled'}** in this server."
-        )
-
-        embed.add_field(
-            name="Modules",
-            value="\n".join([
-                f"**Role Deletion:** {config.Emote.approve if configuration.role.status else config.Emote.deny}",
-                f"**Emoji Deletion:** {config.Emote.approve if configuration.emoji.status else config.Emote.deny}",
-                f"**Mass Member Ban:** {config.Emote.approve if configuration.ban.status else config.Emote.deny}",
-                f"**Mass Member Kick:** {config.Emote.approve if configuration.kick.status else config.Emote.deny}",
-                f"**Webhook Creation:** {config.Emote.approve if configuration.webhook.status else config.Emote.deny}",
-                f"**Channel Creation/Deletion:** {config.Emote.approve if configuration.channel.status else config.Emote.deny}",
-                f"**Bot Joins:** {config.Emote.approve if configuration.botadd.status else config.Emote.deny}",
-                f"**Dangerous Permissions:** {config.Emote.approve if configuration.permissions.status else config.Emote.deny}"
-            ]),
-            inline=True,
-        )
-
-        whitelist = []
-        admins = []
-
-        if configuration.whitelist:
-            whitelist = [
-                self.bot.get_user(uid) for uid in configuration.whitelist 
-                if self.bot.get_user(uid) and self.bot.get_user(uid).bot
-            ]
-
-        if configuration.admins:
-            admins = [
-                self.bot.get_user(uid) for uid in configuration.admins
-                if self.bot.get_user(uid) and not self.bot.get_user(uid).bot
-            ]
-
-        embed.add_field(
-            name="General",
-            value=(
-                f"**Super Admins:** {len(configuration.admins)}\n"
-                f"**Whitelisted Bots:** {len([m for m in configuration.whitelist if self.bot.get_user(m) and self.bot.get_user(m).bot])}\n"
-                f"**Whitelisted Members:** {len([m for m in configuration.whitelist if self.bot.get_user(m) and not self.bot.get_user(m).bot])}\n"
-                f"**Enabled Modules:** {len(enabled_modules)}/8\n"
-                f"**Watch Permission Grant:** {len([p for p in configuration.permissions.permissions if p.type == 'grant'])}/12\n"
-                f"**Watch Permission Remove:** {len([p for p in configuration.permissions.permissions if p.type == 'remove'])}/12"
-            ),
-            inline=True,
-        )
-
-        return await ctx.send(embed=embed)
-
-
-    @antinuke.command(
-        name="whitelist", 
-        usage="<action> <member>",
-        example="add @network",
-        aliases=["trusted", "trust"]
-    )
-    @cooldown(1, 2.5, BucketType.user)
-    async def antinuke_whitelist(
-        self, 
-        ctx: VitalContext, 
-        action: Literal["add", "remove"] = None,
-        member: discord.Member = None, 
-    ) -> discord.Message:
-        """Adds or removes a member or bot from the antinuke whitelist."""
-
-        if not action or not member:
-            return await ctx.send_help()
-        
-        record = await self.bot.db.fetchrow(
-            "SELECT whitelist FROM antinuke WHERE guild_id = $1", ctx.guild.id
-        ) or {"whitelist": []}
+        punishment = config.role.punishment.lower()
+        reason = f"Antinuke: Deleted {config.role.threshold}+ roles in 30 seconds"
         
         try:
-            if isinstance(record["whitelist"], str):
-                whitelist = []
-                if record["whitelist"].strip():
-                    try:
-                        whitelist = set(json.loads(record["whitelist"]) or [])
-                    except json.JSONDecodeError as e:
-                        logging.error(f"Invalid JSON for whitelist: {e}")
-                        whitelist = set()
-                else:
-                    whitelist = set()
-            else:
-                whitelist = set(record["whitelist"] or [])
-        except (json.JSONDecodeError, TypeError):
-            whitelist = set()
-
-        if action == "add":
-            if member.id in whitelist:
-                raise CommandError(f"{member.mention} is already **whitelisted**.")
-            whitelist.add(member.id)
-            action_done = "added to"
-        else:
-            if member.id not in whitelist:
-                raise CommandError(f"{member.mention} is **not whitelisted**.")
-            whitelist.remove(member.id)
-            action_done = "removed from"
-
-        exists = await self.bot.db.fetchval(
-            "SELECT EXISTS(SELECT 1 FROM antinuke WHERE guild_id = $1)", 
-            ctx.guild.id
-        )
-        
-        if exists:
-            await self.bot.db.execute(
-                "UPDATE antinuke SET whitelist = $1 WHERE guild_id = $2",
-                list(whitelist), ctx.guild.id
-            )
-        else:
-            await self.bot.db.execute(
-                "INSERT INTO antinuke (guild_id, whitelist) VALUES ($1, $2)",
-                ctx.guild.id, list(whitelist)
-            )
-
-        return await ctx.approve(f"{member.mention} has been **{action_done}** the antinuke whitelist.")
-
-    @antinuke.command(
-        name="admin",
-        usage="<action> <member>",
-        example="add @network",
-        aliases=["admins", "superadmin", "superadmins"]
-    )
-    @cooldown(1, 2.5, BucketType.user)
-    async def antinuke_admin(
-        self, 
-        ctx: VitalContext, 
-        action: Literal["add", "remove"] = None,
-        member: discord.Member = None, 
-    ) -> discord.Message:
-        """Adds or removes an antinuke super admin."""
-
-        if not action or not member:
-            return await ctx.send_help()
-        
-        if member.id == ctx.guild.owner_id:
-            return await ctx.send("The server owner is already an antinuke admin by default.")
-        
-            
-        record = await self.bot.db.fetchrow(
-            "SELECT admins FROM antinuke WHERE guild_id = $1", ctx.guild.id
-        ) or {"admins": []}
-        
-        try:
-            if isinstance(record["admins"], str):
-                admins = set(json.loads(record["admins"]) or [])
-            else:
-                admins = set(record["admins"] or [])
-        except (json.JSONDecodeError, TypeError):
-            admins = set()
-
-        if action == "add":
-            if member.id in admins:
-                raise CommandError(f"{member.mention} is already an **antinuke admin**.")
-            admins.add(member.id)
-            action_done = "added as"
-        else:
-            if member.id not in admins:
-                raise CommandError(f"{member.mention} is **not an antinuke admin**.")
-            admins.remove(member.id)
-            action_done = "removed from"
-
-        exists = await self.bot.db.fetchval(
-            "SELECT EXISTS(SELECT 1 FROM antinuke WHERE guild_id = $1)", 
-            ctx.guild.id
-        )
-        
-        if exists:
-            await self.bot.db.execute(
-                "UPDATE antinuke SET admins = $1 WHERE guild_id = $2",
-                list(admins), ctx.guild.id
-            )
-        else:
-            await self.bot.db.execute(
-                "INSERT INTO antinuke (guild_id, admins) VALUES ($1, $2)",
-                ctx.guild.id, list(admins)
-            )
-
-        return await ctx.approve(f"{member.mention} has been **{action_done}** an antinuke admin.")
-
-    @antinuke.command(
-        name="list",
-        aliases=["show", "view"]
-    )
-    @cooldown(1, 2.5, BucketType.user)
-    async def antinuke_list(self, ctx: VitalContext) -> discord.Message:
-        """Lists all whitelisted members and superadmins."""
-        
-
-        record = await self.bot.db.fetchrow(
-            "SELECT whitelist, admins FROM antinuke WHERE guild_id = $1", ctx.guild.id
-        ) or {"whitelist": [], "admins": []}
-
-        try:
-            if isinstance(record.get("whitelist"), str):
-                whitelist_ids = json.loads(record.get("whitelist") or "[]")
-            else:
-                whitelist_ids = record.get("whitelist") or []
-                
-            if isinstance(record.get("admins"), str):
-                admin_ids = json.loads(record.get("admins") or "[]")
-            else:
-                admin_ids = record.get("admins") or []
-        except (json.JSONDecodeError, TypeError):
-            whitelist_ids = []
-            admin_ids = []
-
-        whitelist = [
-            self.bot.get_user(uid) for uid in whitelist_ids
-            if self.bot.get_user(uid)
-        ]
-        admins = [
-            self.bot.get_user(uid) for uid in admin_ids
-            if self.bot.get_user(uid)
-        ]
-
-        owner = ctx.guild.owner
-        if owner and owner not in admins:
-            admins.insert(0, owner)
-
-        description = ""
-
-        if whitelist:
-            description += "**Whitelisted Users/Bots:**\n" + "\n".join(f"・{m.mention}" for m in whitelist) + "\n\n"
-        else:
-            description += "**Whitelisted Users/Bots:**\n・*(none)*\n\n"
-
-        if admins:
-            description += "**Antinuke Admins:**\n" + "\n".join(f"・{m.mention}" for m in admins)
-        else:
-            description += "**Antinuke Admins:**\n・*(none)*"
-
-        embed = discord.Embed(
-            title="Antinuke Configuration",
-            description=description,
-            color=config.Color.default,
-        )
-
-        return await ctx.send(embed=embed)
-    
-    @antinuke.command(
-        name="set",
-        usage="<module> <status> --(threshold) --(punishment)",
-        example="ban on --threshold 5 --punishment ban",
-        aliases=['enable']
-    )
-    @cooldown(1, 2.5, BucketType.user)
-    async def antinuke_set(
-        self, 
-        ctx: VitalContext,
-        module: Literal["botadd", "webhook", "emoji", "ban", "kick", "channel", "role", "permissions"] = None,
-        status: Literal["on", "off"] = None,
-        threshold: Optional[int] = None,
-        punishment: Optional[Literal["ban", "kick", "stripstaff"]] = None
-    ) -> discord.Message:
-        """
-        Configure antinuke protection modules.
-        """
-
-        if not module or not status:
-            return await ctx.send_help()
-
-        record = await self.bot.db.fetchrow(
-            "SELECT * FROM antinuke WHERE guild_id = $1", ctx.guild.id
-        )
-        
-        configuration = Configuration.validate_data(record)
-        
-        if threshold is not None and threshold < 1:
-            raise CommandError("Threshold must be at least 1.")
-        
-        if module == "botadd":
-            configuration.botadd.status = status == "on"
-            if threshold is not None:
-                configuration.botadd.threshold = threshold
-            if punishment is not None:
-                configuration.botadd.punishment = punishment
-        elif module == "webhook":
-            configuration.webhook.status = status == "on"
-            if threshold is not None:
-                configuration.webhook.threshold = threshold
-            if punishment is not None:
-                configuration.webhook.punishment = punishment
-        elif module == "emoji":
-            configuration.emoji.status = status == "on"
-            if threshold is not None:
-                configuration.emoji.threshold = threshold
-            if punishment is not None:
-                configuration.emoji.punishment = punishment
-        elif module == "ban":
-            configuration.ban.status = status == "on"
-            if threshold is not None:
-                configuration.ban.threshold = threshold
-            if punishment is not None:
-                configuration.ban.punishment = punishment
-        elif module == "kick":
-            configuration.kick.status = status == "on"
-            if threshold is not None:
-                configuration.kick.threshold = threshold
-            if punishment is not None:
-                configuration.kick.punishment = punishment
-        elif module == "channel":
-            configuration.channel.status = status == "on"
-            if threshold is not None:
-                configuration.channel.threshold = threshold
-            if punishment is not None:
-                configuration.channel.punishment = punishment
-        elif module == "role":
-            configuration.role.status = status == "on"
-            if threshold is not None:
-                configuration.role.threshold = threshold
-            if punishment is not None:
-                configuration.role.punishment = punishment
-        elif module == "permissions":
-            configuration.permissions.status = status == "on"
-            if threshold is not None:
-                raise CommandError("Threshold cannot be set for permissions module.")
-            if punishment is not None:
-                raise CommandError("Punishment is configured separately for permissions module.")
-        
-        exists = await self.bot.db.fetchval(
-            "SELECT EXISTS(SELECT 1 FROM antinuke WHERE guild_id = $1)", 
-            ctx.guild.id
-        )
-        
-        module_data = {
-            "botadd": configuration.botadd.model_dump(),
-            "webhook": configuration.webhook.model_dump(),
-            "emoji": configuration.emoji.model_dump(),
-            "ban": configuration.ban.model_dump(),
-            "kick": configuration.kick.model_dump(),
-            "channel": configuration.channel.model_dump(),
-            "role": configuration.role.model_dump(),
-            "permissions": configuration.permissions.model_dump(),
-        }
-        
-        if exists:
-            await self.bot.db.execute(
-                f"UPDATE antinuke SET {module} = $1 WHERE guild_id = $2",
-                json.dumps(module_data[module]), ctx.guild.id
-            )
-        else:
-            await self.bot.db.execute(
-                f"INSERT INTO antinuke (guild_id, {module}) VALUES ($1, $2)",
-                ctx.guild.id, json.dumps(module_data[module])
-            )
-
-        self.config[ctx.guild.id] = configuration
-        
-        status_str = "enabled" if status == "on" else "disabled"
-        threshold_str = f" with threshold {threshold}" if threshold is not None and status == "on" else ""
-        punishment_str = f" and punishment \"{punishment}\"" if punishment is not None and status == "on" else ""
-        
-        return await ctx.approve(f"**{module.title()} protection** has been **{status_str}**{threshold_str}{punishment_str}.")
-    
+            if punishment == "ban":
+                await user.ban(reason=reason)
+            elif punishment == "kick":
+                await user.kick(reason=reason)
+            elif punishment == "stripstaff":
+                pass
+        except discord.Forbidden:
+            print(f"Missing permissions to punish {user} in {guild}")
 
     @antinuke.command(
         name="permissions",
-        usage="<status> <permission> --(punishment)",
-        example="on administrator --punishment ban",
-        aliases=["perms"],
+        usage="(grant|remove) <permission> --do <punishment>",
+        example="grant administrator --do ban",
+        aliases=["perms"]
     )
-    @cooldown(1, 2.5, BucketType.user)
     async def antinuke_permissions(
         self,
         ctx: VitalContext,
-        status: Literal["on", "off"] = None,
-        permission: str = None,
-        punishment: Optional[Literal["ban", "kick", "stripstaff"]] = None,
-    ) -> discord.Message:
+        action: Literal["grant", "remove"],
+        permission: str,
+        *,
+        flags: str = None
+    ) -> Message:
         """
-        Configure antinuke protection for monitoring dangerous permissions being granted or removed.
+        Monitor dangerous permission changes
         """
 
-        if status is None or permission is None:
+        flags_dict = self._parse_flags(flags) if flags else {}
+        punishment = flags_dict.get("do", "ban")
+
+        if not action:
             return await ctx.send_help()
-
+        
         permission = permission.lower()
         if permission not in dangerous_permissions:
             return await ctx.warn(
-                f"**Invalid permission**. Please choose from the following dangerous permissions:\n{', '.join(dangerous_permissions)}"
+                f"`{permission}` is not a monitored permission. Use `{ctx.prefix}antinuke dangerous` to see the list."
             )
-
-        record = await self.bot.db.fetchrow(
-            "SELECT * FROM antinuke WHERE guild_id = $1", ctx.guild.id
+        
+        row = await self.bot.db.fetchrow(
+            "SELECT permissions FROM antinuke WHERE guild_id = $1",
+            ctx.guild.id
         )
-
-        configuration = Configuration.validate_data(record)
-
-        if status == "on":
-            configuration.permissions.status = True
-
-            permission_exists = False
-            for perm in configuration.permissions.permissions:
-                if perm.permission == permission:
-                    perm.punishment = punishment or perm.punishment
-                    permission_exists = True
-                    break
+        
+        current_perms = []
+        if row and row.get("permissions"):
+            try:
+                if isinstance(row["permissions"], str):
+                    current_perms = json.loads(row["permissions"])
+                else:
+                    current_perms = row["permissions"]
                 
-            if not permission_exists:
-                configuration.permissions.permissions.append(Permission(
-                    permission=permission,
-                    punishment=punishment or "stripstaff",
-                    type="grant"
-                ))
-        else:
-            configuration.permissions.permissions = [
-                perm for perm in configuration.permissions.permissions if perm.permission != permission
-            ]
-            
-            if not configuration.permissions.permissions:
-                configuration.permissions.status = False
+                if not isinstance(current_perms, list):
+                    current_perms = []
+            except (json.JSONDecodeError, TypeError):
+                current_perms = []
 
-        exists = await self.bot.db.fetchval(
-            "SELECT EXISTS(SELECT 1 FROM antinuke WHERE guild_id = $1)",
+        current_perms = [
+            p for p in current_perms
+            if not (p.get("type") == action and p.get("permission") == permission)
+        ]
+
+        new_rule = {
+            "type": action,
+            "permission": permission,
+            "punishment": punishment
+        }
+        current_perms.append(new_rule)
+
+        perms_json = json.dumps(current_perms)
+
+        await self.bot.db.execute(
+            """
+            INSERT INTO antinuke (guild_id, permissions)
+            VALUES ($1, $2::jsonb)
+            ON CONFLICT (guild_id) DO UPDATE
+            SET permissions = EXCLUDED.permissions;
+            """,
             ctx.guild.id,
+            perms_json
         )
 
-        permissions_data = configuration.permissions.model_dump()
-
-        if exists:
-            await self.bot.db.execute(
-                "UPDATE antinuke SET permissions = $1 WHERE guild_id = $2",
-                json.dumps(permissions_data),
-                ctx.guild.id,
-            )
-        else:
-            await self.bot.db.execute(
-                "INSERT INTO antinuke (guild_id, permissions) VALUES ($1, $2)",
-                ctx.guild.id,
-                json.dumps(permissions_data),
-            )
-
-        self.config[ctx.guild.id] = configuration
-
-        status_str = "enabled" if status == "on" else "disabled"
-        punishment_str = f" with punishment \"{punishment}\"" if punishment and status == "on" else ""
+        if ctx.guild.id in self.config:
+            try:
+                self.config[ctx.guild.id].permissions = json.loads(perms_json)
+            except json.JSONDecodeError:
+                self.config[ctx.guild.id].permissions = []
 
         return await ctx.approve(
-            f"**{permission.title()} protection** has been **{status_str}**{punishment_str}."
+            f"Now monitoring **{action}** of `{permission}` permission\n"
+            f"Violators will be **{punishment}**"
         )
 
+    @antinuke.command(name="dangerous")
+    async def antinuke_dangerous(self, ctx: VitalContext) -> Message:
+        """List all dangerous permissions that can be monitored"""
+        embed = Embed(
+            title="⚠️ Dangerous Permissions",
+            description="\n".join(f"• `{perm}`" for perm in dangerous_permissions),
+            color=config.Color.warn
+        )
+        embed.set_footer(text=f"Use {ctx.prefix}antinuke permissions to monitor these")
+        return await ctx.send(embed=embed)
+
+    @antinuke.command(name="listperms")
+    async def antinuke_listperms(self, ctx: VitalContext) -> Message:
+        """List currently monitored permissions"""
+        row = await self.bot.db.fetchrow(
+            "SELECT permissions FROM antinuke WHERE guild_id = $1",
+            ctx.guild.id
+        )
+        
+        if not row or not row.get("permissions"):
+            return await ctx.warn("No permission rules are currently active")
+
+        try:
+            perms = json.loads(row["permissions"])
+            if not perms:
+                return await ctx.warn("No permission rules are currently active")
+                
+            monitored = []
+            for p in perms:
+                monitored.append(
+                    f"• **{p['type'].title()}** `{p['permission']}` → {p['punishment']}"
+                )
+            
+            return await ctx.paginate(
+                Embed(
+                    title="Active Permission Rules",
+                    description="\n".join(monitored),
+                    color=config.Color.default
+                )
+            )
+        except json.JSONDecodeError:
+            return await ctx.warn("Failed to load permission rules")
+        
     @antinuke.command(
-        name="enableall"
+        name="admin",
+        usage="(member)",
+        example="@network",
+        aliases=["addadmin", "removeadmin"]
     )
-    @cooldown(1, 5, BucketType.user)
-    async def antinuke_enableall(self, ctx: VitalContext) -> discord.Message:
+    async def antinuke_admin(self, ctx: VitalContext, member: Member) -> Message:
         """
-        Enable all antinuke protection modules.
+        Add or remove antinuke admins
+        Antinuke admins can configure all antinuke settings
         """
 
+        if not member:
+            return await ctx.send_help()
+        
+        if member.bot:
+            return await ctx.warn("Bots cannot be antinuke admins")
+        
+        if member.id == ctx.guild.owner_id:
+            return await ctx.warn("The server owner is automatically an antinuke admin")
 
-        record = await self.bot.db.fetchrow(
-            "SELECT * FROM antinuke WHERE guild_id = $1", ctx.guild.id
-        )
-
-        configuration = Configuration.validate_data(record)
-
-        embed = discord.Embed(
-            title="Enabling Antinuke Modules",
-            description="",
-            color=config.Color.default
-        )
-
-        modules = [
-            ("Bot Add Protection", configuration.botadd),
-            ("Webhook Protection", configuration.webhook),
-            ("Emoji Protection", configuration.emoji),
-            ("Ban Protection", configuration.ban),
-            ("Kick Protection", configuration.kick),
-            ("Channel Protection", configuration.channel),
-            ("Role Protection", configuration.role),
-            ("Permissions Protection", configuration.permissions),
-        ]
-
-        lines = [f"{config.Emote.deny} {name}" for name, _ in modules]
-        embed.description = "\n".join(lines)
-        message = await ctx.send(embed=embed)
-
-        for index, (name, module) in enumerate(modules):
-            await asyncio.sleep(0.6)
-
-            module.status = True
-            lines[index] = f"{config.Emote.approve} {name}"
-            embed.description = "\n".join(lines)
-            await message.edit(embed=embed)
-
-        exists = await self.bot.db.fetchval(
-            "SELECT EXISTS(SELECT 1 FROM antinuke WHERE guild_id = $1)", 
+        current_admins = await self.bot.db.fetchval(
+            """
+            UPDATE antinuke 
+            SET admins = 
+                CASE 
+                    WHEN $1 = ANY(admins) THEN array_remove(admins, $1)
+                    ELSE admins || ARRAY[$1]::bigint[]
+                END
+            WHERE guild_id = $2
+            RETURNING admins
+            """,
+            member.id,
             ctx.guild.id
         )
 
-        module_data = {
-            "botadd": configuration.botadd.model_dump(),
-            "webhook": configuration.webhook.model_dump(),
-            "emoji": configuration.emoji.model_dump(),
-            "ban": configuration.ban.model_dump(),
-            "kick": configuration.kick.model_dump(),
-            "channel": configuration.channel.model_dump(),
-            "role": configuration.role.model_dump(),
-            "permissions": configuration.permissions.model_dump(),
-        }
-
-        if exists:
+        if current_admins is None:
+            current_admins = [member.id]
             await self.bot.db.execute(
                 """
-                UPDATE antinuke
-                SET botadd = $1, webhook = $2, emoji = $3, ban = $4, kick = $5, channel = $6, role = $7, permissions = $8
-                WHERE guild_id = $9
-                """,
-                json.dumps(module_data["botadd"]),
-                json.dumps(module_data["webhook"]),
-                json.dumps(module_data["emoji"]),
-                json.dumps(module_data["ban"]),
-                json.dumps(module_data["kick"]),
-                json.dumps(module_data["channel"]),
-                json.dumps(module_data["role"]),
-                json.dumps(module_data["permissions"]),
-                ctx.guild.id
-            )
-        else:
-            await self.bot.db.execute(
-                """
-                INSERT INTO antinuke (guild_id, botadd, webhook, emoji, ban, kick, channel, role, permissions)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                INSERT INTO antinuke (guild_id, admins)
+                VALUES ($1, $2)
                 """,
                 ctx.guild.id,
-                json.dumps(module_data["botadd"]),
-                json.dumps(module_data["webhook"]),
-                json.dumps(module_data["emoji"]),
-                json.dumps(module_data["ban"]),
-                json.dumps(module_data["kick"]),
-                json.dumps(module_data["channel"]),
-                json.dumps(module_data["role"]),
-                json.dumps(module_data["permissions"]),
+                current_admins
             )
 
-        self.config[ctx.guild.id] = configuration
+        is_admin = member.id in current_admins
 
-        embed.title = None
-        embed.description = f"{config.Emote.approve} All **antinuke protections** are now active."
-        await message.edit(embed=embed)
+        if ctx.guild.id in self.config:
+            self.config[ctx.guild.id].admins = current_admins
 
-        return message
+        if is_admin:
+            return await ctx.approve(
+                f"Added {member.mention} as an antinuke admin\n"
+                f"They can now configure all antinuke settings"
+            )
+        else:
+            return await ctx.approve(
+                f"Removed {member.mention} from antinuke admins\n"
+                f"They can no longer configure antinuke settings"
+            )
+
+    @antinuke.command(
+        name="admins",
+        aliases=["listadmins", "showadmins"]
+    )
+    async def antinuke_admins(self, ctx: VitalContext) -> Message:
+        """
+        List all antinuke admins
+        """
+
+        admins = await self.bot.db.fetchval(
+            "SELECT admins FROM antinuke WHERE guild_id = $1",
+            ctx.guild.id
+        ) or []
+
+        owner = ctx.guild.owner
+
+        admin_list = []
+        admin_list.append(f"👑 {owner.mention} (Server Owner)")
+
+        for user_id in admins:
+            member = ctx.guild.get_member(user_id)
+            if member:
+                admin_list.append(f"🛡️ {member.mention}")
+            else:
+                admin_list.append(f"Unknown User ({user_id})")
+
+        embed = Embed(
+            title="Antinuke Admins",
+            description="\n".join(admin_list),
+            color=config.Color.default
+        )
+        embed.set_footer(text=f"Total: {len(admins) + 1} (including server owner)")
+
+        return await ctx.send(embed=embed)
     
     @antinuke.command(
-        name="disableall"
+        name="whitelist",
+        usage="(member|bot)",
+        example="@network",
+        aliases=["wl", "allow"]
     )
-    @cooldown(1, 5, BucketType.user)
-    async def antinuke_disableall(self, ctx: VitalContext) -> discord.Message:
+    async def antinuke_whitelist(self, ctx: VitalContext, target: Union[Member, User]) -> Message:
         """
-        Disable all antinuke protection modules.
+        Whitelist a user that can bypass all antinuke protections
         """
+        if not target:
+            return await ctx.send_help()
+        
 
+        if target.id == ctx.guild.owner_id:
+            return await ctx.warn("The server owner is automatically whitelisted")
 
-        record = await self.bot.db.fetchrow(
-            "SELECT * FROM antinuke WHERE guild_id = $1", ctx.guild.id
-        )
-
-        configuration = Configuration.validate_data(record)
-
-        embed = discord.Embed(
-            title="Disabling Antinuke Modules",
-            description="",
-            color=config.Color.default
-        )
-
-        modules = [
-            ("Bot Add Protection", configuration.botadd),
-            ("Webhook Protection", configuration.webhook),
-            ("Emoji Protection", configuration.emoji),
-            ("Ban Protection", configuration.ban),
-            ("Kick Protection", configuration.kick),
-            ("Channel Protection", configuration.channel),
-            ("Role Protection", configuration.role),
-            ("Permissions Protection", configuration.permissions),
-        ]
-
-        lines = [f"{config.Emote.approve} {name}" for name, _ in modules]
-        embed.description = "\n".join(lines)
-        message = await ctx.send(embed=embed)
-
-        for index, (name, module) in enumerate(modules):
-            await asyncio.sleep(0.6)
-
-            module.status = False
-            lines[index] = f"{config.Emote.deny} {name}"
-            embed.description = "\n".join(lines)
-            await message.edit(embed=embed)
-
-        exists = await self.bot.db.fetchval(
-            "SELECT EXISTS(SELECT 1 FROM antinuke WHERE guild_id = $1)", 
+        current_whitelist = await self.bot.db.fetchval(
+            """
+            UPDATE antinuke 
+            SET whitelist = 
+                CASE 
+                    WHEN $1 = ANY(whitelist) THEN array_remove(whitelist, $1)
+                    ELSE whitelist || ARRAY[$1]::bigint[]
+                END
+            WHERE guild_id = $2
+            RETURNING whitelist
+            """,
+            target.id,
             ctx.guild.id
         )
 
-        module_data = {
-            "botadd": configuration.botadd.model_dump(),
-            "webhook": configuration.webhook.model_dump(),
-            "emoji": configuration.emoji.model_dump(),
-            "ban": configuration.ban.model_dump(),
-            "kick": configuration.kick.model_dump(),
-            "channel": configuration.channel.model_dump(),
-            "role": configuration.role.model_dump(),
-            "permissions": configuration.permissions.model_dump(),
-        }
-
-        if exists:
+        if current_whitelist is None:
+            current_whitelist = [target.id]
             await self.bot.db.execute(
                 """
-                UPDATE antinuke
-                SET botadd = $1, webhook = $2, emoji = $3, ban = $4, kick = $5, channel = $6, role = $7, permissions = $8
-                WHERE guild_id = $9
-                """,
-                json.dumps(module_data["botadd"]),
-                json.dumps(module_data["webhook"]),
-                json.dumps(module_data["emoji"]),
-                json.dumps(module_data["ban"]),
-                json.dumps(module_data["kick"]),
-                json.dumps(module_data["channel"]),
-                json.dumps(module_data["role"]),
-                json.dumps(module_data["permissions"]),
-                ctx.guild.id
-            )
-        else:
-            
-            await self.bot.db.execute(
-                """
-                INSERT INTO antinuke (guild_id, botadd, webhook, emoji, ban, kick, channel, role, permissions)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                INSERT INTO antinuke (guild_id, whitelist)
+                VALUES ($1, $2)
                 """,
                 ctx.guild.id,
-                json.dumps(module_data["botadd"]),
-                json.dumps(module_data["webhook"]),
-                json.dumps(module_data["emoji"]),
-                json.dumps(module_data["ban"]),
-                json.dumps(module_data["kick"]),
-                json.dumps(module_data["channel"]),
-                json.dumps(module_data["role"]),
-                json.dumps(module_data["permissions"]),
+                current_whitelist
             )
 
+        is_whitelisted = target.id in current_whitelist
 
-        self.config[ctx.guild.id] = configuration
+        if ctx.guild.id in self.config:
+            self.config[ctx.guild.id].whitelist = current_whitelist
 
-        embed.title = None
-        embed.description = f"{config.Emote.approve} All **antinuke protections** have been disabled."
-        await message.edit(embed=embed)
+        if is_whitelisted:
+            return await ctx.approve(
+                f"Added {target.mention} to the whitelist\n"
+                f"They will now bypass all antinuke protections"
+            )
+        else:
+            return await ctx.approve(
+                f"Removed {target.mention} from the whitelist\n"
+                f"They will now be affected by antinuke protections"
+            )
 
-        return message
+    @antinuke.command(
+        name="whitelisted",
+        aliases=["showwhitelist", "listwhitelist"]
+    )
+    async def antinuke_whitelisted(self, ctx: VitalContext) -> Message:
+        """
+        List all whitelisted users and bots
+        """
+        whitelist = await self.bot.db.fetchval(
+            "SELECT whitelist FROM antinuke WHERE guild_id = $1",
+            ctx.guild.id
+        ) or []
+
+        owner = ctx.guild.owner
+
+        entries = []
+        entries.append(f"👑 {owner.mention} (Server Owner)")
+
+        bots = []
+        members = []
+
+        for user_id in whitelist:
+            user = self.bot.get_user(user_id)
+            if user:
+                if user.bot:
+                    bots.append(f"🤖 {user.mention}")
+                else:
+                    members.append(f"👤 {user.mention}")
+            else:
+                entries.append(f"Unknown User ({user_id})")
+
+        entries.extend(members)
+        entries.extend(bots)
+
+        embed = Embed(
+            title="Whitelisted Users",
+            description="\n".join(entries) or "No whitelisted users",
+            color=config.Color.default
+        )
+        
+        counts = [
+            f"Total: {len(whitelist) + 1}",
+            f"Members: {len(members)}",
+            f"Bots: {len(bots)}"
+        ]
+        embed.set_footer(text=" • ".join(counts))
+
+        return await ctx.send(embed=embed)
+    
+    @antinuke.command(
+        name="enableall",
+        usage="--do <punishment> --threshold <number>",
+        example="--do ban --threshold 5",
+        flags=Parameters
+    )
+    async def antinuke_enableall(self, ctx: VitalContext, *, flags: str = None) -> Message:
+        """
+        Enable all antinuke protections at once
+        """
+        flags_dict = self._parse_flags(flags) if flags else {}
+        punishment = flags_dict.get("do", "ban")
+        threshold = int(flags_dict.get("threshold", 3))
+        
+        if not punishment:
+            return await ctx.send_help()
+
+        modules_config = {
+            "botadd": {
+                "status": True,
+                "punishment": punishment
+            },
+            "webhook": {
+                "status": True,
+                "punishment": punishment,
+                "threshold": threshold
+            },
+            "emoji": {
+                "status": True,
+                "punishment": punishment,
+                "threshold": threshold
+            },
+            "ban": {
+                "status": True,
+                "punishment": punishment,
+                "threshold": threshold,
+                "command": True
+            },
+            "kick": {
+                "status": True,
+                "punishment": punishment,
+                "threshold": threshold,
+                "command": True
+            },
+            "channel": {
+                "status": True,
+                "punishment": punishment,
+                "threshold": threshold
+            },
+            "role": {
+                "status": True,
+                "punishment": punishment,
+                "threshold": threshold,
+                "command": True
+            }
+        }
+
+        await self.bot.db.execute(
+            """
+            INSERT INTO antinuke (guild_id, botadd, webhook, emoji, ban, kick, channel, role)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            ON CONFLICT (guild_id) DO UPDATE SET
+                botadd = EXCLUDED.botadd,
+                webhook = EXCLUDED.webhook,
+                emoji = EXCLUDED.emoji,
+                ban = EXCLUDED.ban,
+                kick = EXCLUDED.kick,
+                channel = EXCLUDED.channel,
+                role = EXCLUDED.role
+            """,
+            ctx.guild.id,
+            json.dumps(modules_config["botadd"]),
+            json.dumps(modules_config["webhook"]),
+            json.dumps(modules_config["emoji"]),
+            json.dumps(modules_config["ban"]),
+            json.dumps(modules_config["kick"]),
+            json.dumps(modules_config["channel"]),
+            json.dumps(modules_config["role"])
+        )
+
+        if ctx.guild.id in self.config:
+            self.config[ctx.guild.id] = Configuration(**{
+                "guild_id": ctx.guild.id,
+                **modules_config
+            })
+
+        return await ctx.approve(
+            f"Enabled all antinuke protections with:\n"
+            f"- Default punishment: `{punishment}`\n"
+            f"- Default threshold: `{threshold}`\n"
+            f"- Command detection enabled where applicable"
+        )
+
+    @antinuke.command(
+        name="disableall",
+        aliases=["reset"]
+    )
+    async def antinuke_disableall(self, ctx: VitalContext) -> Message:
+        """
+        Disable all antinuke protections at once
+        """
+        disabled_config = {
+            "botadd": {"status": False},
+            "webhook": {"status": False},
+            "emoji": {"status": False},
+            "ban": {"status": False},
+            "kick": {"status": False},
+            "channel": {"status": False},
+            "role": {"status": False}
+        }
+
+        await self.bot.db.execute(
+            """
+            INSERT INTO antinuke (guild_id, botadd, webhook, emoji, ban, kick, channel, role)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            ON CONFLICT (guild_id) DO UPDATE SET
+                botadd = EXCLUDED.botadd,
+                webhook = EXCLUDED.webhook,
+                emoji = EXCLUDED.emoji,
+                ban = EXCLUDED.ban,
+                kick = EXCLUDED.kick,
+                channel = EXCLUDED.channel,
+                role = EXCLUDED.role
+            """,
+            ctx.guild.id,
+            json.dumps(disabled_config["botadd"]),
+            json.dumps(disabled_config["webhook"]),
+            json.dumps(disabled_config["emoji"]),
+            json.dumps(disabled_config["ban"]),
+            json.dumps(disabled_config["kick"]),
+            json.dumps(disabled_config["channel"]),
+            json.dumps(disabled_config["role"])
+        )
+
+        if ctx.guild.id in self.config:
+            self.config[ctx.guild.id] = Configuration(**{
+                "guild_id": ctx.guild.id,
+                **disabled_config
+            })
+
+        return await ctx.approve(
+            "Disabled all antinuke protections\n"
+            "All modules have been turned off"
+        )
+    
+    @Cog.listener()
+    async def on_audit_log_entry_create(self, entry: discord.AuditLogEntry) -> None:
+        """Check for permission changes in audit logs"""
+        if entry.guild.id not in self.config:
+            return
+
+        config = self.config[entry.guild.id]
+        if not config.permissions:
+            return
+
+        if entry.action not in (
+            discord.AuditLogAction.member_role_update,
+            discord.AuditLogAction.role_create,
+            discord.AuditLogAction.role_update
+        ):
+            return
+
+        if entry.user.id in (config.whitelist + config.admins + [entry.guild.owner_id, entry.guild.me.id]):
+            return
+        if entry.action == discord.AuditLogAction.member_role_update:
+            await self._check_member_permission_changes(entry, config)
+        elif entry.action in (discord.AuditLogAction.role_create, discord.AuditLogAction.role_update):
+            await self._check_role_permission_changes(entry, config)
+
+    async def _check_member_permission_changes(self, entry: discord.AuditLogEntry, config: Configuration) -> None:
+        """Check when members have roles added/removed"""
+        if not entry.changes:
+            return
+
+        for change in entry.changes:
+            if not change.key.endswith('_permissions'):
+                continue
+
+            old_perms = discord.Permissions(change.old_value or 0)
+            new_perms = discord.Permissions(change.new_value or 0)
+
+            for perm_rule in config.permissions:
+                perm_name = perm_rule["permission"]
+                perm_value = getattr(discord.Permissions, perm_name, None)
+                
+                if not perm_value:
+                    continue
+
+                if (perm_rule["type"] == "grant" and 
+                    not old_perms.value & perm_value and 
+                    new_perms.value & perm_value):
+                    await self._punish_permission_violation(entry, perm_rule, "granted")
+                
+                elif (perm_rule["type"] == "remove" and 
+                      old_perms.value & perm_value and 
+                      not new_perms.value & perm_value):
+                    await self._punish_permission_violation(entry, perm_rule, "removed")
+
+    async def _check_role_permission_changes(self, entry: discord.AuditLogEntry, config: Configuration) -> None:
+        """Check when role permissions are modified"""
+        if not entry.changes:
+            return
+
+        for change in entry.changes:
+            if change.key != "permissions":
+                continue
+
+            old_perms = discord.Permissions(change.old_value or 0)
+            new_perms = discord.Permissions(change.new_value or 0)
+
+            for perm_rule in config.permissions:
+                perm_name = perm_rule["permission"]
+                perm_value = getattr(discord.Permissions, perm_name, None)
+                
+                if not perm_value:
+                    continue
+
+                if (perm_rule["type"] == "grant" and 
+                    not old_perms.value & perm_value and 
+                    new_perms.value & perm_value):
+                    await self._punish_permission_violation(entry, perm_rule, "granted via role update")
+                
+                elif (perm_rule["type"] == "remove" and 
+                      old_perms.value & perm_value and 
+                      not new_perms.value & perm_value):
+                    await self._punish_permission_violation(entry, perm_rule, "removed via role update")
+
+    async def _punish_permission_violation(self, entry: discord.AuditLogEntry, perm_rule: dict, action: str) -> None:
+        """Execute punishment for permission violations"""
+        punishment = perm_rule["punishment"].lower()
+        reason = f"Antinuke: {perm_rule['permission']} permission {action}"
+        
+        try:
+            if punishment == "ban":
+                await entry.user.ban(reason=reason)
+            elif punishment == "kick":
+                await entry.user.kick(reason=reason)
+            elif punishment == "stripstaff":
+                pass
+            elif punishment == "timeout":
+                if isinstance(entry.user, discord.Member):
+                    await entry.user.timeout(datetime.timedelta(hours=1), reason=reason)
+        except discord.Forbidden:
+            print(f"Missing permissions to punish {entry.user} in {entry.guild}")
+        except discord.HTTPException as e:
+            print(f"Failed to punish {entry.user}: {e}")

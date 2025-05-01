@@ -16,5 +16,5 @@ async def setup(bot) -> None:
     Returns:
         None
     """
-    from .antinuke import AntiNuke
-    await bot.add_cog(AntiNuke(bot))
+    from .antinuke import Antinuke
+    await bot.add_cog(Antinuke(bot))

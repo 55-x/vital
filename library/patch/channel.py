@@ -37,10 +37,16 @@ class ChannelMixin:
     async def deny(self: Messageable, content: str, emoji: str = config.Emote.deny, **kwargs) -> Message:
         return await self.send_embed(content, color=config.Color.deny, emoji=emoji, **kwargs)
 
-from discord import TextChannel
+from discord import TextChannel, VoiceChannel
 
 TextChannel.send_embed = ChannelMixin.send_embed
 TextChannel.neutral = ChannelMixin.neutral
 TextChannel.approve = ChannelMixin.approve
 TextChannel.warn = ChannelMixin.warn
 TextChannel.deny = ChannelMixin.deny
+
+VoiceChannel.send_embed = ChannelMixin.send_embed
+VoiceChannel.neutral = ChannelMixin.neutral
+VoiceChannel.approve = ChannelMixin.approve
+VoiceChannel.warn = ChannelMixin.warn
+VoiceChannel.deny = ChannelMixin.deny

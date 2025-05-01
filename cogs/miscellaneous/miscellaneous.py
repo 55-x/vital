@@ -589,10 +589,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         View guild prefix
         """
 
-        permissions = ctx.author.guild_permissions
-        if not permissions.manage_guild:
-            return await ctx.warn("You don't have the permission: `manage_guild`.")
-
         prefix = (
             await self.bot.db.fetchval(
                 """

@@ -44,8 +44,8 @@ pomice==2.9.2
 priority==2.0.0
 propcache==0.3.1
 psutil==7.0.0
-pydantic==2.11.3
-pydantic_core==2.33.1
+pydantic==2.7.0
+pydantic_core==2.18.1
 pylast==5.5.0
 pytest==8.3.5
 python-dateutil==2.9.0.post0
