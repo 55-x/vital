@@ -3,7 +3,7 @@ import json
 import discord
 import datetime
 from discord import AuditLogEntry, Embed, Message
-from discord.ext.commands import Cog, CommandError, group
+from discord.ext.commands import Cog, CommandError, group, BotMissingPermissions
 from discord.ext.tasks import loop
 from pydantic import BaseModel, Field, field_validator, ValidationInfo
 from library import config
@@ -72,6 +72,56 @@ class Configuration(BaseModel):
             else:
                 result[key] = value
         return result
+    
+async def strip_dangerous_roles(member: discord.Member, reason):
+    """
+    Removes all roles with dangerous permissions from a member.
+    """
+
+    DANGEROUS_PERMISSIONS = {
+        'administrator',
+        'manage_guild',
+        'manage_roles',
+        'manage_channels',
+        'manage_messages',
+        'manage_webhooks',
+        'manage_nicknames',
+        'kick_members',
+        'ban_members',
+        'mention_everyone',
+        'move_members',
+        'deafen_members',
+        'mute_members',
+        'priority_speaker',
+    }
+    
+    removed_roles = []
+    kept_roles = []
+    
+    for role in member.roles:
+        if role.is_default() or (role.managed and role == member.top_role):
+            kept_roles.append(role)
+            continue
+            
+        has_dangerous = any(
+            getattr(role.permissions, perm, False)
+            for perm in DANGEROUS_PERMISSIONS
+        )
+        
+        if has_dangerous:
+            removed_roles.append(role)
+        else:
+            kept_roles.append(role)
+    
+    if removed_roles:
+        try:
+            await member.remove_roles(*removed_roles, reason=reason)
+        except discord.Forbidden:
+            raise BotMissingPermissions(["manage_roles"])
+        except discord.HTTPException as e:
+            raise CommandError(f"Failed to remove roles: {e}")
+    
+    return removed_roles, kept_roles
 
 class Antinuke(Cog, name="Antinuke"):
     def __init__(self, bot: VitalSuper) -> None:
@@ -277,7 +327,7 @@ class Antinuke(Cog, name="Antinuke"):
 
             if configuration.permissions:
                 embed.add_field(
-                    name=f"🔐 Permission Monitoring ({grant_count} granted, {remove_count} removed)",
+                    name=f"🔐 Currently Monitoring",
                     value="\n".join(perm_status) or "None",
                     inline=False
                 )
@@ -372,7 +422,7 @@ class Antinuke(Cog, name="Antinuke"):
                 await inviter.kick(reason=reason)
                 await member.kick(reason=reason)
             elif punishment == "stripstaff":
-                pass
+                await strip_dangerous_roles(member, reason=reason)
             elif punishment == "timeout":
                 if isinstance(inviter, discord.Member):
                     await inviter.timeout(datetime.timedelta(hours=1), reason=reason)
@@ -406,7 +456,7 @@ class Antinuke(Cog, name="Antinuke"):
             elif punishment == "kick":
                 await entry.user.kick(reason=reason)
             elif punishment == "stripstaff":
-                pass
+                await strip_dangerous_roles(entry.user, reason=reason)
             elif punishment == "timeout":
                 if isinstance(entry.user, discord.Member):
                     await entry.user.timeout(datetime.timedelta(hours=1), reason=reason)
@@ -507,7 +557,7 @@ class Antinuke(Cog, name="Antinuke"):
             elif punishment == "kick":
                 await user.kick(reason=reason)
             elif punishment == "stripstaff":
-                pass
+                await strip_dangerous_roles(user, reason=reason)
             elif punishment == "timeout":
                 if isinstance(user, discord.Member):
                     await user.timeout(datetime.timedelta(hours=1), reason=reason)
@@ -548,7 +598,7 @@ class Antinuke(Cog, name="Antinuke"):
             elif punishment == "kick":
                 await entry.user.kick(reason=reason)
             elif punishment == "stripstaff":
-                pass
+                await strip_dangerous_roles(entry.user, reason=reason)
             elif punishment == "timeout":
                 if isinstance(entry.user, discord.Member):
                     await entry.user.timeout(datetime.timedelta(hours=1), reason=reason)
@@ -648,7 +698,7 @@ class Antinuke(Cog, name="Antinuke"):
             elif punishment == "kick":
                 await user.kick(reason=reason)
             elif punishment == "stripstaff":
-                pass
+                await strip_dangerous_roles(user, reason=reason)
             elif punishment == "timeout":
                 if isinstance(user, discord.Member):
                     await user.timeout(datetime.timedelta(hours=1), reason=reason)
@@ -689,7 +739,7 @@ class Antinuke(Cog, name="Antinuke"):
             elif punishment == "kick":
                 await entry.user.kick(reason=reason)
             elif punishment == "stripstaff":
-                pass
+                await strip_dangerous_roles(entry.user, reason=reason)
             elif punishment == "timeout":
                 if isinstance(entry.user, discord.Member):
                     await entry.user.timeout(datetime.timedelta(hours=1), reason=reason)
@@ -791,7 +841,7 @@ class Antinuke(Cog, name="Antinuke"):
             elif punishment == "kick":
                 await banner.kick(reason=reason)
             elif punishment == "stripstaff":
-                pass
+                await strip_dangerous_roles(entry.user, reason=reason)
             elif punishment == "timeout":
                 if isinstance(banner, discord.Member):
                     await banner.timeout(datetime.timedelta(hours=1), reason=reason)
@@ -835,7 +885,7 @@ class Antinuke(Cog, name="Antinuke"):
             elif punishment == "kick":
                 await entry.user.kick(reason=reason)
             elif punishment == "stripstaff":
-                pass
+                await strip_dangerous_roles(entry.user, reason=reason)
             elif punishment == "timeout":
                 if isinstance(entry.user, discord.Member):
                     await entry.user.timeout(datetime.timedelta(hours=1), reason=reason)
@@ -938,7 +988,7 @@ class Antinuke(Cog, name="Antinuke"):
             elif punishment == "kick":
                 await user.kick(reason=reason)
             elif punishment == "stripstaff":
-                pass
+                await strip_dangerous_roles(user, reason=reason)
             elif punishment == "timeout":
                 await user.timeout(datetime.timedelta(hours=1), reason=reason)
         except discord.Forbidden:
@@ -1042,7 +1092,7 @@ class Antinuke(Cog, name="Antinuke"):
             elif punishment == "kick":
                 await user.kick(reason=reason)
             elif punishment == "stripstaff":
-                pass
+                await strip_dangerous_roles(user, reason=reason)
         except discord.Forbidden:
             print(f"Missing permissions to punish {user} in {guild}")
 
@@ -1136,7 +1186,7 @@ class Antinuke(Cog, name="Antinuke"):
             elif punishment == "kick":
                 await user.kick(reason=reason)
             elif punishment == "stripstaff":
-                pass
+                await strip_dangerous_roles(user, reason=reason)
         except discord.Forbidden:
             print(f"Missing permissions to punish {user} in {guild}")
 
@@ -1708,7 +1758,7 @@ class Antinuke(Cog, name="Antinuke"):
             elif punishment == "kick":
                 await entry.user.kick(reason=reason)
             elif punishment == "stripstaff":
-                pass
+                await strip_dangerous_roles(entry.user, reason=reason)
             elif punishment == "timeout":
                 if isinstance(entry.user, discord.Member):
                     await entry.user.timeout(datetime.timedelta(hours=1), reason=reason)

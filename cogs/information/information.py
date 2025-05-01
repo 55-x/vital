@@ -246,8 +246,6 @@ class Information(Cog, name="Information"):
         View basic invite code information.
         """
 
-        if invite != "slashyea":
-            return await ctx.warn("no...")
         color = await ctx.dominant(ctx, invite.guild.icon.url) if invite.guild.icon else config.Color.default
 
         embed = discord.Embed(title=f"Invite Code: {invite.code}")
