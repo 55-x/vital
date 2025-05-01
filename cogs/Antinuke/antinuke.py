@@ -310,12 +310,6 @@ class Antinuke(Cog, name="Antinuke"):
         flags_dict = self._parse_flags(flags) if flags else {}
         punishment = flags_dict.get("do", "ban" if status else None)
 
-        if not status:
-            return await ctx.send_help()
-
-        if status and not punishment:
-            return await ctx.send_help()
-
         data = {
             "status": bool(status),
             "punishment": punishment
@@ -442,9 +436,6 @@ class Antinuke(Cog, name="Antinuke"):
         flags_dict = self._parse_flags(flags) if flags else {}
         punishment = flags_dict.get("do", "ban" if status else None)
         threshold = int(flags_dict.get("threshold", 3)) if status else None
-
-        if not status:
-            return await ctx.send_help()
 
         if status and not punishment:
             return await ctx.warn("You must specify a punishment with `--do` when enabling")
@@ -583,9 +574,6 @@ class Antinuke(Cog, name="Antinuke"):
         flags_dict = self._parse_flags(flags) if flags else {}
         punishment = flags_dict.get("do", "ban" if status else None)
         threshold = int(flags_dict.get("threshold", 3)) if status else None
-
-        if not status:
-            return await ctx.send_help()
 
         if status and not punishment:
             return await ctx.warn("You must specify a punishment with `--do` when enabling")
@@ -728,9 +716,6 @@ class Antinuke(Cog, name="Antinuke"):
         punishment = flags_dict.get("do", "ban" if status else None)
         threshold = int(flags_dict.get("threshold", 5)) if status else None
         command = flags_dict.get("command", "off").lower() == "on" if status else None
-
-        if not status:
-            return await ctx.send_help()
 
         if status and not punishment:
             return await ctx.warn("You must specify a punishment with `--do` when enabling")
@@ -877,9 +862,6 @@ class Antinuke(Cog, name="Antinuke"):
         punishment = flags_dict.get("do", "ban" if status else None)
         threshold = int(flags_dict.get("threshold", 5)) if status else None
         command = flags_dict.get("command", "off").lower() == "on" if status else None
-
-        if not status:
-            return await ctx.send_help()
         
         if status and not punishment:
             return await ctx.warn("You must specify a punishment with `--do` when enabling")
@@ -981,9 +963,6 @@ class Antinuke(Cog, name="Antinuke"):
         flags_dict = self._parse_flags(flags) if flags else {}
         punishment = flags_dict.get("do", "ban" if status else None)
         threshold = int(flags_dict.get("threshold", 3)) if status else None
-
-        if not status:
-            return await ctx.send_help()
 
         if status and not punishment:
             return await ctx.warn("You must specify a punishment with `--do` when enabling")
@@ -1088,8 +1067,6 @@ class Antinuke(Cog, name="Antinuke"):
         threshold = int(flags_dict.get("threshold", 3)) if status else None
         command = flags_dict.get("command", "off").lower() == "on" if status else None
 
-        if status and not punishment:
-            return await ctx.send_help()
         if status and threshold is None:
             threshold = 3
 
@@ -1509,9 +1486,6 @@ class Antinuke(Cog, name="Antinuke"):
         flags_dict = self._parse_flags(flags) if flags else {}
         punishment = flags_dict.get("do", "ban")
         threshold = int(flags_dict.get("threshold", 3))
-        
-        if not punishment:
-            return await ctx.send_help()
 
         modules_config = {
             "botadd": {
