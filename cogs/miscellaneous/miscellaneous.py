@@ -1119,3 +1119,5 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         embed.set_footer(
             text="Thank you to everyone who donates!"
         )
+
+        await ctx.send(embed=embed)

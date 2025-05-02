@@ -9,6 +9,8 @@ Full license: https://www.eclipse.org/legal/epl-2.0/
 import discord
 import sys
 import os
+import asyncio
+import subprocess
 
 
 from discord.ext.commands import command, Cog, CommandError, group
@@ -31,7 +33,8 @@ class Developer(Cog, name="Developer"):
         name="git",
         usage="<subcommand> (args)",
         example="commit",
-        aliases=["github"]
+        aliases=["github"],
+        invoke_without_command=True
     )
     async def git(self, ctx: VitalContext):
         """
@@ -40,6 +43,85 @@ class Developer(Cog, name="Developer"):
 
         return await ctx.send("https://github.com/440c/vital")
     
+    @git.command(
+        name='pull'
+    )
+    async def git_pull(self, ctx: VitalContext):
+        """
+        Pull from github and report the results.
+        """
+
+        try:
+            process = await asyncio.create_subprocess_exec(
+                'git', 'pull',
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE
+            )
+
+            stdout, stderr = await process.communicate()
+
+            stdout_decoded = stdout.decode('utf-8').strip()
+            stderr_decoded = stderr.decode('utf-8').strip()
+
+            if process.returncode == 0:
+                message = f"Git pull successful:\n```{stdout_decoded}```"
+            else:
+                message = f"Git pull failed (exit code {process.returncode}):\nStdout:\n```{stdout_decoded}```\nStderr:\n```{stderr_decoded}```"
+
+            await ctx.send(message)
+
+        except FileNotFoundError:
+            await ctx.send("Error: 'git' command not found.  Make sure Git is installed and in your PATH.")
+        except Exception as e:
+            await ctx.send(f"An unexpected error occurred: {e}")
+
+    @git.command(
+        name='commit'
+    )
+    async def git_commit(self, ctx: VitalContext, message: str):
+        """
+        Commit changes to the git repository.
+
+        Args:
+            message: The commit message.
+        """
+
+        try:
+            add_process = await asyncio.create_subprocess_exec(
+                'git', 'add', '.',
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE
+            )
+            add_stdout, add_stderr = await add_process.communicate()
+            add_stdout_decoded = add_stdout.decode('utf-8').strip()
+            add_stderr_decoded = add_stderr.decode('utf-8').strip()
+
+            if add_process.returncode != 0:
+                await ctx.send(f"Git add failed (exit code {add_process.returncode}):\nStdout:\n```{add_stdout_decoded}```\nStderr:\n```{add_stderr_decoded}```")
+                return  # Stop if 'git add' fails
+
+            # Commit the changes
+            commit_process = await asyncio.create_subprocess_exec(
+                'git', 'commit', '-m', message,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE
+            )
+            commit_stdout, commit_stderr = await commit_process.communicate()
+
+            commit_stdout_decoded = commit_stdout.decode('utf-8').strip()
+            commit_stderr_decoded = commit_stderr.decode('utf-8').strip()
+
+            if commit_process.returncode == 0:
+                commit_message = f"Git commit successful:\n```{commit_stdout_decoded}```"
+            else:
+                commit_message = f"Git commit failed (exit code {commit_process.returncode}):\nStdout:\n```{commit_stdout_decoded}```\nStderr:\n```{commit_stderr_decoded}```"
+
+            await ctx.send(commit_message)
+
+        except FileNotFoundError:
+            await ctx.send("Error: 'git' command not found.  Make sure Git is installed and in your PATH.")
+        except Exception as e:
+            await ctx.send(f"An unexpected error occurred: {e}")
     
 
     @command(
