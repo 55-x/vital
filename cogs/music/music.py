@@ -26,7 +26,6 @@ from library.utilities.context import VitalContext
 from library.tools import shorten, human_timedelta, format_duration
 from library.tools import Position, Percentage
 
-# Vital's Music Node
 class VitalPlayer(Player):
     def __init__(
             self,
@@ -40,7 +39,6 @@ class VitalPlayer(Player):
         self.waiting: bool = False
         self.invoke_id: int = None
 
-    # Insert a track into queue if true else false.
     async def insert(self, track: Track, bump: bool = False) -> Track:
         if bump:
             queue = self.queue._queue
@@ -50,7 +48,6 @@ class VitalPlayer(Player):
 
         return track
 
-    # Play the next track that is waiting in queue.
     async def next(self) -> Track:
         if self.is_playing or self.waiting:
             return
@@ -111,9 +108,6 @@ class VitalPlayer(Player):
                 )
             )
 
-    # Skip a track and play the next one in queue.
-    # This will fall back to no other tracks in queue.
-    # Use the disconnect command or queue another track.
     async def skip(self) -> Track:
         if self.is_paused:
             await self.set_pause(False)
@@ -272,55 +266,45 @@ class Music(Cog):
     @command(
         name="play",
         usage="(query)",
-        example="Pack it up - Ian",
+        example="Caroline Sombr",
         aliases=[
             "queue",
             "q",
             "p",
         ],
-        information={
-            "note": "Attachments Allowed"
-        }
     )
-    @cooldown(1, 2.5, BucketType.user)
     async def play(self, ctx: VitalContext, *, query: str | Attachment = None) -> None:
         """
-        Queue a track using vital.
+        Queue a track
         """
 
         player: VitalPlayer = await self.get_player(ctx, connect=True)
 
-        if not query:
-            query = ctx.message.attachments[0]
-            if not query:
-                return await ctx.send_help()
-            
         if not query and ctx.invoked_with in ("queue", "q"):
             if not (queue := player.queue._queue):
                 return await ctx.send_help()
+            
+            if player.current.track_type.value == "spotify":
+                emote = config.Emote.Music.spotify
+            elif player.current.track_type.value == "apple_music":
+                emote = config.Emote.Music.apple_music
+            elif player.current.track_type.value == "soundcloud":
+                emote = config.Emote.Music.soundcloud
+            elif player.current.track_type.value == "youtube":
+                emote = config.Emote.Music.youtube
+            else:
+                emote = "🎵" # Returns to default player emote.
 
             tracks = list()
             if track := player.current:
-
-                if track.track_type.value == "spotify":
-                    emote = config.Emote.Music.spotify
-                elif track.track_type.value == "apple_music":
-                    emote = config.Emote.Music.apple_music
-                elif track.track_type.value == "soundcloud":
-                    emote = config.Emote.Music.soundcloud
-                elif track.track_type.value == "youtube":
-                    emote = config.Emote.Music.youtube
-                else:
-                    emote = "🎵" # Returns to default player emote.
-
                 tracks.append(
-                    f"{emote} Listening to: [**{shorten(player.current.title, 23)}**]({player.current.uri}) "
+                    f"{emote} Listening to: [**{shorten(track.title, 23)}**]({track.uri}) "
                     + (
-                        f"by **[{player.current.author}]({player.current.uri})** "
-                        if player.current.track_type.value == "spotify"
+                        f"by **{track.author}** "
+                        if track.track_type.value == "spotify"
                         else ""
                     )
-                    + f"[{player.current.requester.mention}]\n"
+                    + f"[{track.requester.mention}]\n"
                     + (
                         (
                             "**"
@@ -342,29 +326,17 @@ class Music(Cog):
                 )
 
             for track in queue:
-                
-                if track.track_type.value == "spotify":
-                    emote = config.Emote.Music.spotify
-                elif track.track_type.value == "apple_music":
-                    emote = config.Emote.Music.apple_music
-                elif track.track_type.value == "soundcloud":
-                    emote = config.Emote.Music.soundcloud
-                elif track.track_type.value == "youtube":
-                    emote = config.Emote.Music.youtube
-                else:
-                    emote = "🎵" # Returns to default player emote.
-                    
                 tracks.append(
-                    f"`{len(tracks)}` {emote} [**{shorten(track.title, 23)}**]({track.uri}) - {track.requester.mention}"
+                    f"{emote} `{len(tracks)}.` [**{shorten(track.title, 23)}**]({track.uri}) - {track.requester.mention}\n"
                 )
 
             return await ctx.paginate(
                 Embed(
                     title=f"Queue in {player.channel.name}",
-                    description="\n".join(tracks),
+                    description="".join(tracks),
                 ),
                 chunk_after=11,
-                entry_difference=3,
+                entry_difference=1,
                 display_entries=False,
                 text="track queued|tracks queued",
             )
