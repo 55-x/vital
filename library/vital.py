@@ -37,9 +37,37 @@ from library import load_patches
 from library.utilities.functions.permissions import has_permissions, CustomMissingPermissions
 from library.tools.network import ClientSession
 
+import logging
+
 setup_logging()
 commands.has_permissions = has_permissions
 os.environ['JISHAKU_NO_UNDERSCORE'] = 'True'
+
+class AnsiColorFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord):
+        no_style = '\033[0m'
+        bold = '\033[91m'
+        grey = '\033[90m'
+        yellow = '\033[93m'
+        red = '\033[31m'
+        red_light = '\033[91m'
+        start_style = {
+            'DEBUG': grey,
+            'INFO': no_style,
+            'WARNING': yellow,
+            'ERROR': red,
+            'CRITICAL': red_light + bold,
+        }.get(record.levelname, no_style)
+        end_style = no_style
+        return f'{start_style}{super().format(record)}{end_style}'
+
+logger = logging.getLogger()
+handler = logging.StreamHandler()
+handler.setLevel(logging.CRITICAL) # DEBUG INFO WARNING ERROR CRITICAL
+formatter = AnsiColorFormatter('{asctime} | {levelname:<8s} | {name:<20s} | {message}', style='{')
+handler.setFormatter(formatter)
+logger.addHandler(handler)
+logger.setLevel(logging.ERROR)
 
 
 class VitalSuper(AutoShardedBot):
@@ -216,7 +244,7 @@ class VitalSuper(AutoShardedBot):
 
         elif isinstance(error, CustomMissingPermissions):
             permissions_list = ", ".join([f"`{perm}`" for perm in error.missing_permissions])
-            return await ctx.warn(f"You're missing the following permissions: {permissions_list}")
+            return await ctx.warn(f"You're missing permissions: {permissions_list}")
 
         elif isinstance(error, commands.CommandOnCooldown):
             retry_after = error.retry_after

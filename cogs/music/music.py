@@ -364,7 +364,7 @@ class Music(Cog):
                     description="\n".join(tracks),
                 ),
                 chunk_after=11,
-                entry_difference=len(tracks),
+                entry_difference=3,
                 display_entries=False,
                 text="track queued|tracks queued",
             )

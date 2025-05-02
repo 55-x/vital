@@ -14,6 +14,7 @@ import random
 
 from discord.ext import commands, tasks
 from discord.ext.commands import Cog, command, group, cooldown, BucketType, has_permissions
+from discord import Embed
 from time import time, monotonic
 from discord.utils import format_dt, utcnow
 import datetime
@@ -1067,3 +1068,54 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
         await ctx.send(f"Giveaway created in {channel.mention}!", delete_after=5)
         await ctx.message.delete()
+
+
+    # Add giveaway configuration here
+
+
+    # DO THIS LATER OZU 
+
+
+
+# ---
+
+
+
+    @command(
+        name="donate"
+    )
+    async def donate(self, ctx: VitalContext):
+        """
+        Donate to the bot's hosting expenses
+        """
+        
+        embed = Embed(
+            color=config.Color.default,
+            description=(
+                f"We accept **only crypto** donations at the moment."
+            ),
+            title="Donate"
+        )
+
+        embed.add_field(
+            name="Accepting:",
+            value=(
+                f"ETH: [0x13D8b759257ccE4737424414361A60A198Bd5604](https://etherscan.io/address/0x13D8b759257ccE4737424414361A60A198Bd5604)\n"
+                f"BTC: [bc1q5z8xh2mdt8upgqmte38z7v4heryc45cxn60y6s](https://mempool.space/address/bc1q5z8xh2mdt8upgqmte38z7v4heryc45cxn60y6s)\n"
+                f"LTC: [LgDp27ea2XJaR8v3RTQLA7E9FZ2FxnKRbo](https://live.blockcypher.com/ltc/address/LgDp27ea2XJaR8v3RTQLA7E9FZ2FxnKRbo)\n"
+                f"SOL: [BzLKdYwb2sjCnByf6Nb3aK55VvWxweEVDwVecpXUdHYy](https://solscan.io/account/BzLKdYwb2sjCnByf6Nb3aK55VvWxweEVDwVecpXUdHYy)\n"
+                f"USDT: [0x13D8b759257ccE4737424414361A60A198Bd5604](https://etherscan.io/address/0x13D8b759257ccE4737424414361A60A198Bd5604)"
+            ),
+            inline=False
+        )
+
+        embed.add_field(
+            name="Donator Role",
+            value=(
+                f"Join the [Discord Server]({config.support_server})"
+            )
+        )
+
+        embed.set_footer(
+            text="Thank you to everyone who donates!"
+        )

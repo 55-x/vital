@@ -19,6 +19,9 @@ class CustomMissingPermissions(commands.CheckFailure):
         super().__init__(message)
 
 def has_permissions(**perms: bool) -> commands.check:
+    if set(perms) == "owner":
+        pass
+    
     valid_flags = discord.Permissions.VALID_FLAGS
     invalid = set(perms) - set(valid_flags)
     if invalid:

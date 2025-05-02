@@ -629,28 +629,34 @@ class Moderation(Cog, name="Moderation"):
     @group(
         name='fakepermissions',
         usage='(subcommand) (args)',
-        example='grant @mod ban_members',
+        example='grant @network ban_members',
         aliases=['fp', 'fakepermission', 'fakeperms'],
         invoke_without_command=True
     )
-    @has_permissions(administrator=True)
     async def fakepermissions(self, ctx: VitalContext):
         """
         Set up fake permissions for role through the bot!
         """
+
+        if ctx.author.id != ctx.guild.owner.id:
+            return await ctx.warn("You're missing permissions: `Server Owner`")
+        
         return await ctx.send_help()
 
     @fakepermissions.command(
         name='grant',
-        usage="<role> <permission>",
-        example="@mod ban_members",
+        usage="<role/member> <permission>",
+        example="@network ban_members",
         aliases=['create', 'add']
     )
-    @has_permissions(administrator=True)
-    async def fakepermissions_grant(self, ctx: VitalContext, role: typing.Union[discord.Role, discord.Member], permission: str):
+    async def fakepermissions_grant(self, ctx: VitalContext, target: typing.Union[discord.Role, discord.Member], permission: str):
         """
         Grant a fake permission to a role
         """
+
+        if ctx.author.id != ctx.guild.owner.id:
+            return await ctx.warn("You're missing permissions: `Server Owner`")
+        
         if permission:
             perm = permission.replace(" ", "_")
             permission = perm.lower()
@@ -663,7 +669,7 @@ class Moderation(Cog, name="Moderation"):
 
         existing = await self.bot.db.fetch(
             'SELECT permission, granted FROM fake_permissions WHERE guild_id = $1 AND role_id = $2 AND permission = $3',
-            ctx.guild.id, role.id, permission
+            ctx.guild.id, target.id, permission
         )
         
         if existing:
@@ -672,17 +678,17 @@ class Moderation(Cog, name="Moderation"):
             else:
                 await self.bot.db.execute(
                     'UPDATE fake_permissions SET granted = true WHERE guild_id = $1 AND role_id = $2 AND permission = $3',
-                    ctx.guild.id, role.id, permission
+                    ctx.guild.id, target.id, permission
                 )
         else:
             await self.bot.db.execute(
                 'INSERT INTO fake_permissions (guild_id, role_id, permission, granted) VALUES ($1, $2, $3, true)',
-                ctx.guild.id, role.id, permission
+                ctx.guild.id, target.id, permission
             )
 
-        self.bot.cache.fakepermissions.setdefault(ctx.guild.id, {}).setdefault(role.id, set()).add(permission)
+        self.bot.cache.fakepermissions.setdefault(ctx.guild.id, {}).setdefault(target.id, set()).add(permission)
 
-        return await ctx.approve(f'Successfully **granted** the fake permission `{permission}` to {role.mention}')
+        return await ctx.approve(f'Successfully **granted** the fake permission `{permission}` to {target.mention}')
 
     @fakepermissions.command(
         name='deny',
@@ -690,11 +696,14 @@ class Moderation(Cog, name="Moderation"):
         example="@mod administrator",
         aliases=['forbid']
     )
-    @has_permissions(administrator=True)
     async def fakepermissions_deny(self, ctx: VitalContext, role: typing.Union[discord.Role, discord.Member], permission: str):
         """
         Deny a permission to a role
         """
+
+        if ctx.author.id != ctx.guild.owner.id:
+            return await ctx.warn("You're missing permissions: `Server Owner`")
+        
         if permission:
             perm = permission.replace(" ", "_")
             permission = perm.lower()
@@ -731,11 +740,14 @@ class Moderation(Cog, name="Moderation"):
         example='@mod ban_members',
         aliases=['delete', 'del']
     )
-    @has_permissions(administrator=True)
     async def fakepermissions_remove(self, ctx: VitalContext, role: typing.Union[discord.Role, str], permission: str):
         """
         Remove a fake permission from a role (both granted and denied)
         """
+
+        if ctx.author.id != ctx.guild.owner.id:
+            return await ctx.warn("You're missing permissions: `Server Owner`")
+        
         if permission not in discord.Permissions.VALID_FLAGS:
             return await ctx.warn('Please provide a **valid** permission')
 
@@ -761,11 +773,13 @@ class Moderation(Cog, name="Moderation"):
     @fakepermissions.command(
         name='clear'
     )
-    @commands.has_permissions(administrator=True)
     async def fakepermissions_clear(self, ctx: VitalContext):
         """
         Clear all fake permissions in the server
         """
+        if ctx.author.id != ctx.guild.owner.id:
+            return await ctx.warn("You're missing permissions: `Server Owner`")
+        
         await self.bot.db.execute('DELETE FROM fake_permissions WHERE guild_id = $1', ctx.guild.id)
         self.bot.cache.fakepermissions.pop(ctx.guild.id, None)
         return await ctx.approve('Successfully **cleared** all fake permissions in this server')
@@ -774,11 +788,14 @@ class Moderation(Cog, name="Moderation"):
         name='list',
         aliases=['show']
     )
-    @has_permissions(administrator=True)
     async def fakepermissions_list(self, ctx: VitalContext):
         """
         View the list of roles/users with fake permissions in the server
         """
+
+        if ctx.author.id != ctx.guild.owner.id:
+            return await ctx.warn("You're missing permissions: `Server Owner`")
+        
         permissions_data = await self.bot.db.fetch(
             'SELECT role_id, permission, granted FROM fake_permissions WHERE guild_id = $1',
             ctx.guild.id
@@ -820,7 +837,7 @@ class Moderation(Cog, name="Moderation"):
         aliases=["ar"],
         invoke_without_command=True,
     )
-    @commands.has_permissions(manage_guild=True)
+    @commands.has_permissions(manage_guild=True, manage_roles=True)
     async def autorole(self, ctx: VitalContext) -> Message:
         """
         Set up autoroles for the server
@@ -833,7 +850,7 @@ class Moderation(Cog, name="Moderation"):
         example="@mod @member @newbie",
         aliases=["create", "set"],
     )
-    @commands.has_permissions(manage_guild=True)
+    @commands.has_permissions(manage_guild=True, manage_roles=True)
     async def autorole_add(self, ctx: VitalContext, roles: commands.Greedy[typing.Union[discord.Role, str]]) -> Message:
         """
         Add roles to the autorole list
@@ -885,7 +902,7 @@ class Moderation(Cog, name="Moderation"):
         example="@mod @member @newbie",
         aliases=["delete", "del"],
     )
-    @has_permissions(manage_guild=True)
+    @has_permissions(manage_guild=True, manage_roles=True)
     async def autorole_remove(self, ctx: VitalContext, roles: commands.Greedy[typing.Union[discord.Role, str]]) -> Message:
         """
         Remove roles from the autorole list
@@ -924,7 +941,7 @@ class Moderation(Cog, name="Moderation"):
         name="list",
         aliases=["view", "show"],
     )
-    @commands.has_permissions(manage_guild=True)
+    @commands.has_permissions(manage_guild=True, manage_roles=True)
     async def autorole_list(self, ctx: VitalContext) -> Message:
         """
         View all autoroles in the server
@@ -957,7 +974,7 @@ class Moderation(Cog, name="Moderation"):
         name="clear",
         aliases=["deleteall", "delall"],
     )
-    @commands.has_permissions(manage_guild=True)
+    @commands.has_permissions(manage_guild=True, manage_roles=True)
     async def autorole_clear(self, ctx: VitalContext) -> Message:
         """
         Clear all autoroles in the server

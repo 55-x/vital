@@ -5,7 +5,7 @@ import datetime
 from discord import AuditLogEntry, Embed, Message
 from discord.ext.commands import Cog, CommandError, group, BotMissingPermissions
 from discord.ext.tasks import loop
-from pydantic import BaseModel, Field, field_validator, ValidationInfo
+from .model import Configuration
 from library import config
 from library.vital import VitalSuper
 from library.utilities.convertors import Member, User, Status
@@ -13,65 +13,6 @@ from library.utilities.context import VitalContext
 from library.tools.ratelimit import ratelimiter
 from library.tools.variables import dangerous_permissions
 from library.flags.antinuke import Parameters
-
-class Module(BaseModel):
-    status: bool = False
-    punishment: Optional[str] = Field(default="ban")
-    threshold: Optional[int] = Field(default=3)
-    command: Optional[bool] = Field(default=False)
-
-    @field_validator('punishment')
-    @classmethod
-    def validate_punishment(cls, v: Optional[str], info: ValidationInfo) -> Optional[str]:
-        if info.data.get('status') and v is None:
-            raise ValueError("Punishment is required when module is enabled")
-        return v
-
-class PermissionModule(BaseModel):
-    type: str
-    permission: str
-    punishment: str
-
-class Configuration(BaseModel):
-    guild_id: int
-    botadd: Module = Field(default_factory=Module)
-    webhook: Module = Field(default_factory=Module)
-    emoji: Module = Field(default_factory=Module)
-    ban: Module = Field(default_factory=Module)
-    kick: Module = Field(default_factory=Module)
-    channel: Module = Field(default_factory=Module)
-    role: Module = Field(default_factory=Module)
-    permissions: List[PermissionModule] = Field(default_factory=list)
-    whitelist: List[int] = Field(default_factory=list)
-    admins: List[int] = Field(default_factory=list)
-
-
-    @staticmethod
-    def convert_row_to_dict(row: Dict) -> Dict:
-        result = {}
-        for key, value in row.items():
-            if key == 'permissions':
-                if isinstance(value, str):
-                    try:
-                        parsed = json.loads(value)
-                        if isinstance(parsed, dict):
-                            result[key] = [parsed]
-                        else:
-                            result[key] = parsed if isinstance(parsed, list) else []
-                    except json.JSONDecodeError:
-                        result[key] = []
-                elif isinstance(value, dict):
-                    result[key] = [value]
-                else:
-                    result[key] = value if isinstance(value, list) else []
-            elif isinstance(value, str):
-                try:
-                    result[key] = json.loads(value)
-                except json.JSONDecodeError:
-                    result[key] = value
-            else:
-                result[key] = value
-        return result
     
 async def strip_dangerous_roles(member: discord.Member, reason):
     """
@@ -123,10 +64,21 @@ async def strip_dangerous_roles(member: discord.Member, reason):
     
     return removed_roles, kept_roles
 
+
+PUNISHMENTS = [
+    "kick",
+    "ban",
+    "stripstaff",
+    "timeout"
+]
+
+import logging
+
 class Antinuke(Cog, name="Antinuke"):
     def __init__(self, bot: VitalSuper) -> None:
         self.bot: VitalSuper = bot
         self.config: Dict[int, Configuration] = dict()
+        self.logger = logging
 
     async def cog_load(self) -> None:
         self.revalidate_config.start()
@@ -170,44 +122,6 @@ class Antinuke(Cog, name="Antinuke"):
         if not flags:
             return {}
         return {k: v for k, v in [part.split('=') for part in flags.split() if '=' in part]}
-
-    async def _handle_module_command(self, ctx: VitalContext, module_name: str, status: Status, flags: str = None) -> Message:
-        flags_dict = self._parse_flags(flags)
-        punishment = flags_dict.get("do")
-        threshold = int(flags_dict.get("threshold", 3)) if status else None
-        command = flags_dict.get("command", "off").lower() == "on" if status else None
-
-        if status and not punishment:
-            return await ctx.warn(f"You must specify a punishment with `--do` when enabling {module_name}")
-
-        data = {
-            "status": bool(status),
-            "punishment": punishment,
-            "threshold": threshold,
-            "command": command
-        }
-
-        await self.bot.db.execute(
-            f"""
-            INSERT INTO antinuke (guild_id, {module_name})
-            VALUES ($1, $2)
-            ON CONFLICT (guild_id) DO UPDATE SET
-                {module_name} = EXCLUDED.{module_name};
-            """,
-            ctx.guild.id,
-            json.dumps({k: v for k, v in data.items() if v is not None})
-        )
-
-        if status:
-            msg = f"Enabled **{module_name}** protection"
-            if punishment:
-                msg += f" with punishment: **{punishment}**"
-            if threshold:
-                msg += f" and threshold: **{threshold}**"
-            if command is not None:
-                msg += f" (command detection: {'on' if command else 'off'})"
-            return await ctx.approve(msg)
-        return await ctx.approve(f"Disabled **{module_name}** protection")
     
     @antinuke.command(
         name="config",
@@ -267,7 +181,7 @@ class Antinuke(Cog, name="Antinuke"):
                 status = config.Emote.approve if module and module.status else config.Emote.deny
                 name = field.capitalize()
                 
-                if module and module.status:
+                if module:
                     if name.lower() == "botadd":
                         name = "Bot Joins"
                     if name.lower() == "webhook":
@@ -283,8 +197,7 @@ class Antinuke(Cog, name="Antinuke"):
                     if name.lower() == "role":
                         name = "Role Deletion"
 
-                    name = f"**{name}**: {status}"
-                
+                name = f"**{name}**: {status}"
                 module_status.append(f"{name}")
 
             embed.add_field(
@@ -318,7 +231,7 @@ class Antinuke(Cog, name="Antinuke"):
                     f"**Super Admins**: {admin_users + admin_bots}\n"
                     f"**Whitelisted Bots**: {whitelisted_bots}\n"
                     f"**Whitelisted Members**: {whitelisted_users}\n"
-                    f"**Enabled Modules**: {enabled}/8\n"
+                    f"**Enabled Modules**: {enabled}/7\n"
                     f"**Watch Permission Grant**: {grant_count}/12\n"
                     f"**Watch Permission Remove**: {remove_count}/12\n"
                 ),
@@ -327,7 +240,7 @@ class Antinuke(Cog, name="Antinuke"):
 
             if configuration.permissions:
                 embed.add_field(
-                    name=f"🔐 Currently Monitoring",
+                    name=f"Currently Monitoring",
                     value="\n".join(perm_status) or "None",
                     inline=False
                 )
@@ -335,7 +248,7 @@ class Antinuke(Cog, name="Antinuke"):
             return await ctx.send(embed=embed)
 
         except Exception as e:
-            self.bot.logger.error(f"Error loading antinuke config: {e}")
+            self.logger.error(f"Error loading antinuke config: {e}")
             return await ctx.warn(
                 "Failed to load configuration. "
                 "This has been logged and will be investigated."
@@ -358,7 +271,7 @@ class Antinuke(Cog, name="Antinuke"):
         Prevent unauthorized bot additions
         """
         flags_dict = self._parse_flags(flags) if flags else {}
-        punishment = flags_dict.get("do", "ban" if status else None)
+        punishment = flags_dict.get("do", "ban" or "stripstaff" or "kick" or "timeout" if status else None)
 
         data = {
             "status": bool(status),
@@ -484,7 +397,7 @@ class Antinuke(Cog, name="Antinuke"):
         Prevent mass webhook creation
         """
         flags_dict = self._parse_flags(flags) if flags else {}
-        punishment = flags_dict.get("do", "ban" if status else None)
+        punishment = flags_dict.get("do", "ban" or "stripstaff" or "kick" or "timeout" if status else None)
         threshold = int(flags_dict.get("threshold", 3)) if status else None
 
         if status and not punishment:
@@ -622,7 +535,7 @@ class Antinuke(Cog, name="Antinuke"):
         Prevent mass emoji deletion
         """
         flags_dict = self._parse_flags(flags) if flags else {}
-        punishment = flags_dict.get("do", "ban" if status else None)
+        punishment = flags_dict.get("do", "ban" or "stripstaff" or "kick" or "timeout" if status else None)
         threshold = int(flags_dict.get("threshold", 3)) if status else None
 
         if status and not punishment:
@@ -763,7 +676,7 @@ class Antinuke(Cog, name="Antinuke"):
         Prevent mass member banning
         """
         flags_dict = self._parse_flags(flags) if flags else {}
-        punishment = flags_dict.get("do", "ban" if status else None)
+        punishment = flags_dict.get("do", "ban" or "stripstaff" or "kick" or "timeout" if status else None)
         threshold = int(flags_dict.get("threshold", 5)) if status else None
         command = flags_dict.get("command", "off").lower() == "on" if status else None
 
@@ -909,7 +822,7 @@ class Antinuke(Cog, name="Antinuke"):
         Prevent mass member kicking
         """
         flags_dict = self._parse_flags(flags) if flags else {}
-        punishment = flags_dict.get("do", "ban" if status else None)
+        punishment = flags_dict.get("do", "ban" or "stripstaff" or "kick" or "timeout" if status else None)
         threshold = int(flags_dict.get("threshold", 5)) if status else None
         command = flags_dict.get("command", "off").lower() == "on" if status else None
         
@@ -1011,7 +924,7 @@ class Antinuke(Cog, name="Antinuke"):
         Prevent mass channel creation/deletion
         """
         flags_dict = self._parse_flags(flags) if flags else {}
-        punishment = flags_dict.get("do", "ban" if status else None)
+        punishment = flags_dict.get("do", "ban" or "stripstaff" or "kick" or "timeout" if status else None)
         threshold = int(flags_dict.get("threshold", 3)) if status else None
 
         if status and not punishment:
@@ -1113,7 +1026,7 @@ class Antinuke(Cog, name="Antinuke"):
         Prevent mass role deletions
         """
         flags_dict = self._parse_flags(flags) if flags else {}
-        punishment = flags_dict.get("do", "ban" if status else None)
+        punishment = flags_dict.get("do", "ban" or "stripstaff" or "kick" or "timeout" if status else None)
         threshold = int(flags_dict.get("threshold", 3)) if status else None
         command = flags_dict.get("command", "off").lower() == "on" if status else None
 
@@ -1156,6 +1069,12 @@ class Antinuke(Cog, name="Antinuke"):
         
         if not config or not config.role.status:
             return
+        
+        if role.is_bot_managed: # Clears bugs
+            return
+        
+        if role.is_default: # Clears bugs.
+            return
 
         async for entry in guild.audit_logs(
             limit=1,
@@ -1192,28 +1111,56 @@ class Antinuke(Cog, name="Antinuke"):
 
     @antinuke.command(
         name="permissions",
-        usage="(grant|remove) <permission> --do <punishment>",
+        usage="(grant|remove|reset) <permission> --do <punishment>",
         example="grant administrator --do ban",
         aliases=["perms"]
     )
     async def antinuke_permissions(
         self,
         ctx: VitalContext,
-        action: Literal["grant", "remove"],
-        permission: str,
+        action: Literal["grant", "remove", "reset"],
+        permission: str = None,
         *,
         flags: str = None
     ) -> Message:
         """
         Monitor dangerous permission changes
         """
+        if action == "reset":
+            await self.bot.db.execute(
+                """
+                UPDATE antinuke 
+                SET permissions = '[]'::jsonb 
+                WHERE guild_id = $1
+                """,
+                ctx.guild.id
+            )
+            
+            if ctx.guild.id in self.config:
+                self.config[ctx.guild.id].permissions = []
+                
+            return await ctx.approve("Reset all permission monitoring settings")
 
-        flags_dict = self._parse_flags(flags) if flags else {}
+        if not permission:
+            return await ctx.send_help()
+
+        # Parse flags and set default punishment
+        flags_dict = {}
+        if flags:
+            try:
+                # Split flags by spaces and process them
+                flag_parts = flags.split()
+                for i in range(0, len(flag_parts), 2):
+                    if i + 1 < len(flag_parts):
+                        key = flag_parts[i].strip('--')
+                        value = flag_parts[i + 1]
+                        flags_dict[key] = value
+            except Exception:
+                pass
+
+        # Get punishment from flags or default to "ban"
         punishment = flags_dict.get("do", "ban")
 
-        if not action:
-            return await ctx.send_help()
-        
         permission = permission.lower()
         if permission not in dangerous_permissions:
             return await ctx.warn(
@@ -1238,11 +1185,16 @@ class Antinuke(Cog, name="Antinuke"):
             except (json.JSONDecodeError, TypeError):
                 current_perms = []
 
+        # Remove any existing rules for this permission and action
         current_perms = [
             p for p in current_perms
             if not (p.get("type") == action and p.get("permission") == permission)
         ]
 
+        if punishment not in PUNISHMENTS:
+            return await ctx.warn(f"Please pick a valid punishment: {', '.join(PUNISHMENTS)}")
+
+        # Add the new rule
         new_rule = {
             "type": action,
             "permission": permission,
@@ -1534,7 +1486,7 @@ class Antinuke(Cog, name="Antinuke"):
         Enable all antinuke protections at once
         """
         flags_dict = self._parse_flags(flags) if flags else {}
-        punishment = flags_dict.get("do", "ban")
+        punishment = flags_dict.get("do", "ban" or "stripstaff" or "kick" or "timeout")
         threshold = int(flags_dict.get("threshold", 3))
 
         modules_config = {
