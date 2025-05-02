@@ -187,7 +187,7 @@ class Antinuke(Cog, name="Antinuke"):
                     if name.lower() == "webhook":
                         name = "Webhook Creation"
                     if name.lower() == "emoji":
-                        name = "Emoji Deletion"
+                        name = "Emoji Creation/Deletion"
                     if name.lower() == "ban":
                         name = "Mass Member Ban"
                     if name.lower() == "kick":
@@ -195,7 +195,7 @@ class Antinuke(Cog, name="Antinuke"):
                     if name.lower() == "channel":
                         name = "Channel Creation/Deletion"
                     if name.lower() == "role":
-                        name = "Role Deletion"
+                        name = "Role Creation/Deletion"
 
                 name = f"**{name}**: {status}"
                 module_status.append(f"{name}")
