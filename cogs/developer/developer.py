@@ -116,7 +116,13 @@ class Developer(Cog, name="Developer"):
             else:
                 commit_message = f"Git commit failed (exit code {commit_process.returncode}):\nStdout:\n```{commit_stdout_decoded}```\nStderr:\n```{commit_stderr_decoded}```"
 
-            await ctx.send(commit_message)
+            # Split the message if it's too long
+            if len(commit_message) > 2000:
+                parts = [commit_message[i:i + 2000] for i in range(0, len(commit_message), 2000)]
+                for part in parts:
+                    await ctx.send(part)  # Send each part as a separate message
+            else:
+                await ctx.send(commit_message)
 
         except FileNotFoundError:
             await ctx.send("Error: 'git' command not found.  Make sure Git is installed and in your PATH.")
