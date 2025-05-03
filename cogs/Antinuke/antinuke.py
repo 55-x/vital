@@ -3,7 +3,7 @@ import json
 import discord
 import datetime
 from discord import AuditLogEntry, Embed, Message
-from discord.ext.commands import Cog, CommandError, group, BotMissingPermissions, CheckFailure, MissingPermissions
+from discord.ext.commands import Cog, CommandError, group, BotMissingPermissions, CheckFailure, Flag, Range, FlagConverter
 from discord.ext.tasks import loop
 from .model import Configuration
 from library import config
@@ -12,7 +12,23 @@ from library.utilities.convertors import Member, User, Status
 from library.utilities.context import VitalContext
 from library.tools.ratelimit import ratelimiter
 from library.tools.variables import dangerous_permissions
-from library.flags.antinuke import Parameters
+
+
+class VitalFlags(
+    FlagConverter,
+    case_insensitive=True,
+    prefix="--",
+    delimiter=" ",
+):
+    pass
+
+class Parameters:
+    punishment: Literal["ban", "kick", "stripstaff", "timeout"] = Flag(
+        aliases=["action", "do"],
+        default="ban",
+    )
+    threshold: Range[int, 1, 6] = 3
+    command: Status = False
     
 async def strip_dangerous_roles(member: discord.Member, reason):
     """

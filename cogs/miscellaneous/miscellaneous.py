@@ -10,6 +10,7 @@ Full license: https://www.eclipse.org/legal/epl-2.0/
 import discord
 import re
 import asyncio
+import io
 import random
 
 from discord.ext import commands, tasks
@@ -19,6 +20,7 @@ from time import time, monotonic
 from discord.utils import format_dt, utcnow
 import datetime
 from datetime import timezone
+from typing import Union
 
 
 
@@ -717,6 +719,134 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
 
     @group(
+        name='sticker',
+        usage="<subcommand> (args)",
+        example="steal <attachment/sticker>",
+        invoke_without_command=True
+    )
+    @cooldown(1, 2.5, BucketType.user)
+    async def sticker(self, ctx: VitalContext):
+        """
+        Manage stickers in your server.
+        """
+
+        await ctx.send_help()
+
+
+    @sticker.command(
+        name="add",
+        usage="<attachment>",
+        aliases=["create", "steal", "clone"]
+    )
+    async def sticker_add(self, ctx: commands.Context):
+        """
+        Add a sticker to the server.
+        """
+
+        if ctx.guild.sticker_limit:
+            return await ctx.warn("This server has reached the limit for adding stickers.")
+
+        if ctx.guild.vanity_url_code:
+            vanity = f" - {ctx.guild.vanity_url_code}"
+        else:
+            vanity = " - vital"
+
+        if ctx.message.attachments:
+            attachment = ctx.message.attachments[0]  # Take the first attachment
+            filename = attachment.filename
+            if "/" in filename:
+                filename = filename.split("/")[0]  # Strip everything after the first /
+
+            try:
+                await ctx.guild.create_sticker(
+                    file=discord.File(fp=await attachment.read(), filename=filename),
+                    name=f"{filename} {vanity}",
+                    emoji="🆕",
+                    reason=f"Vital Sticker: Added {filename} by {ctx.author.name} ({ctx.author.id})",
+                    description=f"Sticker added to {ctx.guild.name}"  #Added description.
+                )
+                await ctx.approve(f"Added **{filename}** to {ctx.guild.name}")
+            except discord.errors.HTTPException as e:
+                await ctx.send(f"Error creating sticker: {e}")
+        else:
+            # Fetch the last sticker in the channel
+            async for message in ctx.channel.history(limit=50):  # Iterate asynchronously
+                if message.stickers:
+                    sticker_url = message.stickers[0].url
+                    sticker_name = message.stickers[0].name
+
+                    if "/" in sticker_name:
+                        sticker_name = sticker_name.split("/")[0] #Strip vanity
+
+                    try:
+                        # Download the sticker content
+                        async with self.bot.session.get(sticker_url) as resp:
+                            if resp.status != 200:
+                                return await ctx.send(f"Could not download sticker: {resp.status}")
+                            image_bytes = await resp.read()
+
+                        # Create the sticker (using in-memory bytes)
+                        await ctx.guild.create_sticker(
+                            file=discord.File(io.BytesIO(image_bytes), filename=f"{sticker_name}.png"),  # Assuming PNG, adjust if needed
+                            name=f"{sticker_name} {vanity}",
+                            emoji="🆕",
+                            reason=f"Vital Sticker: Added {sticker_name} by {ctx.author.name} ({ctx.author.id}) from last sticker",
+                            description=f"Sticker added to {ctx.guild.name} - from last sticker."
+                        )
+                        await ctx.approve(f"Added last sticker **{sticker_name}** to {ctx.guild.name}")
+                        return  # Exit after adding the sticker
+
+                    except discord.errors.HTTPException as e:
+                        await ctx.send(f"Error creating sticker: {e}")
+                        return # exit since error creating sticker
+                    except Exception as e:
+                        await ctx.send(f"An error occurred: {e}")  # Catch other potential errors.
+                        return # exit since error creating sticker
+
+            await ctx.send("No attachments found and no recent stickers in this channel.")
+        return
+    
+    @sticker.command("stripvanity")
+    @has_permissions(manage_guild=True)
+    async def sticker_stripvanity(self, ctx: VitalContext):
+        """
+        Strip current server stickers and add you own vanity to it.
+        """
+
+        if ctx.guild.vanity_url_code:
+            vanity = f" - /{ctx.guild.vanity_url_code}"
+        else:
+            vanity = " - vital"
+
+        stickers = await ctx.guild.fetch_stickers()  # Get ALL stickers.
+
+        fixed_count = 0
+        failed_count = 0
+
+        for sticker in stickers:
+            if "/" in sticker.name:
+                original_name = sticker.name
+                new_name = sticker.name.split("/")[0] + vanity
+                try:
+                    await sticker.edit(name=new_name, reason="Fixing sticker name to remove / and add vanity URL.")
+                    fixed_count += 1
+                    print(f"Fixed sticker: {original_name} -> {new_name}")
+                except discord.errors.HTTPException as e:
+                    failed_count += 1
+                    print(f"Failed to fix sticker: {original_name} - {e}")
+
+        if failed_count == 0:
+            check = ""
+        else:
+            check = f"Failed to fix {failed_count} stickers."
+
+        if fixed_count == 0:
+            return await ctx.warn("All stickers are already fixed.")
+
+        await ctx.approve(f"Fixed {fixed_count} stickers.\n{check}")
+
+
+    @group(
         name='emoji',
         usage="<subcommand> (emoji)",
         example="steal <emoji> | emoji <emoji>",
@@ -724,13 +854,15 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         invoke_without_command=True
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def emoji(self, ctx: VitalContext, emoji: discord.PartialEmoji | discord.Emoji | str):
+    async def emoji(self, ctx: VitalContext, emoji: Union[discord.PartialEmoji | discord.Emoji | str]):
         """
         Enlarge an emoji.
         """
 
         if isinstance(emoji, (discord.PartialEmoji, discord.Emoji)):
             url = emoji.url
+            if not url:
+                return await ctx.send_help()
         elif isinstance(emoji, str):
             codepoints = '-'.join(f"{ord(char):x}" for char in emoji)
             url = f"https://cdn.jsdelivr.net/gh/twitter/twemoji@latest/assets/72x72/{codepoints}.png"
@@ -746,17 +878,14 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         name='steal',
         usage="<emoji> (name)",
         example="<emoji> hi",
-        aliases=['add']
+        aliases=['add', "create", "clone"]
     )
     @cooldown(1, 10, BucketType.guild)
     @has_permissions(manage_emojis_and_stickers=True)
-    async def emoji_steal(self, ctx: VitalContext, emoji: discord.PartialEmoji, name: str = None):
+    async def emoji_steal(self, ctx: VitalContext, emoji: discord.PartialEmoji | discord.Emoji, name: str = None):
         """
         Steal (copy) an emoji from another server into this one.
         """
-
-        if not name:
-            return await ctx.send_help()
 
         if not ctx.guild.me.guild_permissions.manage_emojis_and_stickers:
             return await ctx.warn("I need the **Manage Emojis and Stickers** permission to do this!")

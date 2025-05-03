@@ -10,12 +10,19 @@ Full license: https://www.eclipse.org/legal/epl-2.0/
 alpha: str = "MTM2NzI2MTgzOTQ3NzU3MTc5NA.GiFIQ7.M8s3GPijASR1IMvj_A9pufgwTnMo9b-J3Img3Q"
 token: str = "MTM2NTMzOTU1MzM5MjYyMzY1OA.GWc3LO.bbNdAWuTruB7KTdjamQBn3Cs9pbBaOhiBaE3XE"
 owner_ids = [110267825616084992] # network's id
-admin_ids = [315600386230714368, 286229269779185666]
+admin_ids = [
+    315600386230714368, # Ian
+    286229269779185666, # Dar - Old account
+    1365002561937084588, # Dar - New account
+    1366284137652027432, # Gio
+    1367866498676428800, # Suge
+    1336311564185108511, # Suge other account
+    ]
 shard_count = 1
 
 prefix: str = "," # Default Prefix
 support_server: str = "https://discord.gg/Tyfck9kG83"
-support_server_id: int = 1365492631974707210
+support_server_id: int = 1367177146845630618
 vital_id: int = 1365339553392623658
 
 annoying_users: list = [

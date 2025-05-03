@@ -15,13 +15,21 @@ def badges(self) -> list[str]:
 
     if isinstance(self, User):
         if self.id == 110267825616084992:
-            badges.append("<a:staff:1366425156855009330>")
+            badges.append("<a:KBBQ_10cry:1366426340265431121>")
+        if self.id == 1366284137652027432:
+            badges.append("<:a_bosskey:1366425164127932526>")
+        if self.id == 1297706747150209075:
+            badges.append("<a:ace:1368216205705609338>")
         if self.banner:
             badges.append(config.Emote.Badges.nitro)
             badges.append(config.Emote.Badges.boost)
     elif isinstance(self, Member):
         if self.id == 110267825616084992:
-            badges.append("<a:staff:1366425156855009330>")
+            badges.append("<a:KBBQ_10cry:1366426340265431121>")
+        if self.id == 1366284137652027432:
+            badges.append("<:a_bosskey:1366425164127932526>")
+        if self.id == 1297706747150209075:
+            badges.append("<a:ace:1368216205705609338>")
         if self.premium_since:
             badges.append(config.Emote.Badges.nitro)
             badges.append(config.Emote.Badges.boost)

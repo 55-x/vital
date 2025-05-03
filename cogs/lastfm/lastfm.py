@@ -16,7 +16,7 @@ from functools import lru_cache
 
 from discord.ext import commands
 from discord import Embed, Message, Member, ButtonStyle, Interaction
-from discord.ext.commands import Cog, command, group, has_permissions, Greedy, cooldown, BucketType
+from discord.ext.commands import Cog, command, group, has_permissions, Greedy, cooldown, BucketType, CheckFailure
 from discord.utils import format_dt
 from discord.ui import Button, View
 from typing import Union, Optional
@@ -87,7 +87,16 @@ class LastFM(Cog, name="LastFM"):
 
         if include_track:
             np_track = user.get_now_playing()
-            if np_track:
+            if not np_track:
+                #return CheckFailure(f"**{user.name}** isn't playing anything.") #Original problematic line
+                result["nowplaying"] = None # Handle the case where user is not playing anything.  Modify according to what your `get_lastfm_user` function expects.
+                result["nowplaying_url"] = None
+                result["nowplaying_artist"] = None
+                result["nowplaying_artist_url"] = None
+                result["nowplaying_album"] = None
+                result["nowplaying_cover"] = None
+                result["playcount"] = None
+            else:
                 result.update({
                     "nowplaying": np_track.get_name(),
                     "nowplaying_url": np_track.get_url(),
@@ -115,7 +124,7 @@ class LastFM(Cog, name="LastFM"):
             user.id,
         )
         if not username:
-            return f"**{user.name}** isn't connected to Last.fm!"
+            raise CheckFailure(f"**{user.name}** isn't connected to Last.fm!")
 
         try:
             data = await asyncio.to_thread(
@@ -129,7 +138,7 @@ class LastFM(Cog, name="LastFM"):
 
         if all_data:
             return data
-            
+
         if not data.get("nowplaying"):
             return None
 
@@ -301,6 +310,13 @@ class LastFM(Cog, name="LastFM"):
             message_type = f"{user.name}'s"
             
         start_time = time.time()
+
+        username = await self.bot.db.fetchval(
+            "SELECT username FROM lastfm WHERE user_id = $1",
+            user.id,
+        )
+        if not username:
+            raise CheckFailure(f"**{user.display_name}** isn't connected to Last.fm!")
         
         message = await ctx.send(
             embed=Embed(
@@ -335,6 +351,9 @@ class LastFM(Cog, name="LastFM"):
         artist_url = x["nowplaying_artist_url"]
         playcount = x["playcount"]
         scrobbles = x["scrobbles"]
+
+        if not track:
+            return await ctx.deny(f"{username} isn't playing anything.")
 
         embed = discord.Embed(
             colour=await ctx.dominant(ctx, image=track_cover)
