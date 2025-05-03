@@ -147,9 +147,6 @@ class VoiceMaster(Cog):
                 print(f"Ratelimited leaderboard update for guild {guild.id}. Retrying in {retry_after:.2f} seconds.")
                 return  # Skip the update if ratelimited
 
-
-
-
             embed = discord.Embed(
                 title="Voice Leaderboard - Top 10",
                 description=description,
@@ -942,7 +939,7 @@ class VoiceMaster(Cog):
 
         return await ctx.warn(
             "Your **voice channel** has been locked",
-            emoji=":lock:",
+            emote=":lock:",
         )
 
     @voicemaster.command(name="unlock")
@@ -959,7 +956,7 @@ class VoiceMaster(Cog):
 
         return await ctx.warn(
             "Your **voice channel** has been unlocked",
-            emoji=":unlock:",
+            emote=":unlock:",
         )
 
     @voicemaster.command(name="ghost", aliases=["hide"])
