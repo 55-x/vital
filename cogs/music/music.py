@@ -584,7 +584,7 @@ class Music(Cog):
         player: VitalPlayer = await self.get_player(ctx)
 
         await player.destroy()
-        message = await ctx.send(f"vital misses you alot!")
+        message = await ctx.send(f"<@1149711798279344188> asked me to remove this message but idgaf haha loser!")
         await ctx.message.add_reaction("👋")
         await asyncio.sleep(2)
         await message.delete()
