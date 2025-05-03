@@ -391,7 +391,7 @@ class VoiceMaster(Cog):
                 ctx.author.voice.channel.id,
             )
         ):
-            raise CommandError("You're not in a **VoiceMaster** channel! also the server hasn't setup voicemaster with vital yet so stop using this command dummy!")
+            raise CommandError("You're not in a **VoiceMaster** channel!")
 
         elif ctx.command.qualified_name == "voicemaster claim":
             if ctx.author.id == owner_id:
