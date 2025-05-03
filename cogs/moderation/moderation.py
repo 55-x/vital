@@ -19,7 +19,7 @@ from typing import Union
 from library.vital import VitalSuper
 from library import config
 from library.utilities.context import VitalContext
-from library.tools import human_timedelta
+from library.tools import human_timedelta, parse_eta
 from library.utilities.convertors.role import Role
 
 class Moderation(Cog, name="Moderation"):
@@ -226,11 +226,11 @@ class Moderation(Cog, name="Moderation"):
                 return await ctx.deny("You can't timeout a member that is pending.")
             
             try:
-                duration = human_timedelta(duration)
+                x = parse_eta(duration)
             except ValueError:
                 return await ctx.deny("Invalid duration.")
 
-            await member.timeout(duration, reason=reason or f"Vital: Timeout by {ctx.author.name} ({ctx.author.id}).")
+            await member.timeout(x, reason=reason or f"Vital: Timeout by {ctx.author.name} ({ctx.author.id}).")
             await ctx.send(embed=Embed(description=f"**{member}** has been timed out for {duration}."))
 
     @command(
