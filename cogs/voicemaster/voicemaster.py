@@ -18,6 +18,7 @@ from discord.ext.commands import (
     cooldown,
     group,
     has_permissions,
+    command
 )
 from discord.utils import format_dt, utcnow
 from discord.ext import commands, tasks
@@ -28,6 +29,7 @@ from library import config
 from library.vital import VitalSuper
 from library.utilities.context import VitalContext
 from typing import List
+from time import monotonic
 
 from .interface import Interface
 
@@ -38,6 +40,7 @@ class VoiceMaster(Cog):
         self.locks: dict[int, asyncio.Lock] = {}
         self.bot.loop.create_task(self.channel_creation_worker())
         self.bot.add_view(Interface(bot))
+        self.moving_members = {}
 
     async def cog_load(self) -> None:
         self.leaderboard_sync.start()
@@ -64,9 +67,8 @@ class VoiceMaster(Cog):
     @tasks.loop(seconds=30)
     async def leaderboard_sync(self):
         """
-        Automatically update the voice leaderboard.
+        Automatically update the voice leaderboard.  Ratelimited to prevent spamming edits.
         """
-
         guilds = await self.bot.db.fetch(
             "SELECT guild_id, leaderboard_channel_id, leaderboard_message_id FROM voicemaster.configuration"
         )
@@ -104,13 +106,14 @@ class VoiceMaster(Cog):
                 for index, row in enumerate(rows, start=1):
                     member = guild.get_member(row["user_id"])
                     if member not in guild.members:
-                        return await self.bot.db.execute(
+                        await self.bot.db.execute( # No need to return, just await
                             """
                             DELETE FROM voicemaster.leaderboard WHERE user_id = $1
                             """,
                             row["user_id"]
                         )
-                        
+                        continue  # Skip to the next member after deleting
+
                     row_id += 1
                     name = member.display_name if member else f"<@{row['user_id']}>"
                     time_str = str(timedelta(seconds=row["total_voice_time"]))
@@ -124,13 +127,28 @@ class VoiceMaster(Cog):
                 
                 description = "\n".join(lines)
 
-            if rows:
-                if retry_after := ratelimiter("Vital Voicemaster:leaderboard", key=member, rate=2, per=5):
-                    try:
-                        return None
-                    except HTTPException:
-                        pass
-                    return
+
+            #Ratelimiter implementation:
+
+            if not rows:
+                bucket = f"voicemaster:leaderboard:no_rows"  # Unique key for no activity case
+            else:
+                bucket = f"voicemaster:leaderboard"  # Guild-specific key for ratelimiting
+            
+            if retry_after := ratelimiter(bucket=bucket, key=guild, rate=2, per=10):
+                try:
+                    await member.move_to(member.voice.channel)
+                except HTTPException:
+                    pass
+                return
+
+
+            if retry_after:
+                print(f"Ratelimited leaderboard update for guild {guild.id}. Retrying in {retry_after:.2f} seconds.")
+                return  # Skip the update if ratelimited
+
+
+
 
             embed = discord.Embed(
                 title="Voice Leaderboard - Top 10",
@@ -356,7 +374,8 @@ class VoiceMaster(Cog):
             "drag all",
             "voicemaster leaderboard",
             "voicemaster leaderboard top10",
-            "voicemaster leaderboard clear"
+            "voicemaster leaderboard clear",
+            "last10moves"
         ):
             return True
 
@@ -372,7 +391,7 @@ class VoiceMaster(Cog):
                 ctx.author.voice.channel.id,
             )
         ):
-            raise CommandError("You're not in a **VoiceMaster** channel!")
+            raise CommandError("You're not in a **VoiceMaster** channel! also the server hasn't setup voicemaster with vital yet so stop using this command dummy!")
 
         elif ctx.command.qualified_name == "voicemaster claim":
             if ctx.author.id == owner_id:
@@ -1044,13 +1063,14 @@ class VoiceMaster(Cog):
         """
         Drag a user(s) from one channel to another
         """
+        
         if not ctx.author.voice or not ctx.author.voice.channel:
-            return await ctx.warn("You need to be in a voice channel to use this command.")
+            return await ctx.warn("You need to be in a **Voice Channel** to use this command.")
 
         target_channel = ctx.author.voice.channel
 
         if not users:
-            return await ctx.warn("No users were mentioned.")
+            return await ctx.send_help()
 
         dragged = []
 
@@ -1073,13 +1093,14 @@ class VoiceMaster(Cog):
         name='all',
         aliases=['a']
     )
-    @commands.has_permissions(move_members=True)
+    @commands.has_permissions(manage_guild=True)
     @cooldown(2, 5, BucketType.guild)
-    async def drag_all(self, ctx: VitalContext, channel: discord.VoiceChannel = None):
+    async def drag_all(self, ctx: VitalContext, channel: discord.VoiceChannel | discord.StageChannel = None):
         """
         Drag all members in the server to your voice channel or to a specified one.
         """
         author = ctx.author
+        guild_id = ctx.guild.id
 
         if not author.voice or not author.voice.channel:
             return await ctx.warn("You're not in a voice channel.")
@@ -1087,19 +1108,85 @@ class VoiceMaster(Cog):
         destination_channel = channel or author.voice.channel
 
         moved = 0
+        failed = 0
+        total_members_to_move = 0
+
+        # Iterate through voice channels and stage channels
         for vc in ctx.guild.voice_channels:
             for member in vc.members:
-                if member.voice and member.voice.channel.id == destination_channel.id:
-                    continue
-                try:
-                    await member.move_to(destination_channel)
-                    moved += 1
-                except discord.Forbidden:
-                    await ctx.warn(f"I don't have permission to move {member.mention}.")
-                except discord.HTTPException:
-                    await ctx.warn(f"Failed to move {member.mention} due to a network error.")
+                if member.voice and member.voice.channel != destination_channel:
+                    total_members_to_move += 1
+        
+        for sc in ctx.guild.stage_channels:
+            for member in sc.members:
+                if member.voice and member.voice.channel != destination_channel:
+                    total_members_to_move += 1
 
-        await ctx.approve(f"Moved {moved} member(s) to {destination_channel.mention}.")
+
+        if total_members_to_move == 0:
+            return await ctx.warn("No members to move.")
+
+        start_time = monotonic()
+        self.moving_members[guild_id] = 0
+
+        try:
+            # Move members from voice channels
+            for vc in ctx.guild.voice_channels:
+                for member in vc.members:
+                    if member.voice and member.voice.channel == destination_channel:
+                        continue
+
+                    try:
+                        await member.move_to(destination_channel, reason=f"Voicemaster: Dragged ALL users to {destination_channel.name} {ctx.author.name} ({ctx.author.id})")
+                        moved += 1
+                        self.moving_members[guild_id] = moved 
+                    except discord.Forbidden:
+                        await ctx.warn(f"I don't have permission to move {member.mention}.")
+                        failed += 1
+                    except discord.HTTPException as e:
+                        await ctx.warn(f"Failed to move {member.mention} due to a network error: {e}")
+                        failed += 1
+                    await asyncio.sleep(0.1)  # Ratelimit (adjust as needed)
+
+            # Move members from stage channels
+            for sc in ctx.guild.stage_channels:
+                for member in sc.members:
+                    if member.voice and member.voice.channel == destination_channel:
+                        continue
+
+                    try:
+                        await member.move_to(destination_channel, reason=f"Voicemaster: Dragged ALL users to {destination_channel.name} {ctx.author.name} ({ctx.author.id})")
+                        moved += 1
+                        self.moving_members[guild_id] = moved 
+                    except discord.Forbidden:
+                        await ctx.warn(f"I don't have permission to move {member.mention}.")
+                        failed += 1
+                    except discord.HTTPException as e:
+                        await ctx.warn(f"Failed to move {member.mention} due to a network error: {e}")
+                        failed += 1
+                    await asyncio.sleep(0.1)  # Ratelimit (adjust as needed)
+        finally:
+            end_time = monotonic()
+            elapsed_time = end_time - start_time
+            moves_per_second = moved / elapsed_time if elapsed_time > 0 else 0
+            remaining_members = total_members_to_move - moved - failed # subtracting failed moved as well
+            estimated_time_remaining = remaining_members / moves_per_second if moves_per_second > 0 else float('inf')
+
+            # Clean up the moving_members entry
+            if guild_id in self.moving_members:
+                del self.moving_members[guild_id]
+
+            if estimated_time_remaining == float('inf'):
+                 eta_string = "Calculating..."
+            elif estimated_time_remaining < 60:
+                eta_string = f"{estimated_time_remaining:.2f} seconds"
+            elif estimated_time_remaining < 3600:
+                eta_string = f"{estimated_time_remaining // 60:.0f} minutes {estimated_time_remaining % 60:.0f} seconds"
+            else:
+                eta_string = f"{estimated_time_remaining // 3600:.0f} hours { (estimated_time_remaining % 3600) // 60:.0f} minutes"
+
+
+            await ctx.approve(f"Moved {moved} member(s) to {destination_channel.mention}.\nFailed to move {failed} member(s).\nEstimated time remaining: {eta_string}")
 
     @drag.command(
         name="private",
@@ -1108,7 +1195,7 @@ class VoiceMaster(Cog):
         aliases=['priv', 'p']
     
     )
-    @commands.has_permissions(move_members=True)
+    @commands.has_permissions(manage_guild=True)
     @cooldown(1, 2.5, BucketType.guild)
     async def drag_private(self, ctx: VitalContext, members: Greedy[discord.Member]):
         author = ctx.author
@@ -1340,3 +1427,69 @@ class VoiceMaster(Cog):
         await ctx.approve(
             f"I have reset the voice chat leaderboard."
         )
+
+    @commands.command(name='last10moves')
+    @commands.has_permissions(view_audit_log=True)
+    async def last_ten_moves(self, ctx):
+        """
+        Shows the last 10 voice channel move audit log entries.
+        Requires the "View Audit Log" permission.
+        """
+        try:
+            entries = []
+            async for entry in ctx.guild.audit_logs(action=discord.AuditLogAction.member_update, limit=50): #Increased to 50 to find 10 moves
+                if entry.target and hasattr(entry.target, "voice") and entry.target.voice is not None: # Only consider entries where the target has a voice attribute (is a member) and is connected to voice
+
+                     #Check if it was a move
+                     old_channel = None
+                     new_channel = None
+
+                     if hasattr(entry.changes, 'before') and hasattr(entry.changes, 'after'):
+                       old_channel = getattr(entry.changes.before, 'channel', None)
+                       new_channel = getattr(entry.changes.after, 'channel', None)
+
+
+                     if old_channel and new_channel and old_channel != new_channel: #Moved to different channel
+
+                        entries.append(entry)
+
+                     if len(entries) >= 10:
+                         break  # Stop once we have 10 valid move events.
+
+            if not entries:
+                await ctx.send("No recent voice channel move events found in the audit log.")
+                return
+
+            embed = discord.Embed(title="Last 10 Voice Channel Moves (Audit Log)", color=discord.Color.blue())
+
+            for entry in entries:
+                target = entry.target #The member being moved
+                user = entry.user # The user that initiated the move
+                time = entry.created_at.strftime("%Y-%m-%d %H:%M:%S UTC")
+
+                old_channel = None
+                new_channel = None
+
+                if hasattr(entry.changes, 'before') and hasattr(entry.changes, 'after'):
+                  old_channel = getattr(entry.changes.before, 'channel', None)
+                  new_channel = getattr(entry.changes.after, 'channel', None)
+
+
+
+
+                embed.add_field(
+                    name=f"Move by: {user.name}#{user.discriminator}",
+                    value=f"Member: {target.name}#{target.discriminator}\n"
+                          f"From: {old_channel.name if old_channel else 'Unknown'}\n"
+                          f"To: {new_channel.name if new_channel else 'Unknown'}\n"
+                          f"Time: {time}",
+                    inline=False
+                )
+
+            await ctx.send(embed=embed)
+
+        except discord.Forbidden:
+            await ctx.send("I do not have permission to view the audit log.  Please ensure I have the 'View Audit Log' permission.")
+        except Exception as e:
+            print(f"An error occurred: {e}")
+            await ctx.send(f"An error occurred while fetching audit log entries: {e}")

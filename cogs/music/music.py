@@ -278,6 +278,7 @@ class Music(Cog):
         Queue a track
         """
 
+
         player: VitalPlayer = await self.get_player(ctx, connect=True)
 
         if not query and ctx.invoked_with in ("queue", "q"):
@@ -392,7 +393,7 @@ class Music(Cog):
         """
         Seek to a specific position of a track.
         """
-
+        
         player: VitalPlayer = await self.get_player(ctx)
 
         if not player.current:

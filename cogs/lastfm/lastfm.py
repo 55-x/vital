@@ -73,13 +73,11 @@ class LastFM(Cog, name="LastFM"):
         ttl is only here to let different calls after X seconds bypass the cache;
         we include it into the key so the cache entry expires naturally.
         """
-        import time
 
         user = self.network.get_user(username)
         if user is None:
             raise ValueError("user not linked")
 
-        # Get user info
         result: typing.Dict[str, typing.Any] = {
             "username": user.name,
             "icon": user.get_image(3),  # Extra Large (Higher Quality)
@@ -87,7 +85,6 @@ class LastFM(Cog, name="LastFM"):
             "scrobbles": user.get_playcount(),
         }
 
-        # Optional second request for NP info
         if include_track:
             np_track = user.get_now_playing()
             if np_track:
@@ -101,18 +98,18 @@ class LastFM(Cog, name="LastFM"):
                     "playcount": np_track.get_userplaycount(),
                 })
 
-        # tiny trick so lru_cache entry auto-expires
         result["_fetched_at"] = int(time.time())
         return result
 
-    async def get_lastfm_user(self,
-                            user: discord.User | discord.Member | None = None,
-                            all_data: bool = False) -> Optional[dict]:
+    async def get_lastfm_user(
+            self,
+            user: discord.User | discord.Member | None = None,
+            all_data: bool = False
+        ) -> Optional[dict]:
 
         if user is None:
             return "Please **provide** a user."
 
-        # grab linked last.fm username from DB
         username = await self.bot.db.fetchval(
             "SELECT username FROM lastfm WHERE user_id = $1",
             user.id,
@@ -120,13 +117,12 @@ class LastFM(Cog, name="LastFM"):
         if not username:
             return f"**{user.name}** isn't connected to Last.fm!"
 
-        # Run blocking stuff in a thread → non-blocking for our event loop
         try:
             data = await asyncio.to_thread(
                 self._cached_lastfm_fetch,
                 username,
-                include_track=not all_data,     # still only 1–2 requests
-                ttl=int(asyncio.get_event_loop().time() // 30),  # 30-s cache
+                include_track=not all_data,
+                ttl=int(asyncio.get_event_loop().time() // 30),
             )
         except ValueError:
             return f"**{user.name}** isn't connected to Last.fm!"
@@ -135,12 +131,9 @@ class LastFM(Cog, name="LastFM"):
             return data
             
         if not data.get("nowplaying"):
-            # User is not scrobbling right now
             return None
 
         return data
-
-
 
     @group(
         name='lastfm',
@@ -160,8 +153,6 @@ class LastFM(Cog, name="LastFM"):
 
         if not user:
             return await ctx.send_help()
-        
-        # Display currently playing.
         
     @lastfm.command(
         name="login",
@@ -220,7 +211,6 @@ class LastFM(Cog, name="LastFM"):
             await ctx.warn("You didn’t authorize in time. Please try `,lastfm login` again.")
             return
 
-        # Store in DB
         await self.bot.db.execute(
             """
             INSERT INTO lastfm (user_id, username, session_key)
@@ -280,8 +270,9 @@ class LastFM(Cog, name="LastFM"):
                 )
             else:
                 await view.message.edit(
-                    content="You can always change your mind later.",
-                    embed=None,
+                    embed=discord.Embed(
+                        description=f"{config.Emote.Music.lastfm} {ctx.author.mention}: Remember to unauthorize [{self.bot.user.name}](https://www.last.fm/settings/applications) here."
+                    ),
                     view=None
                 )
                 await asyncio.sleep(5)

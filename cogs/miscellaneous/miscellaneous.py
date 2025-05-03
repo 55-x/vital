@@ -36,6 +36,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         self.bot: VitalSuper = bot
         self.delete_snipe_task.start()
         self.check_giveaways.start()
+        self.moving_members = {}
         
     def cog_unload(self):
         self.check_giveaways.cancel()
@@ -1121,3 +1122,85 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         )
 
         await ctx.send(embed=embed)
+
+
+    @command(
+        name='dragfrom',
+        aliases=['af']
+    )
+    @commands.has_permissions(manage_guild=True)
+    @cooldown(2, 5, BucketType.guild)
+    async def drag_allfrom(self, ctx: VitalContext, channel: discord.VoiceChannel | discord.StageChannel = None):
+        """
+        Drag all members in the current voice channel to your voice channel or to a specified one.
+        """
+        author = ctx.author
+        guild_id = ctx.guild.id
+
+        if not author.voice or not author.voice.channel:
+            return await ctx.warn("You're not in a voice channel.")
+
+        origin_channel = author.voice.channel  # The channel we're dragging *from*
+        destination_channel = channel or author.voice.channel # The channel we're dragging *to*
+
+        moved = 0
+        failed = 0
+        total_members_to_move = 0
+
+        if not origin_channel:
+            return await ctx.warn("You are not in a voice channel.")
+        
+        # Count members in the origin channel that need to be moved
+        for member in origin_channel.members:
+             if member != author: # Don't move the command invoker! (optional)
+                 total_members_to_move += 1
+
+        if total_members_to_move == 0:
+            return await ctx.warn("No members to move from your current channel.")
+
+        start_time = monotonic()
+        self.moving_members[guild_id] = 0
+
+        try:
+            # Move members from the origin channel
+            for member in origin_channel.members:
+                 if member == author: # Don't move the command invoker! (optional)
+                     continue
+                 if member.voice and member.voice.channel == destination_channel:
+                      continue
+
+                 try:
+                      await member.move_to(destination_channel, reason=f"Voicemaster: Dragged user from {origin_channel.name} to {destination_channel.name} by {ctx.author.name} ({ctx.author.id})")
+                      
+                      moved += 1
+                      self.moving_members[guild_id] = moved 
+                 except discord.Forbidden:
+                      await ctx.warn(f"I don't have permission to move {member.mention}.")
+                      failed += 1
+                 except discord.HTTPException as e:
+                      await ctx.warn(f"Failed to move {member.mention} due to a network error: {e}")
+                      failed += 1
+                 await asyncio.sleep(0.1)  # Ratelimit (adjust as needed)
+
+        finally:
+            end_time = monotonic()
+            elapsed_time = end_time - start_time
+            moves_per_second = moved / elapsed_time if elapsed_time > 0 else 0
+            remaining_members = total_members_to_move - moved - failed # subtracting failed moved as well
+            estimated_time_remaining = remaining_members / moves_per_second if moves_per_second > 0 else float('inf')
+
+            # Clean up the moving_members entry
+            if guild_id in self.moving_members:
+                del self.moving_members[guild_id]
+
+            if estimated_time_remaining == float('inf'):
+                 eta_string = "Calculating..."
+            elif estimated_time_remaining < 60:
+                eta_string = f"{estimated_time_remaining:.2f} seconds"
+            elif estimated_time_remaining < 3600:
+                eta_string = f"{estimated_time_remaining // 60:.0f} minutes {estimated_time_remaining % 60:.0f} seconds"
+            else:
+                eta_string = f"{estimated_time_remaining // 3600:.0f} hours { (estimated_time_remaining % 3600) // 60:.0f} minutes"
+
+
+            await ctx.approve(f"Moved {moved} member(s) from {origin_channel.mention} to {destination_channel.mention}.\nFailed to move {failed} member(s).\nEstimated time remaining: {eta_string}")

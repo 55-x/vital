@@ -20,6 +20,7 @@ from library.vital import VitalSuper
 from library import config
 from library.utilities.context import VitalContext
 from library.tools import human_timedelta
+from library.utilities.convertors.role import Role
 
 class Moderation(Cog, name="Moderation"):
     def __init__(self, bot: VitalSuper) -> None:
@@ -649,7 +650,7 @@ class Moderation(Cog, name="Moderation"):
         example="@network ban_members",
         aliases=['create', 'add']
     )
-    async def fakepermissions_grant(self, ctx: VitalContext, target: typing.Union[discord.Role, discord.Member], permission: str):
+    async def fakepermissions_grant(self, ctx: VitalContext, target: Role, permission: str):
         """
         Grant a fake permission to a role
         """

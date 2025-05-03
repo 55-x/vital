@@ -3,7 +3,7 @@ import json
 import discord
 import datetime
 from discord import AuditLogEntry, Embed, Message
-from discord.ext.commands import Cog, CommandError, group, BotMissingPermissions
+from discord.ext.commands import Cog, CommandError, group, BotMissingPermissions, CheckFailure, MissingPermissions
 from discord.ext.tasks import loop
 from .model import Configuration
 from library import config
@@ -85,6 +85,30 @@ class Antinuke(Cog, name="Antinuke"):
 
     async def cog_unload(self) -> None:
         self.revalidate_config.cancel()
+
+    async def cog_check(self, ctx):
+        """
+        Cog-wide check for Anti-Nuke permissions. Allows access to admins,
+        whitelisted users, and the guild owner.
+        """
+        row = await self.bot.db.fetchrow(
+            "SELECT * FROM antinuke WHERE guild_id = $1",
+            ctx.guild.id
+        )
+        if row is None:
+            return False
+        config_data = Configuration.convert_row_to_dict(dict(row))
+        configuration = Configuration(**config_data)
+        admins = configuration.admins
+
+
+        if ctx.author.id in admins:
+            return True
+
+        if ctx.author.id == ctx.guild.owner_id:
+            return True
+        
+        raise CheckFailure("You need to be **antinuke** admin to run this command.")
 
     @loop(seconds=30)
     async def revalidate_config(self):

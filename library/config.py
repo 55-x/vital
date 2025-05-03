@@ -14,7 +14,7 @@ admin_ids = [315600386230714368, 286229269779185666]
 shard_count = 1
 
 prefix: str = "," # Default Prefix
-support_server: str = "https://discord.com/invite/kBxb4ZjwTh"
+support_server: str = "https://discord.gg/Tyfck9kG83"
 support_server_id: int = 1365492631974707210
 vital_id: int = 1365339553392623658
 
