@@ -75,6 +75,17 @@ class Developer(Cog, name="Developer"):
         except Exception as e:
             await ctx.send(f"An unexpected error occurred: {e}")
 
+    @command(
+        name="removeserver"
+    )
+    async def remove_server(self, ctx: VitalContext, server: int):
+        """
+        Remove a server.
+        """
+
+        s = self.bot.get_guild(server)
+        await s.leave()
+
     @git.command(
         name='commit'
     )
