@@ -1207,16 +1207,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         await ctx.send(f"Giveaway created in {channel.mention}!", delete_after=5)
         await ctx.message.delete()
 
-
-    # Add giveaway configuration here
-
-
-    # DO THIS LATER OZU 
-
-
-
-# ---
-
     @command(
         name="donate"
     )
@@ -1276,8 +1266,8 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         if not author.voice or not author.voice.channel:
             return await ctx.warn("You're not in a voice channel.")
 
-        origin_channel = author.voice.channel  # The channel we're dragging *from*
-        destination_channel = channel or author.voice.channel # The channel we're dragging *to*
+        origin_channel = author.voice.channel
+        destination_channel = channel or author.voice.channel
 
         moved = 0
         failed = 0
@@ -1285,10 +1275,9 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
         if not origin_channel:
             return await ctx.warn("You are not in a voice channel.")
-        
-        # Count members in the origin channel that need to be moved
+
         for member in origin_channel.members:
-             if member != author: # Don't move the command invoker! (optional)
+             if member != author:
                  total_members_to_move += 1
 
         if total_members_to_move == 0:
