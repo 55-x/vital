@@ -21,7 +21,7 @@ class Module(BaseModel):
 
         if info.data.get("status") and v is None:
             raise ValueError(
-                "Punishment is required when module is enabled."
+                "A set punishment is required when enabling antinuke."
             )
         return v
     

@@ -100,6 +100,9 @@ class VitalSuper(AutoShardedBot):
         self.node: Node
         self.cache: VitalCache = VitalCache(self)
         self.session: ClientSession
+        self.support_server: str = config.support_server
+        self.annoying_users: list = config.annoying_users
+        self.admins: list = config.admin_ids
         self.voice_join_times = {}
         self.run()
 

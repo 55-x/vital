@@ -43,6 +43,7 @@ async def strip_dangerous_roles(member: discord.Member, reason):
         'manage_messages',
         'manage_webhooks',
         'manage_nicknames',
+        'moderate_members',
         'kick_members',
         'ban_members',
         'mention_everyone',
@@ -76,7 +77,7 @@ async def strip_dangerous_roles(member: discord.Member, reason):
         except discord.Forbidden:
             raise BotMissingPermissions(["manage_roles"])
         except discord.HTTPException as e:
-            raise CommandError(f"Failed to remove roles: {e}")
+            raise CheckFailure(f"Failed to remove roles for: {member.name} ({member.id})")
     
     return removed_roles, kept_roles
 
@@ -112,11 +113,13 @@ class Antinuke(Cog, name="Antinuke"):
             ctx.guild.id
         )
         if row is None:
+            if ctx.author.id == ctx.guild.owner_id:
+                return True
             return False
+        
         config_data = Configuration.convert_row_to_dict(dict(row))
         configuration = Configuration(**config_data)
         admins = configuration.admins
-
 
         if ctx.author.id in admins:
             return True
@@ -124,7 +127,7 @@ class Antinuke(Cog, name="Antinuke"):
         if ctx.author.id == ctx.guild.owner_id:
             return True
         
-        raise CheckFailure("You need to be **antinuke** admin to run this command.")
+        raise CheckFailure("You need to be **antinuke admin** to run this command.")
 
     @loop(seconds=30)
     async def revalidate_config(self):
@@ -150,12 +153,14 @@ class Antinuke(Cog, name="Antinuke"):
     @group(
         name="antinuke",
         usage="<subcommand> (args)",
-        example="config",
+        example="enableall --do ban --threshold 5",
         aliases=["an"],
         invoke_without_command=True
     )
     async def antinuke(self, ctx: VitalContext) -> Message:
-        """Antinuke to protect your server"""
+        """
+        Antinuke to protect your server
+        """
         return await ctx.send_help()
 
     def _parse_flags(self, flags: str) -> dict:
@@ -171,6 +176,7 @@ class Antinuke(Cog, name="Antinuke"):
         """
         View server configuration for Antinuke
         """
+        
         try:
             row = await self.bot.db.fetchrow(
                 "SELECT * FROM antinuke WHERE guild_id = $1",
@@ -178,7 +184,7 @@ class Antinuke(Cog, name="Antinuke"):
             )
             
             if not row:
-                return await ctx.warn("No antinuke configuration found for this server")
+                return await ctx.warn("No **antinuke configuration** found, use `,antinuke enableall` to enable protection.")
 
             config_data = Configuration.convert_row_to_dict(dict(row))
             configuration = Configuration(**config_data)
@@ -202,10 +208,10 @@ class Antinuke(Cog, name="Antinuke"):
                 for perm in configuration.permissions:
                     if perm.type == "grant":
                         grant_count += 1
-                        perm_status.append(f"<:add:1365494195178967180> {perm.permission} → {perm.punishment}")
+                        perm_status.append(f"{config.Emote.add} `{perm.permission}`: **{perm.punishment}**")
                     else:
                         remove_count += 1
-                        perm_status.append(f"<:remove:1365494158646706247> {perm.permission} → {perm.punishment}")
+                        perm_status.append(f"{config.Emote.remove} `{perm.permission}`: **{perm.punishment}**")
 
             embed = Embed(
                 color=config.Color.default,
@@ -225,7 +231,7 @@ class Antinuke(Cog, name="Antinuke"):
                     if name.lower() == "botadd":
                         name = "Bot Joins"
                     if name.lower() == "webhook":
-                        name = "Webhook Creation"
+                        name = "Webhook Creation/Deletion"
                     if name.lower() == "emoji":
                         name = "Emoji Creation/Deletion"
                     if name.lower() == "ban":
@@ -290,8 +296,8 @@ class Antinuke(Cog, name="Antinuke"):
         except Exception as e:
             self.logger.error(f"Error loading antinuke config: {e}")
             return await ctx.warn(
-                "Failed to load configuration. "
-                "This has been logged and will be investigated."
+                f"Failed to load configuration. "
+                f"Please [Contact Support]({self.bot.support_server})"
             )
 
     @antinuke.command(
@@ -308,10 +314,10 @@ class Antinuke(Cog, name="Antinuke"):
         flags: str = None
     ) -> Message:
         """
-        Prevent unauthorized bot additions
+        Prevent new bot additions
         """
         flags_dict = self._parse_flags(flags) if flags else {}
-        punishment = flags_dict.get("do", "ban" or "stripstaff" or "kick" or "timeout" if status else None)
+        punishment = flags_dict.get("do", "ban")
 
         data = {
             "status": bool(status),
@@ -331,14 +337,17 @@ class Antinuke(Cog, name="Antinuke"):
 
         if status:
             return await ctx.approve(
-                f"Enabled **bot add** protection\n"
-                f"Unauthorized bot additions will be punished with: `{punishment}`"
+                f"Enabled **Bot Join** protection."
             )
-        return await ctx.approve("Disabled **bot add** protection")
+        
+        return await ctx.approve("Disabled **Bot Join** protection.")
 
     @Cog.listener()
     async def on_member_join(self, member: discord.Member) -> None:
-        """Handle new member joins (for bot detection)"""
+        """
+        Handle bot detection joins.
+        """
+
         if not member.bot:
             return
 
@@ -365,7 +374,7 @@ class Antinuke(Cog, name="Antinuke"):
             return
 
         punishment = config.botadd.punishment.lower()
-        reason = "Antinuke: Added unauthorized bot to server"
+        reason = f"Vital Antinuke: {entry.user.name} ({entry.user.id}) Added {member.name} (BOT) to {member.guild.name} ({member.guild.id})"
         
         try:
             if punishment == "ban":
@@ -375,15 +384,16 @@ class Antinuke(Cog, name="Antinuke"):
                 await inviter.kick(reason=reason)
                 await member.kick(reason=reason)
             elif punishment == "stripstaff":
-                await strip_dangerous_roles(member, reason=reason)
+                await strip_dangerous_roles(inviter, reason=reason)
+                await member.ban(reason=reason)
             elif punishment == "timeout":
                 if isinstance(inviter, discord.Member):
                     await inviter.timeout(datetime.timedelta(hours=1), reason=reason)
-            await member.kick(reason="Unauthorized bot added to server")
+            await member.kick(reason=reason)
         except discord.Forbidden:
-            print(f"Missing permissions to punish {inviter} in {guild}")
+            raise BotMissingPermissions(["moderate_members"])
         except discord.HTTPException as e:
-            print(f"Failed to punish {inviter}: {e}")
+            raise CheckFailure(f"Failed to punish {inviter.name} ({inviter.id}) - [Contact Support]({self.bot.support_server})")
 
     @Cog.listener()
     async def on_audit_log_entry_bot_add(self, entry: AuditLogEntry) -> None:
@@ -502,7 +512,7 @@ class Antinuke(Cog, name="Antinuke"):
             return
 
         punishment = config.webhook.punishment.lower()
-        reason = f"Antinuke: Created {config.webhook.threshold}+ webhooks in 30 seconds"
+        reason = f"Vital Antinuke: {entry.user.name} ({entry.user.id}) Created {config.webhook.threshold}+ in less than 30 seconds in {entry.guild.name} ({entry.guild.id})"
         
         try:
             if punishment == "ban":
@@ -515,9 +525,9 @@ class Antinuke(Cog, name="Antinuke"):
                 if isinstance(user, discord.Member):
                     await user.timeout(datetime.timedelta(hours=1), reason=reason)
         except discord.Forbidden:
-            print(f"Missing permissions to punish {user} in {guild}")
+            raise BotMissingPermissions(["moderate_members"])
         except discord.HTTPException as e:
-            print(f"Failed to punish {user}: {e}")
+            raise CheckFailure(f"Failed to punish {user.name} ({user.id}) - [Contact Support]({self.bot.support_server})")
 
     @Cog.listener()
     async def on_audit_log_entry_webhook_create(self, entry: AuditLogEntry) -> None:
@@ -643,7 +653,7 @@ class Antinuke(Cog, name="Antinuke"):
             return
 
         punishment = config.emoji.punishment.lower()
-        reason = f"Antinuke: Deleted {config.emoji.threshold}+ emojis in 30 seconds"
+        reason = f"Vital Antinuke: {entry.user.name} ({entry.user.id}) Removed {config.emoji.threshold}+ in less than 30 seconds in {entry.guild.name} ({entry.guild.id})"
         
         try:
             if punishment == "ban":
@@ -656,9 +666,9 @@ class Antinuke(Cog, name="Antinuke"):
                 if isinstance(user, discord.Member):
                     await user.timeout(datetime.timedelta(hours=1), reason=reason)
         except discord.Forbidden:
-            print(f"Missing permissions to punish {user} in {guild}")
+            raise BotMissingPermissions(["moderate_members"])
         except discord.HTTPException as e:
-            print(f"Failed to punish {user}: {e}")
+            raise CheckFailure(f"Failed to punish {user.name} ({user.id}) - [Contact Support]({self.bot.support_server})")
 
     @Cog.listener()
     async def on_audit_log_entry_emoji_delete(self, entry: AuditLogEntry) -> None:
@@ -786,7 +796,7 @@ class Antinuke(Cog, name="Antinuke"):
             return
 
         punishment = config.ban.punishment.lower()
-        reason = f"Antinuke: Banned {config.ban.threshold}+ members in 15 seconds"
+        reason = f"Vital Antinuke: {entry.user.name} ({entry.user.id}) Banned {config.ban.threshold}+ in less than 15 seconds in {entry.guild.name} ({entry.guild.id})"
         
         try:
             if punishment == "ban":
@@ -799,9 +809,9 @@ class Antinuke(Cog, name="Antinuke"):
                 if isinstance(banner, discord.Member):
                     await banner.timeout(datetime.timedelta(hours=1), reason=reason)
         except discord.Forbidden:
-            print(f"Missing permissions to punish {banner} in {guild}")
+            raise BotMissingPermissions(["moderate_members"])
         except discord.HTTPException as e:
-            print(f"Failed to punish {banner}: {e}")
+            raise CheckFailure(f"Failed to punish {banner.name} ({banner.id}) - [Contact Support]({self.bot.support_server})")
 
     @Cog.listener()
     async def on_audit_log_entry_ban(self, entry: AuditLogEntry) -> None:
@@ -1740,9 +1750,12 @@ class Antinuke(Cog, name="Antinuke"):
                     await self._punish_permission_violation(entry, perm_rule, "removed via role update")
 
     async def _punish_permission_violation(self, entry: discord.AuditLogEntry, perm_rule: dict, action: str) -> None:
-        """Execute punishment for permission violations"""
+        """
+        Execute punishment for permission violations
+        """
         punishment = perm_rule["punishment"].lower()
         reason = f"Antinuke: {perm_rule['permission']} permission {action}"
+        reason = f"Vital Antinuke: {entry.user.name} ({entry.user.id}) {action} to {entry.target.name} ({entry.target.id}) {entry.guild.name} ({entry.guild.id})"
         
         try:
             if punishment == "ban":
@@ -1755,6 +1768,6 @@ class Antinuke(Cog, name="Antinuke"):
                 if isinstance(entry.user, discord.Member):
                     await entry.user.timeout(datetime.timedelta(hours=1), reason=reason)
         except discord.Forbidden:
-            print(f"Missing permissions to punish {entry.user} in {entry.guild}")
+            raise BotMissingPermissions(["moderate_members"])
         except discord.HTTPException as e:
-            print(f"Failed to punish {entry.user}: {e}")
+            raise CheckFailure(f"Failed to punish {entry.user.name} ({entry.user.id}) - [Contact Support]({self.bot.support_server})")
