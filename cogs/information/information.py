@@ -742,7 +742,6 @@ class Information(Cog, name="Information"):
 
         if isinstance(user, discord.Member):
 
-            # Check if vital is the only one in the voice channel:
             if voice := user.voice:
                 if self.bot.user in voice.channel.members and len(voice.channel.members) == 2:
                     additional = f"with {self.bot.user.mention}"

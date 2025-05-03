@@ -14,7 +14,7 @@ import io
 import random
 
 from discord.ext import commands, tasks
-from discord.ext.commands import Cog, command, group, cooldown, BucketType, has_permissions
+from discord.ext.commands import Cog, command, group, cooldown, BucketType, has_permissions, CheckFailure
 from discord import Embed
 from time import time, monotonic
 from discord.utils import format_dt, utcnow
@@ -738,13 +738,14 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         usage="<attachment>",
         aliases=["create", "steal", "clone"]
     )
+    @has_permissions(manage_emojis_and_stickers=True)
     async def sticker_add(self, ctx: commands.Context):
         """
         Add a sticker to the server.
         """
 
         if len(ctx.guild.stickers) == ctx.guild.sticker_limit:
-            return await ctx.warn("This server has reached the limit for adding stickers.")
+            return await ctx.warn("This server has **reached** the limit for adding stickers.")
 
         if ctx.guild.vanity_url_code:
             vanity = f" - {ctx.guild.vanity_url_code}"
@@ -752,10 +753,10 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             vanity = " - vital"
 
         if ctx.message.attachments:
-            attachment = ctx.message.attachments[0]  # Take the first attachment
+            attachment = ctx.message.attachments[0]
             filename = attachment.filename
             if "/" in filename:
-                filename = filename.split("/")[0]  # Strip everything after the first /
+                filename = filename.split("/")[0]
 
             try:
                 await ctx.guild.create_sticker(
@@ -763,49 +764,58 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                     name=f"{filename} {vanity}",
                     emoji="🆕",
                     reason=f"Vital Sticker: Added {filename} by {ctx.author.name} ({ctx.author.id})",
-                    description=f"Sticker added to {ctx.guild.name}"  #Added description.
+                    description=f"Sticker added to {ctx.guild.name}"
                 )
                 await ctx.approve(f"Added **{filename}** to {ctx.guild.name}")
             except discord.errors.HTTPException as e:
                 await ctx.send(f"Error creating sticker: {e}")
         else:
-            # Fetch the last sticker in the channel
-            async for message in ctx.channel.history(limit=50):  # Iterate asynchronously
+
+            async for message in ctx.channel.history(limit=50):
                 if message.stickers:
                     sticker_url = message.stickers[0].url
                     sticker_name = message.stickers[0].name
 
                     if "/" in sticker_name:
-                        sticker_name = sticker_name.split("/")[0] #Strip vanity
+                        sticker_name = sticker_name.split("/")[0]
 
                     try:
-                        # Download the sticker content
                         async with self.bot.session.get(sticker_url) as resp:
                             if resp.status != 200:
                                 return await ctx.send(f"Could not download sticker: {resp.status}")
                             image_bytes = await resp.read()
 
-                        # Create the sticker (using in-memory bytes)
                         await ctx.guild.create_sticker(
-                            file=discord.File(io.BytesIO(image_bytes), filename=f"{sticker_name}.png"),  # Assuming PNG, adjust if needed
+                            file=discord.File(io.BytesIO(image_bytes), filename=f"{sticker_name}.png"),
                             name=f"{sticker_name} {vanity}",
                             emoji="🆕",
                             reason=f"Vital Sticker: Added {sticker_name} by {ctx.author.name} ({ctx.author.id}) from last sticker",
                             description=f"Sticker added to {ctx.guild.name} - from last sticker."
                         )
-                        await ctx.approve(f"Added last sticker **{sticker_name}** to {ctx.guild.name}")
-                        return  # Exit after adding the sticker
+                        await ctx.approve(f"Added last sticker **{sticker_name}** to {ctx.guild.name}.")
+                        return
 
                     except discord.errors.HTTPException as e:
-                        await ctx.send(f"Error creating sticker: {e}")
-                        return # exit since error creating sticker
+                        raise CheckFailure()
                     except Exception as e:
-                        await ctx.send(f"An error occurred: {e}")  # Catch other potential errors.
-                        return # exit since error creating sticker
+                        raise CheckFailure(f"An error occured, [Contact Support]({config.support_server})")
 
-            await ctx.send("No attachments found and no recent stickers in this channel.")
+            await ctx.warn(f"No **attachments** found and no **recent** stickers in **{ctx.channel.name}**.")
         return
     
+    @sticker.command(
+        name="remove",
+        usage="(args)",
+        example="sticker",
+        aliases=['delete']
+    )
+    @has_permissions(manage_emojis_and_stickers=True)
+    async def sticker_delete(self, ctx: VitalContext):
+        """
+        Delete a sticker from a server.
+        """
+        return
+
     @sticker.command("stripvanity")
     @has_permissions(manage_guild=True)
     async def sticker_stripvanity(self, ctx: VitalContext):
@@ -999,17 +1009,15 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         )
 
 
-    @group(
+    @command(
         name="snipe",
-        usage="<subcommand> (args)",
-        example="clear",
-        aliases=['recentdeleted', "s"],
+        aliases=["s"],
         invoke_without_command=True
     )
-    @cooldown(1, 2.5, BucketType.user)
+    @cooldown(1, 2.5, BucketType.user) # Low ratelimit for this.
     async def snipe(self, ctx: VitalContext, index: int = None):
         """
-        Get the most recent deleted message.
+        Snipe the latest message that was deleted.
         """
 
         if not index:
@@ -1064,20 +1072,20 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         else:
             await ctx.send(
                 embed=discord.Embed(
-                    color=config.Color.default,
+                    color=config.Color.warn,
                     description=f"🔎 {ctx.author.mention}: No **deleted messages** found in the past **2 hours!**"
                 )
             )
 
-    @snipe.command(
-        name="clear",
-        aliases=["purge", "prune", "c"]
+    @command(
+        name="clearsnipe",
+        aliases=["purgesnipe", "prunesnipe", "cs"]
     )
     @has_permissions(manage_messages=True)
     @cooldown(1, 10, BucketType.guild)
     async def snipe_clear(self, ctx: VitalContext):
         """
-        Clear the deleted messages for your guild and reset the ID sequence.
+        Clear all results for reactions, edits and messages
         """
         result = await self.bot.db.execute(
             """
@@ -1108,7 +1116,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         else:
             await ctx.send(
                 embed=discord.Embed(
-                    color=config.Color.default,
+                    color=config.Color.warn,
                     description=f"🔎 {ctx.author.mention}: No **deleted messages** found in the past **2 hours!**"
                 )
             )
@@ -1209,8 +1217,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
 # ---
 
-
-
     @command(
         name="donate"
     )
@@ -1263,6 +1269,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         """
         Drag all members in the current voice channel to your voice channel or to a specified one.
         """
+
         author = ctx.author
         guild_id = ctx.guild.id
 
@@ -1291,9 +1298,8 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         self.moving_members[guild_id] = 0
 
         try:
-            # Move members from the origin channel
             for member in origin_channel.members:
-                 if member == author: # Don't move the command invoker! (optional)
+                 if member == author:
                      continue
                  if member.voice and member.voice.channel == destination_channel:
                       continue
@@ -1315,10 +1321,9 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             end_time = monotonic()
             elapsed_time = end_time - start_time
             moves_per_second = moved / elapsed_time if elapsed_time > 0 else 0
-            remaining_members = total_members_to_move - moved - failed # subtracting failed moved as well
+            remaining_members = total_members_to_move - moved - failed
             estimated_time_remaining = remaining_members / moves_per_second if moves_per_second > 0 else float('inf')
 
-            # Clean up the moving_members entry
             if guild_id in self.moving_members:
                 del self.moving_members[guild_id]
 
