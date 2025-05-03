@@ -34,7 +34,8 @@ class Developer(Cog, name="Developer"):
         usage="<subcommand> (args)",
         example="commit",
         aliases=["github"],
-        invoke_without_command=True
+        invoke_without_command=True,
+        hidden=True
     )
     async def git(self, ctx: VitalContext):
         """
@@ -44,7 +45,8 @@ class Developer(Cog, name="Developer"):
         return await ctx.send("https://github.com/440c/vital")
     
     @git.command(
-        name='pull'
+        name='pull',
+        hidden=True
     )
     async def git_pull(self, ctx: VitalContext):
         """
@@ -76,7 +78,8 @@ class Developer(Cog, name="Developer"):
             await ctx.send(f"An unexpected error occurred: {e}")
 
     @command(
-        name="removeserver"
+        name="removeserver",
+        hidden=True
     )
     async def remove_server(self, ctx: VitalContext, server: int):
         """
@@ -87,7 +90,8 @@ class Developer(Cog, name="Developer"):
         await s.leave()
 
     @git.command(
-        name='commit'
+        name='commit',
+        hidden=True
     )
     async def git_commit(self, ctx: VitalContext, message: str):
         """
@@ -144,7 +148,7 @@ class Developer(Cog, name="Developer"):
     @command(
         name="traceback",
         aliases=["trace", "tb"],
-        help="Fetch and display a traceback error report by error code or the most recent one."
+        hidden=True
     )
     async def traceback(self, ctx: VitalContext, error_code: str = None) -> discord.Message:
         """Show traceback information for errors based on an optional error code."""
@@ -180,7 +184,7 @@ class Developer(Cog, name="Developer"):
     @command(
         name="me",
         aliases=["m"],
-        help="Delete a number of messages in the current channel authored by you."
+        hidden=True
     )
     async def me(self, ctx: VitalContext, amount: int = 100) -> None:
         """Delete a specific number of your messages in the channel."""
@@ -191,7 +195,7 @@ class Developer(Cog, name="Developer"):
     @command(
         name="reload",
         aliases=["rl"],
-        help="Reload a specified cog, or use '~' to indicate that all cogs should be reloaded using jishaku."
+        hidden=True
     )
     async def reload(self, ctx: VitalContext, cog: str) -> None:
         """Reload a specified cog."""
