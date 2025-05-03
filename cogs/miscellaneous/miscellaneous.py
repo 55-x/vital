@@ -743,7 +743,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         Add a sticker to the server.
         """
 
-        if ctx.guild.sticker_limit:
+        if len(ctx.guild.stickers) == ctx.guild.sticker_limit:
             return await ctx.warn("This server has reached the limit for adding stickers.")
 
         if ctx.guild.vanity_url_code:
