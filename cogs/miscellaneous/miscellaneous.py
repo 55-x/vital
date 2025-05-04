@@ -122,13 +122,16 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
     @giveaway.command(
         name="reroll",
-        usage="[message_id]",
+        usage="(message id)",
+        example="13684076293...",
         aliases=['r'],
-        description="Reroll a giveaway to pick new winners."
     )
-    @commands.has_permissions(manage_channels=True)
-    @commands.cooldown(1, 2.5, commands.BucketType.guild)
+    @has_permissions(manage_guild=True)
+    @cooldown(1, 2.5, commands.BucketType.guild)
     async def giveaway_reroll(self, ctx: VitalContext, message_id: Optional[int] = None):  # Changed argument type
+        """
+        Reroll a giveaway to pick new winners.
+        """
 
         channel = ctx.channel  # Get the current channel
 
@@ -166,40 +169,36 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         if not users:
             return await ctx.send("No one entered the giveaway.")
 
-        # Filter users based on repping_vanity requirement
-        valid_users: List[discord.User] = users[:] # Create copy of list to filter
+        valid_users: List[discord.User] = users[:]
         if repping_vanity:
             valid_users = []
             for user in users:
                 try:
-                    member = await ctx.guild.fetch_member(user.id)  # Get the member object
-                    # Check for boosting or vanity URL in status
+                    member = await ctx.guild.fetch_member(user.id) 
                     if member:
-                      if member.premium_since:  # Boost check
+                      if member.premium_since:
                           valid_users.append(user)
-                          continue #skip to the next user
-                      # Check for vanity URL in status (case-insensitive)
+                          continue
                       if ctx.guild.vanity_url:
                           vanity_code = ctx.guild.vanity_url[8:] if ctx.guild.vanity_url else None
 
                           for activity in member.activities:
                               if isinstance(activity, discord.CustomActivity) and activity.name and (channel.guild.vanity_url.lower() in activity.name.lower() or (vanity_code and vanity_code in activity.name.lower())):
                                   valid_users.append(user)
-                                  break # Stop checking activities if vanity URL found
+                                  break
                 except discord.NotFound:
-                    pass  # User is no longer in the server.
+                    pass
 
             if not valid_users:
                 return await ctx.send("No eligible users entered the giveaway (vanity rep or boost requirement).")
 
-        # Filter users based on voice channel requirement
         eligible_users: List[discord.User] = valid_users[:]
         if in_voice_channel_required:
             eligible_users = []
             for user in valid_users:
                 try:
                     member = await ctx.guild.fetch_member(user.id)
-                    if member and member.voice and member.voice.channel: # Check is user is connected to voice
+                    if member and member.voice and member.voice.channel:
                       eligible_users.append(user)
                 except discord.NotFound:
                     pass
@@ -207,45 +206,42 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             if not eligible_users:
                 return await ctx.send("No eligible users entered the giveaway (voice channel requirement).")
 
-        users = eligible_users  # Update users list to only contain eligible users
+        users = eligible_users
 
         winners_count = giveaway["winners"]
         if len(users) < winners_count:
             winners_count = len(users)
 
-        # Get the previously mentioned winners (if any)
-        previous_winners: List[discord.Member] = list(message.mentions)  # Copy the list
+        previous_winners: List[discord.Member] = list(message.mentions)
 
-        winners: List[discord.User] = []  # Type hint for winners
+        winners: List[discord.User] = []
 
-        available_users = users[:]  # Create a copy to avoid modifying original
+        available_users = users[:]
 
         for _ in range(winners_count):
             if not available_users:
-                break  # No more users to pick from
+                break
 
             winner = random.choice(available_users)
-            while winner in previous_winners and len(available_users) > 1:  # Avoid picking the same person
-                available_users.remove(winner) # Remove to prevent re-picking on the next iteration
+            while winner in previous_winners and len(available_users) > 1:
+                available_users.remove(winner)
                 if not available_users:
-                  break  #No more users
-                winner = random.choice(available_users) #Pick again
+                  break
+                winner = random.choice(available_users)
 
             if not available_users:
-              break # No more users
+              break
 
             winners.append(winner)
 
-            if winner in available_users: # Double check it's still there because of the loop
-              available_users.remove(winner)  # Remove the winner to prevent picking again in the same roll
+            if winner in available_users:
+              available_users.remove(winner)
 
         if not winners:
             return await ctx.send("No eligible users available to reroll.")
 
         winners_mention = ", ".join(winner.mention for winner in winners)
 
-
-        #Update Embed
         old_embed = message.embeds[0]
 
         new_embed = discord.Embed(
@@ -272,14 +268,11 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
         await message.edit(embed=new_embed)
 
-        #Update the winner table
-
         for winner in winners:
             await self.bot.db.execute(
                 "INSERT INTO giveaway_winners (giveaway_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-                giveaway['message_id'], winner.id  # changed from ID to message_id, user_id to winner.id
+                giveaway['message_id'], winner.id
             )
-
 
         await ctx.send(f"Congratulations to the new winners: {winners_mention} for the **{giveaway['prize']}**!")
         await channel.send(f"Reroll Winners: {winners_mention}")
@@ -317,7 +310,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
             message = await channel.fetch_message(giveaway['message_id'])
 
-            # Fetch all users who reacted with 🎉
             reaction = discord.utils.get(message.reactions, emoji="🎉")
             users: List[discord.User] = []
             if reaction:
@@ -325,7 +317,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                     if user.id != self.bot.user.id:
                         users.append(user)
 
-            # Filter based on requirements
             valid_users: List[discord.User] = users[:]
             if giveaway['repping_vanity']:
                 valid_users = []
@@ -335,14 +326,14 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                         if member:
                             if member.premium_since:
                                 valid_users.append(user)
-                                continue  # Skip to the next user
+                                continue
                             if channel.guild.vanity_url:
                                  vanity_code = channel.guild.vanity_url[8:] if channel.guild.vanity_url else None
 
                                  for activity in member.activities:
                                      if isinstance(activity, discord.CustomActivity) and activity.name and (channel.guild.vanity_url.lower() in activity.name.lower() or (vanity_code and vanity_code in activity.name.lower())):
                                          valid_users.append(user)
-                                         break  # Stop checking activities if vanity URL found
+                                         break
                     except discord.NotFound:
                         pass
 
@@ -399,14 +390,14 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             await message.edit(embed=new_embed)
 
             await self.bot.db.execute(
-                "UPDATE giveaways SET is_ended = true WHERE message_id = $1",  #Changed from ID to message_id
+                "UPDATE giveaways SET is_ended = true WHERE message_id = $1",
                 giveaway['message_id']
             )
 
             for winner in winners:
                 await self.bot.db.execute(
                     "INSERT INTO giveaway_winners (giveaway_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-                    giveaway['message_id'], winner.id  # changed from ID to message_id, user_id to winner.id
+                    giveaway['message_id'], winner.id
                 )
 
             if winners:
@@ -416,7 +407,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 announce_embed = discord.Embed(
                     title="🎉 Giveaway Ended!",
                     description=f"**Prize**: {prize}\n\n**{'Winner' if len(winners) == 1 else 'Winners'}**: {', '.join(winner_mentions)}",
-                    color=discord.Color.green()
+                    color=config.Color.approve
                 )
 
                 announce_embed.add_field(
@@ -439,7 +430,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                         dm_embed = discord.Embed(
                             title="🎉 You won a giveaway!",
                             description=f"Congratulations! You won the giveaway in {channel.guild.name}!",
-                            color=discord.Color.green()
+                            color=config.Color.approve
                         )
 
                         dm_embed.add_field(name="Prize", value=prize, inline=False)
