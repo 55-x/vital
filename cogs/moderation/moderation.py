@@ -225,12 +225,18 @@ class Moderation(Cog, name="Moderation"):
             if member.pending:
                 return await ctx.deny("You can't timeout a member that is pending.")
             
+            if not duration:
+                duration = "10m"
+
+            if not reason:
+                reason=f"Vital: Timeout by {ctx.author.name} ({ctx.author.id})."
+            
             try:
                 x = parse_eta(duration)
             except ValueError:
                 return await ctx.deny("Invalid duration.")
 
-            await member.timeout(x, reason=reason or f"Vital: Timeout by {ctx.author.name} ({ctx.author.id}).")
+            await member.timeout(x, reason=reason)
             await ctx.send(embed=Embed(description=f"**{member}** has been timed out for {duration}."))
 
     @command(
