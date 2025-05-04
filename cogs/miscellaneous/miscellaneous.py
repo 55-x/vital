@@ -1578,20 +1578,20 @@ class Miscellaneous(Cog, name="Miscellaneous"):
     
     @command(
         name='quickpoll',
-        usage="(message id) <message>",
+        usage="<message>",
         example="is dar famous?",
         aliases=['qp']
     )
     @has_permissions(manage_messages=True)
-    async def quickpoll(self, ctx: VitalContext, message_id: int = None, *, message: str = None):
+    async def quickpoll(self, ctx: VitalContext, *, message: str = None):
         """
         Create a quick poll
         """
 
-        if not message_id:
+        if not message:
+            return await ctx.send_help()
 
-            if not message:
-                return await ctx.send_help()
+        if message:
 
             x = await ctx.send(
                 embed=Embed(
@@ -1600,15 +1600,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             )
             x.add_reaction("⬆️")
             x.add_reaction("⬇️")
-
-        elif message_id:
-            
-            msg = ctx.channel.get_partial_message(message_id)
-            if not msg:
-                return await ctx.warn("I couldn't find the message.")
-            
-            msg.add_reaction("⬆️")
-            msg.add_reaction("⬇️")
 
         else:
             raise CheckFailure("Failed to add reaction to message.")
