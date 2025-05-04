@@ -42,48 +42,325 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         
     def cog_unload(self):
         self.check_giveaways.cancel()
-    
+
+    @commands.group(
+        name="giveaway",
+        aliases=['giveaways', 'g'],
+        invoke_without_command=True,  # Required to prevent the group from being invoked directly
+        description="Commands for managing giveaways."
+    )
+    async def giveaway(self, ctx: VitalContext):
+        """Base command for giveaway management."""
+        if ctx.invoked_subcommand is None:
+            await ctx.send_help(ctx.command)
+
+    @giveaway.command(
+        name="start",
+        usage="<duration> <winners> <prize> vanity(true/false) voice(true/false) [channel]",
+        example="10m 1 10$ nitro True False #gift",
+        aliases=['s'],
+    )
+    @has_permissions(manage_guild=True)
+    @cooldown(1, 10, commands.BucketType.guild)
+    async def giveaway_start(
+        self, ctx: VitalContext,
+        duration: str,
+        winners: int,
+        prize: str,
+        repping_vanity: Optional[bool] = False,
+        in_voice_channel: Optional[bool] = False,
+        channel: Optional[discord.TextChannel] = None,
+        ):
+        """
+        Start a giveaway with optional repping vanity and VC requirements.
+        """
+        channel = channel or ctx.channel
+
+        if winners <= 0 or not prize:
+            return await ctx.send("Invalid number of winners or prize.")
+
+        try:
+            duration_delta = parse_eta(duration)
+        except Exception:
+            return await ctx.send("Invalid duration format. Use something like `10m`, `2h`, `1d`.")
+
+        end_time = utcnow() + duration_delta
+        current_time_str = utcnow().strftime("Today at %I:%M %p")
+
+        description_lines = [
+            "React with 🎉 to enter the giveaway.",
+            f"**Ends**: {format_dt(end_time, 'f')} ({format_dt(end_time, 'R')})",
+            f"**Winners**: {winners}",
+            f"**Hosted by**: {ctx.author.mention}",
+            f"**Entries**: 0"
+        ]
+
+        if repping_vanity:
+            description_lines.append(f"**Requirement**: Must be boosting or repping the {ctx.guild.name}'s vanity to be eligible.")
+        if in_voice_channel:
+            description_lines.append("**Requirement**: Must be in a voice channel to be eligible.")
+
+        embed = discord.Embed(
+            title=f"{shorten(prize, 30)}",
+            description="\n".join(description_lines),
+            color=config.Color.default
+        )
+        embed.set_footer(text=f"{current_time_str}")
+
+        message = await channel.send(embed=embed)
+        await message.add_reaction("🎉")
+
+        await self.bot.db.execute(
+            """
+            INSERT INTO giveaways (guild_id, channel_id, message_id, prize, winners, end_time, repping_vanity, in_voice_channel, is_ended, is_cancelled)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, FALSE, FALSE)
+            """,
+            ctx.guild.id, channel.id, message.id, prize, winners, end_time, repping_vanity, in_voice_channel
+        )
+
+        await ctx.send(f"Giveaway created in {channel.mention}!")
+
+    @giveaway.command(
+        name="reroll",
+        usage="[message_id]",
+        aliases=['r'],
+        description="Reroll a giveaway to pick new winners."
+    )
+    @commands.has_permissions(manage_channels=True)
+    @commands.cooldown(1, 2.5, commands.BucketType.guild)
+    async def giveaway_reroll(self, ctx: VitalContext, message_id: Optional[int] = None):  # Changed argument type
+
+        channel = ctx.channel  # Get the current channel
+
+        if message_id is None:
+            # Find the most recent giveaway in this channel
+            giveaway = await self.bot.db.fetchrow(
+                "SELECT * FROM giveaways WHERE channel_id = $1 AND is_cancelled = FALSE ORDER BY end_time DESC LIMIT 1", #is_ended does not matter
+                channel.id
+            )
+            if not giveaway:
+                return await ctx.send("No active giveaways found in this channel.")
+            message_id = giveaway["message_id"]  # Use the message ID from the DB.
+        else:
+            giveaway = await self.bot.db.fetchrow("SELECT * FROM giveaways WHERE message_id = $1 AND is_cancelled = FALSE", message_id) #is_ended does not matter
+            if not giveaway:
+                return await ctx.send("Giveaway not found or has already cancelled.")
+
+        repping_vanity = giveaway["repping_vanity"] #Get repping_vanity requirement from database
+        in_voice_channel_required = giveaway["in_voice_channel"]  # Get voice channel requirement from the database
+
+        try:
+            message = await channel.fetch_message(message_id)
+        except discord.NotFound:
+            return await ctx.send("Giveaway message not found.")
+
+        reaction = discord.utils.get(message.reactions, emoji="🎉")
+        if not reaction:
+            return await ctx.send("🎉 reaction not found on the giveaway message.")
+
+        users: List[discord.User] = []  # Type hint for users
+        async for user in reaction.users():
+            if user.id != self.bot.user.id:
+                users.append(user)
+
+        if not users:
+            return await ctx.send("No one entered the giveaway.")
+
+        # Filter users based on repping_vanity requirement
+        valid_users: List[discord.User] = users[:] # Create copy of list to filter
+        if repping_vanity:
+            valid_users = []
+            for user in users:
+                try:
+                    member = await ctx.guild.fetch_member(user.id)  # Get the member object
+                    # Check for boosting or vanity URL in status
+                    if member:
+                      if member.premium_since:  # Boost check
+                          valid_users.append(user)
+                          continue #skip to the next user
+                      # Check for vanity URL in status (case-insensitive)
+                      if ctx.guild.vanity_url:
+                          vanity_code = ctx.guild.vanity_url[8:] if ctx.guild.vanity_url else None
+
+                          for activity in member.activities:
+                              if isinstance(activity, discord.CustomActivity) and activity.name and (channel.guild.vanity_url.lower() in activity.name.lower() or (vanity_code and vanity_code in activity.name.lower())):
+                                  valid_users.append(user)
+                                  break # Stop checking activities if vanity URL found
+                except discord.NotFound:
+                    pass  # User is no longer in the server.
+
+            if not valid_users:
+                return await ctx.send("No eligible users entered the giveaway (vanity rep or boost requirement).")
+
+        # Filter users based on voice channel requirement
+        eligible_users: List[discord.User] = valid_users[:]
+        if in_voice_channel_required:
+            eligible_users = []
+            for user in valid_users:
+                try:
+                    member = await ctx.guild.fetch_member(user.id)
+                    if member and member.voice and member.voice.channel: # Check is user is connected to voice
+                      eligible_users.append(user)
+                except discord.NotFound:
+                    pass
+
+            if not eligible_users:
+                return await ctx.send("No eligible users entered the giveaway (voice channel requirement).")
+
+        users = eligible_users  # Update users list to only contain eligible users
+
+        winners_count = giveaway["winners"]
+        if len(users) < winners_count:
+            winners_count = len(users)
+
+        # Get the previously mentioned winners (if any)
+        previous_winners: List[discord.Member] = list(message.mentions)  # Copy the list
+
+        winners: List[discord.User] = []  # Type hint for winners
+
+        available_users = users[:]  # Create a copy to avoid modifying original
+
+        for _ in range(winners_count):
+            if not available_users:
+                break  # No more users to pick from
+
+            winner = random.choice(available_users)
+            while winner in previous_winners and len(available_users) > 1:  # Avoid picking the same person
+                available_users.remove(winner) # Remove to prevent re-picking on the next iteration
+                if not available_users:
+                  break  #No more users
+                winner = random.choice(available_users) #Pick again
+
+            if not available_users:
+              break # No more users
+
+            winners.append(winner)
+
+            if winner in available_users: # Double check it's still there because of the loop
+              available_users.remove(winner)  # Remove the winner to prevent picking again in the same roll
+
+        if not winners:
+            return await ctx.send("No eligible users available to reroll.")
+
+        winners_mention = ", ".join(winner.mention for winner in winners)
+
+
+        #Update Embed
+        old_embed = message.embeds[0]
+
+        new_embed = discord.Embed(
+                title=old_embed.title,
+                description=old_embed.description,
+            )
+
+        new_embed.set_footer(text=f"Giveaway ended • {old_embed.footer.text.split('•')[1] if '•' in old_embed.footer.text else ''}")
+
+        desc_lines = new_embed.description.split('\n')
+        updated_desc_lines = []
+
+        for line in desc_lines:
+            if line.startswith("React with 🎉"):
+                updated_desc_lines.append("Giveaway ended! 🎊")
+            elif line.startswith("**Ends**:"):
+                updated_desc_lines.append(f"**Ended**: {format_dt(utcnow(), 'R')}")
+            else:
+                updated_desc_lines.append(line)
+
+        updated_desc_lines.append(f"\n**Winners**: {', '.join(winners_mention)}")
+
+        new_embed.description = '\n'.join(updated_desc_lines)
+
+        await message.edit(embed=new_embed)
+
+        #Update the winner table
+
+        for winner in winners:
+            await self.bot.db.execute(
+                "INSERT INTO giveaway_winners (giveaway_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+                giveaway['message_id'], winner.id  # changed from ID to message_id, user_id to winner.id
+            )
+
+
+        await ctx.send(f"Congratulations to the new winners: {winners_mention} for the **{giveaway['prize']}**!")
+        await channel.send(f"Reroll Winners: {winners_mention}")
+
     @tasks.loop(seconds=1)
     async def check_giveaways(self):
         """Check for expired giveaways and select winners"""
         now = utcnow()
-        
+
         expired_giveaways = await self.bot.db.fetch(
             """
-            SELECT * FROM giveaways 
-            WHERE end_time <= $1 
-            AND is_ended = false 
+            SELECT guild_id, channel_id, message_id, prize, winners, repping_vanity, in_voice_channel
+            FROM giveaways
+            WHERE end_time <= $1
+            AND is_ended = false
             AND is_cancelled = false
-            """, 
+            """,
             now
         )
-        
+
         for giveaway in expired_giveaways:
             await self.end_giveaway(giveaway)
-    
+
     @check_giveaways.before_loop
     async def before_check_giveaways(self):
         """Wait until the bot is ready before starting the task"""
         await self.bot.wait_until_ready()
-    
+
     async def end_giveaway(self, giveaway):
         """End a giveaway and select winners"""
         try:
             channel = self.bot.get_channel(giveaway['channel_id'])
             if not channel:
                 channel = await self.bot.fetch_channel(giveaway['channel_id'])
-                
+
             message = await channel.fetch_message(giveaway['message_id'])
-            
-            entries = await self.bot.db.fetch(
-                "SELECT user_id FROM giveaway_entries WHERE giveaway_id = $1",
-                giveaway['id']
-            )
-            
-            entrants = [entry['user_id'] for entry in entries]
-            
+
+            # Fetch all users who reacted with 🎉
+            reaction = discord.utils.get(message.reactions, emoji="🎉")
+            users: List[discord.User] = []
+            if reaction:
+                async for user in reaction.users():
+                    if user.id != self.bot.user.id:
+                        users.append(user)
+
+            # Filter based on requirements
+            valid_users: List[discord.User] = users[:]
+            if giveaway['repping_vanity']:
+                valid_users = []
+                for user in users:
+                    try:
+                        member = await channel.guild.fetch_member(user.id)
+                        if member:
+                            if member.premium_since:
+                                valid_users.append(user)
+                                continue  # Skip to the next user
+                            if channel.guild.vanity_url:
+                                 vanity_code = channel.guild.vanity_url[8:] if channel.guild.vanity_url else None
+
+                                 for activity in member.activities:
+                                     if isinstance(activity, discord.CustomActivity) and activity.name and (channel.guild.vanity_url.lower() in activity.name.lower() or (vanity_code and vanity_code in activity.name.lower())):
+                                         valid_users.append(user)
+                                         break  # Stop checking activities if vanity URL found
+                    except discord.NotFound:
+                        pass
+
+            eligible_users: List[discord.User] = valid_users[:]
+            if giveaway['in_voice_channel']:
+                eligible_users = []
+                for user in valid_users:
+                    try:
+                        member = await channel.guild.fetch_member(user.id)
+                        if member and member.voice and member.voice.channel:
+                            eligible_users.append(user)
+                    except discord.NotFound:
+                        pass
+
+            entrants = eligible_users  # The final list of valid entrants
+
             old_embed = message.embeds[0]
-            
+
             new_embed = discord.Embed(
                 title=old_embed.title,
                 description=old_embed.description,
@@ -91,22 +368,22 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
             new_embed.set_footer(text=f"Giveaway ended • {old_embed.footer.text.split('•')[1] if '•' in old_embed.footer.text else ''}")
             winner_count = min(giveaway['winners'], len(entrants))
-            
+
             if len(entrants) == 0:
-                winner_text = "No one entered the giveaway 😢"
+                winner_text = "No one entered the giveaway or no-one met the requirements.😢"
                 winners = []
             else:
                 winners = random.sample(entrants, winner_count)
-                winner_mentions = [f"<@{winner_id}>" for winner_id in winners]
-                
+                winner_mentions = [f"<@{winner.id}>" for winner in winners]
+
                 if winner_count == 1:
                     winner_text = f"Winner: {winner_mentions[0]}"
                 else:
                     winner_text = f"Winners: {', '.join(winner_mentions)}"
-            
+
             desc_lines = new_embed.description.split('\n')
             updated_desc_lines = []
-            
+
             for line in desc_lines:
                 if line.startswith("React with 🎉"):
                     updated_desc_lines.append("Giveaway ended! 🎊")
@@ -114,64 +391,64 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                     updated_desc_lines.append(f"**Ended**: {format_dt(utcnow(), 'R')}")
                 else:
                     updated_desc_lines.append(line)
-                    
+
             updated_desc_lines.append(f"\n**{winner_text}**")
-            
+
             new_embed.description = '\n'.join(updated_desc_lines)
-            
+
             await message.edit(embed=new_embed)
-            
+
             await self.bot.db.execute(
-                "UPDATE giveaways SET is_ended = true WHERE id = $1",
-                giveaway['id']
+                "UPDATE giveaways SET is_ended = true WHERE message_id = $1",  #Changed from ID to message_id
+                giveaway['message_id']
             )
 
-            for winner_id in winners:
+            for winner in winners:
                 await self.bot.db.execute(
                     "INSERT INTO giveaway_winners (giveaway_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-                    giveaway['id'], winner_id
+                    giveaway['message_id'], winner.id  # changed from ID to message_id, user_id to winner.id
                 )
-            
+
             if winners:
                 prize = giveaway['prize']
-                winner_mentions = [f"<@{winner_id}>" for winner_id in winners]
-                
+                winner_mentions = [f"<@{winner.id}>" for winner in winners]
+
                 announce_embed = discord.Embed(
                     title="🎉 Giveaway Ended!",
                     description=f"**Prize**: {prize}\n\n**{'Winner' if len(winners) == 1 else 'Winners'}**: {', '.join(winner_mentions)}",
                     color=discord.Color.green()
                 )
-                
+
                 announce_embed.add_field(
                     name="Original Giveaway",
                     value=f"[Jump to giveaway]({message.jump_url})",
                     inline=False
                 )
-                
+
                 await channel.send(
                     f"Congratulations {', '.join(winner_mentions)}! You won the giveaway for **{prize}**!",
                     embed=announce_embed, delete_after=30
                 )
-                
-                for winner_id in winners:
+
+                for winner in winners:
                     try:
-                        user = self.bot.get_user(winner_id)
+                        user = self.bot.get_user(winner.id)
                         if not user:
-                            user = await self.bot.fetch_user(winner_id)
-                            
+                            user = await self.bot.fetch_user(winner.id)
+
                         dm_embed = discord.Embed(
                             title="🎉 You won a giveaway!",
                             description=f"Congratulations! You won the giveaway in {channel.guild.name}!",
                             color=discord.Color.green()
                         )
-                        
+
                         dm_embed.add_field(name="Prize", value=prize, inline=False)
                         dm_embed.add_field(
-                            name="Giveaway Link", 
+                            name="Giveaway Link",
                             value=f"[Click here to go to the giveaway]({message.jump_url})",
                             inline=False
                         )
-                        
+
                         await user.send(embed=dm_embed)
                     except (discord.Forbidden, discord.HTTPException):
                         pass
@@ -183,12 +460,12 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                         color=discord.Color.red()
                     )
                 )
-                
+
         except (discord.NotFound, discord.Forbidden, discord.HTTPException) as e:
-            print(f"Error ending giveaway {giveaway['id']}: {e}")
+            print(f"Error ending giveaway {giveaway['message_id']}: {e}")
             await self.bot.db.execute(
-                "UPDATE giveaways SET is_ended = true WHERE id = $1",
-                giveaway['id']
+                "UPDATE giveaways SET is_ended = true WHERE message_id = $1",  #Changed id to message_id
+                giveaway['message_id']
             )
 
     @commands.Cog.listener()
@@ -196,90 +473,152 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         """Updates entries count when someone reacts to a giveaway"""
         if payload.user_id == self.bot.user.id:
             return
-            
-        giveaway = await self.bot.db.fetchrow(
-            "SELECT * FROM giveaways WHERE message_id = $1 AND is_ended = false AND is_cancelled = false", 
-            payload.message_id
-        )
-        
-        if not giveaway or payload.emoji.name != "🎉":
-            return
-            
+
         channel = self.bot.get_channel(payload.channel_id)
         if not channel:
             return
-            
+
         try:
+            # Fetch the giveaway based on message_id and ensure it's active
+            giveaway = await self.bot.db.fetchrow(
+                """
+                SELECT message_id, repping_vanity, in_voice_channel, prize, winners
+                FROM giveaways
+                WHERE message_id = $1 AND is_ended = false AND is_cancelled = false
+                """,
+                payload.message_id
+            )
+            if not giveaway:
+                return  # Giveaway not found or is not active
+
+            if payload.emoji.name != "🎉":
+                return # only handle "🎉" reaction
+
+            # Fetch member to check for requirements
+            try:
+                member = await channel.guild.fetch_member(payload.user_id)
+            except discord.NotFound:
+                return #User left server
+
+            valid_user = True #User is initially valid
+            #Check Requirements
+            if giveaway['repping_vanity']:
+                if not member.premium_since:
+                    valid_user = False
+                if channel.guild.vanity_url:
+                  vanity_code = channel.guild.vanity_url[8:] if channel.guild.vanity_url else None #added
+                  has_vanity_url = False
+
+                  for activity in member.activities:
+                    if isinstance(activity, discord.CustomActivity) and activity.name and (channel.guild.vanity_url.lower() in activity.name.lower() or (vanity_code and vanity_code in activity.name.lower())): #added support
+                      has_vanity_url = True
+                      break
+
+                  if not has_vanity_url:
+                    valid_user = False
+
+            if giveaway['in_voice_channel']:
+                if not (member.voice and member.voice.channel):
+                    valid_user = False
+
+            if not valid_user:
+              return # User doesn't meet requirements, so don't add entry.
+
             message = await channel.fetch_message(payload.message_id)
-            
-            for reaction in message.reactions:
-                if reaction.emoji == "🎉":
-                    entry_count = reaction.count - 1
-                    embed = message.embeds[0]
-                    desc_lines = embed.description.split('\n')
-                    entries_line_index = None
-                    for i, line in enumerate(desc_lines):
-                        if line.startswith("**Entries**:"):
-                            entries_line_index = i
-                            break
-                    
-                    if entries_line_index is not None:
-                        desc_lines[entries_line_index] = f"**Entries**: {entry_count}"
-                    else:
-                        desc_lines.append(f"**Entries**: {entry_count}")
-                    
-                    embed.description = '\n'.join(desc_lines)
-                    
-                    await self.bot.db.execute(
-                        "INSERT INTO giveaway_entries (giveaway_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", 
-                        giveaway['id'], payload.user_id
-                    )
-                    
-                    await message.edit(embed=embed)
-                    break
+
+            # Ensure the message is valid
+            if not message:
+                return
+
+            # Insert into giveaway_entries
+            await self.bot.db.execute(
+                "INSERT INTO giveaway_entries (giveaway_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+                payload.message_id, payload.user_id
+            )
+
+            # Update entry count in embed (more efficient than before)
+            users: List[discord.User] = []  # Type hint for users
+            reaction = discord.utils.get(message.reactions, emoji="🎉")
+
+            if reaction:
+              async for user in reaction.users():
+                if user.id != self.bot.user.id:
+                  users.append(user)
+
+            entry_count = len(users)
+
+            embed = message.embeds[0]
+            if embed:
+                desc_lines = embed.description.split('\n')
+                for i, line in enumerate(desc_lines):
+                    if line.startswith("**Entries**:"):
+                        desc_lines[i] = f"**Entries**: {entry_count:,}"
+                        embed.description = '\n'.join(desc_lines) #Set new descriptions
+                        break
+                await message.edit(embed=embed)
+
         except (discord.NotFound, discord.Forbidden, discord.HTTPException) as e:
             print(f"Error updating giveaway entry count: {e}")
+
 
     @commands.Cog.listener()
     async def on_raw_reaction_remove(self, payload):
         """Updates entries count when someone removes their reaction from a giveaway"""
-        giveaway = await self.bot.db.fetchrow(
-            "SELECT * FROM giveaways WHERE message_id = $1 AND is_ended = false AND is_cancelled = false", 
-            payload.message_id
-        )
-        
-        if not giveaway or payload.emoji.name != "🎉":
-            return
-            
+
         channel = self.bot.get_channel(payload.channel_id)
         if not channel:
             return
-            
+
         try:
+            # Fetch the giveaway based on message_id and ensure it's active
+            giveaway = await self.bot.db.fetchrow(
+                """
+                SELECT message_id, repping_vanity, in_voice_channel, prize, winners
+                FROM giveaways
+                WHERE message_id = $1 AND is_ended = false AND is_cancelled = false
+                """,
+                payload.message_id
+            )
+
+            if not giveaway:
+                return  # Giveaway not found or is not active
+
+            if payload.emoji.name != "🎉":
+              return # only handle "🎉" reaction
+
+
             message = await channel.fetch_message(payload.message_id)
-            
-            for reaction in message.reactions:
-                if reaction.emoji == "🎉":
-                    entry_count = reaction.count - 1
-                    
-                    embed = message.embeds[0]
-                    
-                    desc_lines = embed.description.split('\n')
-                    
-                    for i, line in enumerate(desc_lines):
-                        if line.startswith("**Entries**:"):
-                            desc_lines[i] = f"**Entries**: {entry_count:,}"
-                            break
-                    
-                    embed.description = '\n'.join(desc_lines)
-                    
-                    await self.bot.db.execute(
-                        "DELETE FROM giveaway_entries WHERE giveaway_id = $1 AND user_id = $2", 
-                        giveaway['id'], payload.user_id
-                    )
-                    
-                    await message.edit(embed=embed)
-                    break
+
+            if not message:
+                return # Message is invalid
+
+            # Remove the reaction from giveaway_entries table
+            await self.bot.db.execute(
+                "DELETE FROM giveaway_entries WHERE giveaway_id = $1 AND user_id = $2",
+                payload.message_id, payload.user_id
+            )
+
+            # Update entry count in embed
+            users: List[discord.User] = []  # Type hint for users
+            reaction = discord.utils.get(message.reactions, emoji="🎉")
+
+            if reaction:
+              async for user in reaction.users():
+                if user.id != self.bot.user.id:
+                  users.append(user)
+
+            entry_count = len(users) #Get new count
+
+            embed = message.embeds[0]
+            if embed:
+                desc_lines = embed.description.split('\n')
+                for i, line in enumerate(desc_lines):
+                    if line.startswith("**Entries**:"):
+                        desc_lines[i] = f"**Entries**: {entry_count:,}"
+                        embed.description = '\n'.join(desc_lines) #Update
+                        break
+                await message.edit(embed=embed)
+
         except (discord.NotFound, discord.Forbidden, discord.HTTPException) as e:
             print(f"Error updating giveaway entry count: {e}")
 
@@ -1121,188 +1460,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 )
             )
 
-    @group(
-        name='giveaways',
-        usage="(subcommand) <args>",
-        example="start 24h 2 Concert Tickets",
-        aliases=["giveaway", "gw"],
-        invoke_without_command=True
-    )
-    @cooldown(1, 10, BucketType.guild)
-    @has_permissions(manage_channels=True)
-    async def giveaways(self, ctx: VitalContext):
-        """
-        Start a giveaway quickly and easily
-        """
-
-        return await ctx.send_help()
-    
-    @giveaways.command(
-        name="start",
-        usage="(channel) (duration) (winners) (prize)",
-        example="#giveaways 24h 2 Nitro Classic",
-        aliases=['s']
-    )
-    @has_permissions(manage_channels=True)
-    @cooldown(1, 10, BucketType.guild)
-    async def giveaway_start(self, ctx: VitalContext, *args):
-        """
-        Start a giveaway with an optional channel, a required duration, number of winners, and a prize.
-        """
-
-        if len(args) < 3:
-            return await ctx.send_help()
-
-        potential_channel = args[0]
-        channel = None
-        try:
-            if potential_channel.startswith("<#") and potential_channel.endswith(">"):
-                channel_id = int(potential_channel[2:-1])
-                channel = ctx.guild.get_channel(channel_id)
-            else:
-                channel = await commands.TextChannelConverter().convert(ctx, potential_channel)
-            args = args[1:]
-        except commands.ChannelNotFound:
-            channel = ctx.channel
-
-        try:
-            duration = args[0]
-            winners = int(args[1])
-            prize = " ".join(args[2:])
-        except (IndexError, ValueError):
-            return await ctx.send_help()
-
-        if winners <= 0 or not prize:
-            return await ctx.send_help()
-
-        try:
-            duration_delta = parse_eta(duration)
-        except Exception:
-            return await ctx.warn("Invalid duration format. Use something like `10m`, `2h`, `1d`.")
-
-        end_time = utcnow() + duration_delta
-        current_time_str = utcnow().strftime("Today at %I:%M %p")
-
-        embed = discord.Embed(
-            title=f"{shorten(prize, 30)}",
-            description=(
-                f"React with 🎉 to enter the giveaway.\n"
-                f"**Ends**: {format_dt(end_time, 'f')} ({format_dt(end_time, 'R')})\n"
-                f"**Winners**: {winners}\n"
-                f"**Hosted by**: {ctx.author.mention}\n"
-                f"**Entries**: 0"
-            ),
-            color=config.Color.default
-        )
-        embed.set_footer(text=f"{current_time_str}")
-
-        message = await channel.send(embed=embed)
-        await message.add_reaction("🎉")
-
-        await self.bot.db.execute(
-            "INSERT INTO giveaways (guild_id, channel_id, message_id, prize, winners, end_time) VALUES ($1, $2, $3, $4, $5, $6)",
-            ctx.guild.id, channel.id, message.id, prize, winners, end_time
-        )
-
-        await ctx.send(f"Giveaway created in {channel.mention}!", delete_after=5)
-        await ctx.message.delete()
-
-    @giveaways.command(
-        name="reroll",
-        description="Reroll a giveaway to pick new winners.",
-    )
-    @has_permissions(manage_channels=True)
-    @cooldown(1, 2.5, BucketType.guild)
-    async def giveaway_reroll(self, ctx: VitalContext, message_id: Optional[str] = None):
-        """
-        Reroll a giveaway.
-        """
-
-        channel = ctx.channel  # Get the current channel
-
-        if message_id is None:
-            # Find the most recent giveaway in this channel
-            giveaway = await self.bot.db.fetchrow(
-                "SELECT * FROM giveaways WHERE channel_id = $1 ORDER BY end_time DESC LIMIT 1",
-                channel.id
-            )
-            if not giveaway:
-                return await ctx.warn("No giveaways found in this channel.")
-
-            message_id = str(giveaway["message_id"])  # Use the message ID from the DB.
-        else:
-            # Use provided message id.
-            try:
-                message_id = int(message_id)
-            except ValueError:
-                return await ctx.warn("Invalid Message ID.", ephemeral=True)
-
-            giveaway = await self.bot.db.fetchrow("SELECT * FROM giveaways WHERE message_id = $1", message_id)
-
-            if not giveaway:
-                return await ctx.warn("Giveaway not found.", ephemeral=True)
-
-
-        try:
-            message_id = int(message_id) #Convert message id
-        except ValueError:
-            return await ctx.warn("Invalid Message ID.", ephemeral=True)
-
-
-        try:
-            message = await channel.fetch_message(message_id)
-        except discord.NotFound:
-            return await ctx.warn("Giveaway message not found.", ephemeral=True)
-
-        reaction = discord.utils.get(message.reactions, emoji="🎉")
-        if not reaction:
-            return await ctx.warn("🎉 reaction not found on the giveaway message.", ephemeral=True)
-
-        users: List[discord.User] = []  # Type hint for users
-        async for user in reaction.users():
-            if user.id != self.bot.user.id:
-                users.append(user)
-
-        if not users:
-            return await ctx.warn("No one entered the giveaway.", ephemeral=True)
-
-        winners_count = giveaway["winners"]
-        if len(users) < winners_count:
-            winners_count = len(users)
-
-        # Get the previously mentioned winners (if any)
-        previous_winners: List[discord.Member] = list(message.mentions)  # Copy the list
-
-        winners: List[discord.User] = []  # Type hint for winners
-
-        available_users = users[:]  # Create a copy to avoid modifying original
-
-        for _ in range(winners_count):
-            if not available_users:
-                break  # No more users to pick from
-
-            winner = random.choice(available_users)
-            while winner in previous_winners and len(available_users) > 1:  # Avoid picking the same person
-                available_users.remove(winner) # Remove to prevent re-picking on the next iteration
-                if not available_users:
-                  break  #No more users
-                winner = random.choice(available_users) #Pick again
-
-            if not available_users:
-              break # No more users
-
-            winners.append(winner)
-
-            if winner in available_users: # Double check it's still there because of the loop
-              available_users.remove(winner)  # Remove the winner to prevent picking again in the same roll
-
-        if not winners:
-            return await ctx.warn("No eligible users available to reroll.")
-
-        winners_mention = ", ".join(winner.mention for winner in winners)
-
-        await ctx.approve(f"Congratulations to the new winners: {winners_mention} for the **{giveaway['prize']}**!")
-        await channel.send(f"Reroll Winners: {winners_mention}")
 
     @command(
         name="donate"
