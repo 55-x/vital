@@ -237,7 +237,7 @@ class Moderation(Cog, name="Moderation"):
         name='untimeout',
         usage='<member> (reason)',
         example='@network feeling generous',
-        aliases=['ut']
+        aliases=['ut', 'uto']
     )
     @commands.has_permissions(moderate_members=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
