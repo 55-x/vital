@@ -117,36 +117,28 @@ CREATE TABLE IF NOT EXISTS lastfm (
 );
 
 CREATE TABLE IF NOT EXISTS giveaways (
-    id SERIAL PRIMARY KEY,
     guild_id BIGINT NOT NULL,
     channel_id BIGINT NOT NULL,
-    message_id BIGINT NOT NULL,
+    message_id BIGINT PRIMARY KEY,
     prize TEXT NOT NULL,
-    winners INTEGER NOT NULL DEFAULT 1,
+    winners INTEGER NOT NULL,
     end_time TIMESTAMP WITH TIME ZONE NOT NULL,
-    started_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    repping_vanity BOOLEAN NOT NULL DEFAULT FALSE,
+    in_voice_channel BOOLEAN NOT NULL DEFAULT FALSE,
     is_ended BOOLEAN NOT NULL DEFAULT FALSE,
     is_cancelled BOOLEAN NOT NULL DEFAULT FALSE
 );
 
-CREATE INDEX IF NOT EXISTS idx_giveaways_guild_id ON giveaways(guild_id);
-CREATE INDEX IF NOT EXISTS idx_giveaways_message_id ON giveaways(message_id);
-CREATE INDEX IF NOT EXISTS idx_giveaways_end_time ON giveaways(end_time) WHERE NOT is_ended AND NOT is_cancelled;
-
 CREATE TABLE IF NOT EXISTS giveaway_entries (
-    id SERIAL PRIMARY KEY,
-    giveaway_id INTEGER NOT NULL REFERENCES giveaways(id) ON DELETE CASCADE,
+    giveaway_id BIGINT NOT NULL,
     user_id BIGINT NOT NULL,
-    entered_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
-    UNIQUE(giveaway_id, user_id)
+    PRIMARY KEY (giveaway_id, user_id),
+    FOREIGN KEY (giveaway_id) REFERENCES giveaways (message_id) ON DELETE CASCADE
 );
 
-CREATE INDEX IF NOT EXISTS idx_giveaway_entries_giveaway_id ON giveaway_entries(giveaway_id);
-
 CREATE TABLE IF NOT EXISTS giveaway_winners (
-    id SERIAL PRIMARY KEY,
-    giveaway_id INTEGER NOT NULL REFERENCES giveaways(id) ON DELETE CASCADE,
+    giveaway_id BIGINT NOT NULL,
     user_id BIGINT NOT NULL,
-    selected_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
-    UNIQUE(giveaway_id, user_id)
+    PRIMARY KEY (giveaway_id, user_id),
+    FOREIGN KEY (giveaway_id) REFERENCES giveaways (message_id) ON DELETE CASCADE
 );
