@@ -15,7 +15,7 @@ from typing import Literal
 
 from async_timeout import timeout
 from discord import Attachment, Embed, Member, Message, VoiceState
-from discord.ext.commands import Cog, CommandError, command, BucketType, cooldown
+from discord.ext.commands import Cog, CommandError, command, BucketType, cooldown, hybrid_command
 from pomice import NodePool, NoNodesAvailable, Player, Playlist, Track, Equalizer
 from discord.utils import utcnow
 
@@ -533,7 +533,7 @@ class Music(Cog):
             f"Removed [**{track.title}**]({track.uri}) from the queue"
         )
 
-    @command(
+    @hybrid_command(
         name="volume",
         usage="<percentage>",
         example="45%",
