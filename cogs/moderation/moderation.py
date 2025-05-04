@@ -247,10 +247,13 @@ class Moderation(Cog, name="Moderation"):
     )
     @commands.has_permissions(moderate_members=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
-    async def untimeout(self, ctx: VitalContext, member: Member, reason: str = None) -> None:
+    async def untimeout(self, ctx: VitalContext, member: Member = None, reason: str = None) -> None:
         """
         Untimeout a member from the server
         """
+
+        if not member:
+            return await ctx.send_help()
 
         if member.id == ctx.author.id:
             return await ctx.deny("You can't untimeout yourself.")
