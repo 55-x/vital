@@ -1207,7 +1207,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         await ctx.send(f"Giveaway created in {channel.mention}!", delete_after=5)
         await ctx.message.delete()
 
-    @command(
+    @giveaways.command(
         name="reroll",
         usage="<message id>",
         example="1368391...",
