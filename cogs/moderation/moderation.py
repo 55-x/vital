@@ -196,7 +196,7 @@ class Moderation(Cog, name="Moderation"):
         name='timeout',
         usage='<member> <duration> (reason)',
         example='@network 1h spamming',
-        aliases=['tm']
+        aliases=['tm', "to"]
     )
     @commands.has_permissions(moderate_members=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
