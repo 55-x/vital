@@ -1582,6 +1582,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         example="is dar famous?",
         aliases=['qp']
     )
+    @cooldown(1, 5, BucketType.user)
     @has_permissions(manage_messages=True)
     async def quickpoll(self, ctx: VitalContext, *, message: str = None):
         """
