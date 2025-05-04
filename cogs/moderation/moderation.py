@@ -352,7 +352,7 @@ class Moderation(Cog, name="Moderation"):
     )
     @has_permissions(manage_roles=True)
     @cooldown(1, 2.5, commands.BucketType.user)
-    async def role(self, ctx: VitalContext, member: discord.Member = None, roles: Greedy[Union[discord.Role | Role | str]] = None, *, reason: str = None) -> None:
+    async def role(self, ctx: VitalContext, member: discord.Member = None, roles: Greedy[Union[discord.Role | Role]] = None, *, reason: str = None) -> None:
         """
         Add or remove roles from a member.
         """
