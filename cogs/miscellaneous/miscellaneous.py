@@ -20,7 +20,7 @@ from time import time, monotonic
 from discord.utils import format_dt, utcnow
 import datetime
 from datetime import timezone
-from typing import Union
+from typing import Union, List, Optional
 
 
 
@@ -1209,31 +1209,48 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
     @giveaways.command(
         name="reroll",
-        usage="<message id>",
-        example="1368391...",
+        description="Reroll a giveaway to pick new winners.",
     )
     @has_permissions(manage_channels=True)
     @cooldown(1, 2.5, BucketType.guild)
-    async def reroll(self, ctx: VitalContext, message_id: str):
+    async def giveaway_reroll(self, ctx: VitalContext, message_id: Optional[str] = None):
         """
         Reroll a giveaway.
         """
+
+        channel = ctx.channel  # Get the current channel
+
+        if message_id is None:
+            # Find the most recent giveaway in this channel
+            giveaway = await self.bot.db.fetchrow(
+                "SELECT * FROM giveaways WHERE channel_id = $1 ORDER BY end_time DESC LIMIT 1",
+                channel.id
+            )
+            if not giveaway:
+                return await ctx.warn("No giveaways found in this channel.")
+
+            message_id = str(giveaway["message_id"])  # Use the message ID from the DB.
+        else:
+            # Use provided message id.
+            try:
+                message_id = int(message_id)
+            except ValueError:
+                return await ctx.warn("Invalid Message ID.", ephemeral=True)
+
+            giveaway = await self.bot.db.fetchrow("SELECT * FROM giveaways WHERE message_id = $1", message_id)
+
+            if not giveaway:
+                return await ctx.warn("Giveaway not found.", ephemeral=True)
+
+
         try:
-            message_id = int(message_id)
+            message_id = int(message_id) #Convert message id
         except ValueError:
             return await ctx.warn("Invalid Message ID.", ephemeral=True)
 
-        giveaway = await self.bot.db.fetchrow("SELECT * FROM giveaways WHERE message_id = $1", message_id)
-
-        if not giveaway:
-            return await ctx.warn("Giveaway not found.", ephemeral=True)
-
-        channel = self.bot.get_channel(giveaway["channel_id"])
-        if not channel:
-            return await ctx.warn("Channel not found.", ephemeral=True)
 
         try:
-            message = await channel.fetch_message(giveaway["message_id"])
+            message = await channel.fetch_message(message_id)
         except discord.NotFound:
             return await ctx.warn("Giveaway message not found.", ephemeral=True)
 
@@ -1241,7 +1258,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         if not reaction:
             return await ctx.warn("🎉 reaction not found on the giveaway message.", ephemeral=True)
 
-        users = []
+        users: List[discord.User] = []  # Type hint for users
         async for user in reaction.users():
             if user.id != self.bot.user.id:
                 users.append(user)
@@ -1253,33 +1270,39 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         if len(users) < winners_count:
             winners_count = len(users)
 
-        winners = []
-        rerolled_winners = []
-        if message.mentions:
-          original_winners = message.mentions
-          import random
-          for i in range(winners_count):
-              winner = random.choice(users)
-              while winner in original_winners:
-                  users.remove(winner)
-                  if not users:
-                    break
-                  winner = random.choice(users)
-              if not users:
-                break
-              winners.append(winner)
-        else:
-          import random
-          for i in range(winners_count):
-              winner = random.choice(users)
-              winners.append(winner)
+        # Get the previously mentioned winners (if any)
+        previous_winners: List[discord.Member] = list(message.mentions)  # Copy the list
+
+        winners: List[discord.User] = []  # Type hint for winners
+
+        available_users = users[:]  # Create a copy to avoid modifying original
+
+        for _ in range(winners_count):
+            if not available_users:
+                break  # No more users to pick from
+
+            winner = random.choice(available_users)
+            while winner in previous_winners and len(available_users) > 1:  # Avoid picking the same person
+                available_users.remove(winner) # Remove to prevent re-picking on the next iteration
+                if not available_users:
+                  break  #No more users
+                winner = random.choice(available_users) #Pick again
+
+            if not available_users:
+              break # No more users
+
+            winners.append(winner)
+
+            if winner in available_users: # Double check it's still there because of the loop
+              available_users.remove(winner)  # Remove the winner to prevent picking again in the same roll
 
         if not winners:
-           return await ctx.warn("No one new entered the giveaway.", ephemeral=True)
+            return await ctx.warn("No eligible users available to reroll.")
 
         winners_mention = ", ".join(winner.mention for winner in winners)
 
         await ctx.approve(f"Congratulations to the new winners: {winners_mention} for the **{giveaway['prize']}**!")
+        await channel.send(f"Reroll Winners: {winners_mention}")
 
     @command(
         name="donate"
