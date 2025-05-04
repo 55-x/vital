@@ -1208,6 +1208,80 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         await ctx.message.delete()
 
     @command(
+        name="reroll",
+        usage="<message id>",
+        example="1368391...",
+    )
+    @has_permissions(manage_channels=True)
+    @cooldown(1, 2.5, BucketType.guild)
+    async def reroll(self, ctx: VitalContext, message_id: str):
+        """
+        Reroll a giveaway.
+        """
+        try:
+            message_id = int(message_id)
+        except ValueError:
+            return await ctx.warn("Invalid Message ID.", ephemeral=True)
+
+        giveaway = await self.bot.db.fetchrow("SELECT * FROM giveaways WHERE message_id = $1", message_id)
+
+        if not giveaway:
+            return await ctx.warn("Giveaway not found.", ephemeral=True)
+
+        channel = self.bot.get_channel(giveaway["channel_id"])
+        if not channel:
+            return await ctx.warn("Channel not found.", ephemeral=True)
+
+        try:
+            message = await channel.fetch_message(giveaway["message_id"])
+        except discord.NotFound:
+            return await ctx.warn("Giveaway message not found.", ephemeral=True)
+
+        reaction = discord.utils.get(message.reactions, emoji="🎉")
+        if not reaction:
+            return await ctx.warn("🎉 reaction not found on the giveaway message.", ephemeral=True)
+
+        users = []
+        async for user in reaction.users():
+            if user.id != self.bot.user.id:
+                users.append(user)
+
+        if not users:
+            return await ctx.warn("No one entered the giveaway.", ephemeral=True)
+
+        winners_count = giveaway["winners"]
+        if len(users) < winners_count:
+            winners_count = len(users)
+
+        winners = []
+        rerolled_winners = []
+        if message.mentions:
+          original_winners = message.mentions
+          import random
+          for i in range(winners_count):
+              winner = random.choice(users)
+              while winner in original_winners:
+                  users.remove(winner)
+                  if not users:
+                    break
+                  winner = random.choice(users)
+              if not users:
+                break
+              winners.append(winner)
+        else:
+          import random
+          for i in range(winners_count):
+              winner = random.choice(users)
+              winners.append(winner)
+
+        if not winners:
+           return await ctx.warn("No one new entered the giveaway.", ephemeral=True)
+
+        winners_mention = ", ".join(winner.mention for winner in winners)
+
+        await ctx.approve(f"Congratulations to the new winners: {winners_mention} for the **{giveaway['prize']}**!")
+
+    @command(
         name="donate"
     )
     async def donate(self, ctx: VitalContext):
