@@ -200,7 +200,7 @@ class Moderation(Cog, name="Moderation"):
     )
     @commands.has_permissions(moderate_members=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
-    async def timeout(self, ctx: VitalContext, member: Member = None, duration: str, reason: str = None) -> None:
+    async def timeout(self, ctx: VitalContext, member: Member = None, duration: str  = None, reason: str = None) -> None:
         """
         Timeout a member from the server.
         """
