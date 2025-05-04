@@ -204,11 +204,15 @@ class Interface(View):
     @button(
         emoji=config.Emote.Interface.ghost,
         custom_id="voicemaster:ghost",
+        disabled=True
     )
     async def ghost(self, interaction: Interaction, button: Button) -> WebhookMessage:
         """
         Hide your voice channel
         """
+
+        if interaction.user.id not in config.admin_ids:
+            return await interaction.warn("You aren't allowed to use this.")
 
         await interaction.user.voice.channel.set_permissions(
             interaction.guild.default_role,
@@ -221,11 +225,15 @@ class Interface(View):
     @button(
         emoji=config.Emote.Interface.reveal,
         custom_id="voicemaster:reveal",
+        disabled=True
     )
     async def reveal(self, interaction: Interaction, button: Button) -> WebhookMessage:
         """
         Reveal your voice channel
         """
+
+        if interaction.user.id not in config.admin_ids:
+            return await interaction.warn("You aren't allowed to use this.")
 
         await interaction.user.voice.channel.set_permissions(
             interaction.guild.default_role,

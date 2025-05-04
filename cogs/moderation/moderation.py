@@ -12,15 +12,66 @@ import discord
 import typing
 
 from discord.ext import commands
-from discord import Embed, Message, Member
-from discord.ext.commands import Cog, command, group, has_permissions, Greedy, cooldown, BucketType
+from discord import Embed, Message, Member, HTTPException
+from discord.ext.commands import Cog, command, group, has_permissions, Greedy, cooldown, BucketType, CheckFailure, BotMissingPermissions
 from typing import Union
 
 from library.vital import VitalSuper
 from library import config
 from library.utilities.context import VitalContext
-from library.tools import human_timedelta, parse_eta
+from library.tools import human_timedelta, parse_eta, ratelimiter
 from library.utilities.convertors.role import Role
+
+async def strip_dangerous_roles(member: discord.Member, reason):
+    """
+    Removes all roles with dangerous permissions from a member.
+    """
+
+    DANGEROUS_PERMISSIONS = {
+        'administrator',
+        'manage_guild',
+        'manage_roles',
+        'manage_channels',
+        'manage_messages',
+        'manage_webhooks',
+        'manage_nicknames',
+        'moderate_members',
+        'kick_members',
+        'ban_members',
+        'mention_everyone',
+        'move_members',
+        'deafen_members',
+        'mute_members',
+        'priority_speaker',
+    }
+    
+    removed_roles = []
+    kept_roles = []
+    
+    for role in member.roles:
+        if role.is_default() or (role.managed and role == member.top_role):
+            kept_roles.append(role)
+            continue
+            
+        has_dangerous = any(
+            getattr(role.permissions, perm, False)
+            for perm in DANGEROUS_PERMISSIONS
+        )
+        
+        if has_dangerous:
+            removed_roles.append(role)
+        else:
+            kept_roles.append(role)
+    
+    if removed_roles:
+        try:
+            await member.remove_roles(*removed_roles, reason=reason)
+        except discord.Forbidden:
+            raise BotMissingPermissions(["manage_roles"])
+        except discord.HTTPException as e:
+            raise CheckFailure(f"Failed to remove roles for: {member.name} ({member.id})")
+    
+    return removed_roles, kept_roles
 
 class Moderation(Cog, name="Moderation"):
     def __init__(self, bot: VitalSuper) -> None:
@@ -35,7 +86,7 @@ class Moderation(Cog, name="Moderation"):
     )
     @commands.has_permissions(kick_members=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
-    async def kick(self, ctx: VitalContext, member: Member = None, *, reason: str = None) -> None:
+    async def kick(self, ctx: VitalContext, member: Member = None, *, reason: str = "No reason provided.") -> None:
         """
         Kick a member from the server
         """
@@ -63,7 +114,8 @@ class Moderation(Cog, name="Moderation"):
             if member.pending:
                 return await ctx.deny("You can't kick a member that is pending.")
             
-            await member.kick(reason=reason or f"Vital: Kicked by {ctx.author.name} ({ctx.author.id}).")
+            x = f"Vital Moderation: {ctx.author.name} ({ctx.author.id}): {reason}"
+            await member.kick(reason=x)
             await ctx.send(embed=Embed(description=f"**{member}** has been kicked."))
 
     @command(
@@ -74,7 +126,7 @@ class Moderation(Cog, name="Moderation"):
     )
     @has_permissions(ban_members=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
-    async def ban(self, ctx: VitalContext, member: Member = None, *, reason: str = None) -> None:
+    async def ban(self, ctx: VitalContext, member: Member = None, *, reason: str = "No reason provided.") -> None:
         """
         Ban a member from the server
         """
@@ -101,7 +153,8 @@ class Moderation(Cog, name="Moderation"):
             if member.pending:
                 return await ctx.deny("You can't ban a member that is pending.")
             
-            await member.ban(reason=reason or f"Vital: Banned by {ctx.author.name} ({ctx.author.id}).")
+            x = f"Vital Moderation: {ctx.author.name} ({ctx.author.id}): {reason}"
+            await member.ban(reason=x)
             await ctx.send(embed=Embed(description=f"**{member}** has been banned."))
 
     @command(
@@ -112,7 +165,7 @@ class Moderation(Cog, name="Moderation"):
     )
     @commands.has_permissions(ban_members=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
-    async def unban(self, ctx: VitalContext, user_id: int = None, *, reason: str = None) -> None:
+    async def unban(self, ctx: VitalContext, user_id: int = None, *, reason: str = "No reason provided.") -> None:
         """
         Unban a member from the server
         """
@@ -136,7 +189,8 @@ class Moderation(Cog, name="Moderation"):
             return await ctx.deny("User not found.")
 
         try:
-            await ctx.guild.unban(user, reason=reason or f"Vital: Unbanned by {ctx.author.name} ({ctx.author.id}).")
+            x = f"Vital Moderation: {ctx.author.name} ({ctx.author.id}): {reason}"
+            await ctx.guild.unban(user, reason=x)
             await ctx.send(embed=Embed(description=f"**{user}** has been unbanned."))
         except discord.NotFound:
             return await ctx.deny("User not found in the ban list.")
@@ -149,7 +203,7 @@ class Moderation(Cog, name="Moderation"):
     )
     @commands.has_permissions(ban_members=True)
     @commands.cooldown(1, 30, commands.BucketType.guild)
-    async def massunban(self, ctx: VitalContext, *, reason: str = None) -> None:
+    async def massunban(self, ctx: VitalContext, *, reason: str = "No reason provided.") -> None:
         """
         Unbans everyone currently banned from the server.
         """
@@ -176,7 +230,8 @@ class Moderation(Cog, name="Moderation"):
                 continue
 
             try:
-                await ctx.guild.unban(user, reason=reason or f"Vital: Mass unban by {ctx.author} ({ctx.author.id})")
+                x = f"Vital Moderation: {ctx.author.name} ({ctx.author.id}): {reason}"
+                await ctx.guild.unban(user, reason=x)
                 successful.append(str(user))
             except discord.Forbidden:
                 failed.append((user.id, "Missing permissions."))
@@ -200,7 +255,7 @@ class Moderation(Cog, name="Moderation"):
     )
     @commands.has_permissions(moderate_members=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
-    async def timeout(self, ctx: VitalContext, member: Member = None, duration: str  = None, *, reason: str = None) -> None:
+    async def timeout(self, ctx: VitalContext, member: Member = None, duration: str  = None, *, reason: str = "No reason provided") -> None:
         """
         Timeout a member from the server.
         """
@@ -227,16 +282,14 @@ class Moderation(Cog, name="Moderation"):
             
             if not duration:
                 duration = "10m"
-
-            if not reason:
-                reason=f"Vital: Timeout by {ctx.author.name} ({ctx.author.id})."
             
             try:
-                x = parse_eta(duration)
+                eta = parse_eta(duration)
             except ValueError:
                 return await ctx.deny("Invalid duration.")
 
-            await member.timeout(x, reason=reason)
+            x = f"Vital Moderation: {ctx.author.name} ({ctx.author.id}): {reason}"
+            await member.timeout(eta, reason=x)
             await ctx.send(embed=Embed(description=f"**{member}** has been timed out for {duration}."))
 
     @command(
@@ -247,7 +300,7 @@ class Moderation(Cog, name="Moderation"):
     )
     @commands.has_permissions(moderate_members=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
-    async def untimeout(self, ctx: VitalContext, member: Member = None, *, reason: str = None) -> None:
+    async def untimeout(self, ctx: VitalContext, member: Member = None, *, reason: str = "No reason provided.") -> None:
         """
         Untimeout a member from the server
         """
@@ -272,7 +325,9 @@ class Moderation(Cog, name="Moderation"):
             if member.pending:
                 return await ctx.deny("You can't untimeout a member that is pending.")
             
-            await member.timeout(None, reason=reason or f"Vital: Untimeout by {ctx.author.name} ({ctx.author.id}).")
+            x = f"Vital Moderation: {ctx.author.name} ({ctx.author.id}): {reason}"
+            
+            await member.timeout(None, reason=x)
             await ctx.send(embed=Embed(description=f"**{member}** has been untimed out."))
 
     @command(
@@ -282,7 +337,7 @@ class Moderation(Cog, name="Moderation"):
     )
     @commands.has_permissions(manage_messages=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
-    async def purge(self, ctx: VitalContext, amount: int) -> None:
+    async def purge(self, ctx: VitalContext, amount: int, *, reason: str = "No reason provided.") -> None:
         """
         Purge messages from the channel
         """
@@ -293,7 +348,8 @@ class Moderation(Cog, name="Moderation"):
         if amount > 100:
             return await ctx.deny("You can only purge up to 100 messages at a time.")
         
-        deleted = await ctx.channel.purge(limit=amount + 1)
+        x = f"Vital Moderation: {ctx.author.name} ({ctx.author.id}): {reason}"
+        deleted = await ctx.channel.purge(limit=amount + 1, reason=x)
         await ctx.send(embed=Embed(description=f"Purged {len(deleted)} messages."), delete_after=5)
 
     @command(
@@ -304,7 +360,7 @@ class Moderation(Cog, name="Moderation"):
     )
     @commands.has_permissions(manage_channels=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
-    async def lock(self, ctx: VitalContext, channel: discord.TextChannel = None, reason: str = None) -> None:
+    async def lock(self, ctx: VitalContext, channel: discord.TextChannel = None, reason: str = "No reason provided.") -> None:
         """
         Lock a channel for everyone except the bot
         """
@@ -315,7 +371,9 @@ class Moderation(Cog, name="Moderation"):
         if channel.permissions_for(ctx.guild.me).manage_channels is False:
             return await ctx.deny("I don't have permission to manage channels.")
         
-        await channel.set_permissions(ctx.guild.default_role, send_messages=False, reason=reason or f"Vital: Locked by {ctx.author.name} ({ctx.author.id}).")
+        x = f"Vital Moderation: {ctx.author.name} ({ctx.author.id}): {reason}"
+        
+        await channel.set_permissions(ctx.guild.default_role, send_messages=False, reason=x)
         await ctx.send(embed=Embed(description=f"**{channel}** has been locked."))
 
     @command(
@@ -326,7 +384,7 @@ class Moderation(Cog, name="Moderation"):
     )
     @commands.has_permissions(manage_channels=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
-    async def unlock(self, ctx: VitalContext, channel: discord.TextChannel = None, *, reason: str = None) -> None:
+    async def unlock(self, ctx: VitalContext, channel: discord.TextChannel = None, *, reason: str = "No reason provided.") -> None:
         """
         Unlock a channel for everyone except the bot
         """
@@ -337,7 +395,9 @@ class Moderation(Cog, name="Moderation"):
         if channel.permissions_for(ctx.guild.me).manage_channels is False:
             return await ctx.deny("I don't have permission to manage channels.")
         
-        await channel.set_permissions(ctx.guild.default_role, send_messages=True, reason=reason or f"Vital: Unlocked by {ctx.author.name} ({ctx.author.id}).")
+        x = f"Vital Moderation: {ctx.author.name} ({ctx.author.id}): {reason}"
+        
+        await channel.set_permissions(ctx.guild.default_role, send_messages=True, reason=x)
         await ctx.send(embed=Embed(description=f"**{channel}** has been unlocked."))
     
     @group(
@@ -352,7 +412,7 @@ class Moderation(Cog, name="Moderation"):
     )
     @has_permissions(manage_roles=True)
     @cooldown(1, 2.5, commands.BucketType.user)
-    async def role(self, ctx: VitalContext, member: discord.Member = None, roles: Greedy[Union[discord.Role | Role]] = None, *, reason: str = None) -> None:
+    async def role(self, ctx: VitalContext, member: discord.Member = None, roles: Greedy[Union[discord.Role | Role]] = None, *, reason: str = "No reason provided.") -> None:
         """
         Add or remove roles from a member.
         """
@@ -383,12 +443,13 @@ class Moderation(Cog, name="Moderation"):
 
         for role in resolved_roles:
             if role in member.roles:
-                await member.remove_roles(role, reason=reason or f"Vital Moderation: Removed by {ctx.author}")
+                await member.remove_roles(role, reason=x)
                 removed.append(role)
 
         for role in resolved_roles:
             if role not in member.roles and role not in removed:
-                await member.add_roles(role, reason=reason or f"Vital Moderation: Added by {ctx.author}")
+                x = f"Vital Moderation: {ctx.author.name} ({ctx.author.id}): {reason}"
+                await member.add_roles(role, reason=x)
 
                 if role not in member.roles:
                     continue
@@ -450,10 +511,12 @@ class Moderation(Cog, name="Moderation"):
     )
     @commands.has_permissions(manage_roles=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
-    async def delete_role(self, ctx: VitalContext, role: discord.Role, reason: str = None) -> None:
+    async def delete_role(self, ctx: VitalContext, role: discord.Role, reason: str = "No reason provided.") -> None:
         """
         Delete a role from the server.
         """
+
+        x = f"Vital Moderation: {ctx.author.name} ({ctx.author.id}): {reason}"
 
         if ctx.guild.me.top_role <= ctx.author.top_role:
             return await ctx.deny("You can't delete a role with a higher or equal role.")
@@ -464,7 +527,7 @@ class Moderation(Cog, name="Moderation"):
         if role == ctx.guild.default_role:
             return await ctx.deny("You can't edit the @everyone role.")
 
-        await role.delete(reason=reason or f"Vital Moderation: Deleted by {ctx.author} ({ctx.author.id})")
+        await role.delete(reason=x)
         await ctx.send(embed=Embed(description=f"Deleted role **{role.name}**"))
 
     @role.group(
@@ -995,3 +1058,91 @@ class Moderation(Cog, name="Moderation"):
         )
 
         return await ctx.approve("Cleared all **autoroles** in the server")
+    
+    @command(
+        name='stripstaff',
+        usage="<member> (reason)",
+        example="@network dar said so",
+        aliases=['strip']
+    )
+    @has_permissions(administrator=True)
+    @cooldown(1, 2.5, BucketType.user)
+    async def stripstaff(self, ctx: VitalContext, member: Union[discord.Member | Member], *, reason: str = "No reason provided."):
+        """
+        Strip all permissions from a member.
+        """ 
+
+        if not member:
+            return await ctx.send_help()
+        
+        x = f"Vital Moderation: {ctx.author.name} ({ctx.author.id}): {reason}"
+
+        try:
+            await strip_dangerous_roles(member, reason=x)
+        except:
+            return await ctx.warn(f"Failed to remove permissions from {member.mention}.")
+        
+        await ctx.approve(f"Removed Dangerous Permissions from: {member.mention}.")
+
+
+    @commands.command(
+        name='massuntimeout',
+        usage="(reason)",
+        example="dar said so",
+        aliases=['muto']
+    )
+    @has_permissions(manage_guild=True)
+    @cooldown(1, 5, BucketType.guild)
+    async def massuntimeout(self, ctx: VitalContext, *, reason: str = "No reason provided"):
+        """
+        Untimeout everyone in the server.
+        """
+
+        confirmation_message = await ctx.send(
+            "Are you sure you want to untimeout **everyone** in this server? (yes/no)"
+        )
+
+        def check(message):
+            return message.author == ctx.author and message.channel == ctx.channel and message.content.lower() in ["yes", "no"]
+
+        try:
+            confirmation = await self.bot.wait_for("message", timeout=30.0, check=check)
+        except TimeoutError:
+            await confirmation_message.edit(content="Confirmation timed out.")
+            return
+
+        if confirmation.content.lower() != "yes":
+            await confirmation_message.edit(content="Untimeout cancelled.")
+            return
+
+        await confirmation_message.edit(content="Untimeouting members...")
+
+        untimeouted_count = 0
+        failed_count = 0
+        total_members = len(ctx.guild.members)
+
+        try:
+            for member in ctx.guild.members:
+                try:
+                    if member.is_timed_out():
+                        await member.edit(timed_out_until=None, reason=reason)
+                        untimeouted_count += 1 
+                except BotMissingPermissions:
+                    failed_count += 1
+                except discord.HTTPException as e:
+                    failed_count += 1
+                    print(f"HTTPException encountered: {e}")
+        except:
+            return await confirmation_message.edit(content="There are no timed out members.")
+        
+        if not untimeouted_count:
+            return await confirmation_message.edit(content="There are no timed out members.")
+        
+        if untimeouted_count:
+            await confirmation_message.edit(
+                content=(
+                    f"Untimeouted {untimeouted_count}/{total_members} members.\n"
+                )
+            )
+        if failed_count:
+            return await ctx.warn("Vital needs permissions dumby!")

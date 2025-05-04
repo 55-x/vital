@@ -86,7 +86,7 @@ class VitalSuper(AutoShardedBot):
             ),
             activity=Activity(
                 type=ActivityType.competing,
-                name=f",help",
+                name=f",help | /yea",
             ),
             help_command=None,
             owner_ids=config.owner_ids,
@@ -182,6 +182,10 @@ class VitalSuper(AutoShardedBot):
         """Gets the prefix for commands in a guild."""
         if not message.guild:
             return when_mentioned(self, message)
+        
+        if self.user.id == 1367261839477571794:
+            prefix = ";"
+            return when_mentioned_or(prefix)(self, message)
 
         prefix = await self.db.fetchval(
             """

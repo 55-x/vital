@@ -18,7 +18,8 @@ from discord.ext.commands import (
     cooldown,
     group,
     has_permissions,
-    command
+    command,
+    CheckFailure
 )
 from discord.utils import format_dt, utcnow
 from discord.ext import commands, tasks
@@ -106,19 +107,18 @@ class VoiceMaster(Cog):
                 for index, row in enumerate(rows, start=1):
                     member = guild.get_member(row["user_id"])
                     if member not in guild.members:
-                        await self.bot.db.execute( # No need to return, just await
+                        await self.bot.db.execute(
                             """
                             DELETE FROM voicemaster.leaderboard WHERE user_id = $1
                             """,
                             row["user_id"]
                         )
-                        continue  # Skip to the next member after deleting
+                        continue
 
                     row_id += 1
                     name = member.display_name if member else f"<@{row['user_id']}>"
                     time_str = str(timedelta(seconds=row["total_voice_time"]))
                     
-                    # Add the crown emoji to the top player (row_id == 1)
                     if row_id == 1:
                         nt = f"`👑`: "
                     else:
@@ -194,7 +194,7 @@ class VoiceMaster(Cog):
         if after.channel.id == configuration.get("unmute_channel_id"):
             return
         
-        if retry_after := ratelimiter("voicemaster:create", key=member, rate=2, per=20):
+        if retry_after := ratelimiter("voicemaster:create", key=member, rate=2, per=3):
             try:
                 await member.move_to(member.voice.channel)
             except HTTPException:
@@ -306,6 +306,64 @@ class VoiceMaster(Cog):
             except discord.HTTPException:
                 pass
 
+    @Cog.listener("on_voice_state_update")
+    async def automatic_unmute(self, member: discord.Member, before: VoiceState, after: VoiceState):
+        """
+        Automatically unmute, undeafen, and move users to the join-to-create channel.
+        """
+
+        if before.channel == after.channel:
+            return
+
+        try:
+            config = await self.bot.db.fetchrow(
+                """
+                SELECT unmute_channel_id, channel_id  -- SELECT both needed columns
+                FROM voicemaster.configuration
+                WHERE guild_id = $1
+                """,
+                member.guild.id
+            )
+
+            if not config:
+                return
+
+            unmute_channel_id = config['unmute_channel_id']
+            join_channel_id = config['channel_id']
+
+            if after.channel and after.channel.id == unmute_channel_id:
+
+                try:
+                    await member.edit(mute=False, deafen=False)
+
+                except discord.Forbidden:
+                    return
+
+                join_channel = member.guild.get_channel(join_channel_id)
+
+                if join_channel:
+                    if retry_after := ratelimiter("voicemaster:autounmute", key=member.id, rate=2, per=2):
+                        print(f"Rate limited for {member.name}.  Trying to move in {retry_after} seconds")
+                        try:
+                            await member.move_to(None)
+                        except HTTPException as e:
+                            pass
+                        return
+
+                    try:
+                        await member.move_to(join_channel)
+                    except HTTPException as e:
+                        pass
+                    except discord.Forbidden:
+                        pass
+
+                else:
+                    return
+            else:
+                return
+
+        except Exception as e:
+            print(f"An error occurred in automatic_unmute: {type(e).__name__} - {e}")
 
     @Cog.listener("on_voice_state_update")
     async def remove_channel(
@@ -360,6 +418,7 @@ class VoiceMaster(Cog):
     async def cog_check(self, ctx: VitalContext) -> bool:
         if ctx.command.qualified_name in (
             "voicemaster",
+            "voicemaster fixinterface",
             "voicemaster setup",
             "voicemaster reset",
             "voicemaster category",
@@ -425,6 +484,67 @@ class VoiceMaster(Cog):
         """
 
         return await ctx.send_help()
+    
+    @voicemaster.command(name='fixinterface')
+    @cooldown(1, 30, BucketType.guild)
+    @has_permissions(manage_guild=True)
+    async def voicemaster_fixinterace(self, ctx: VitalContext):
+        """
+        Change the channel of the voicemaster interface.
+        """
+
+        try:
+
+            embed = Embed(
+                color=config.Color.default,
+                title=f"Voice Control",
+                description="Click the buttons below to control your voice channel",
+            )
+            embed.set_author(
+                name=ctx.guild.name,
+                icon_url=ctx.guild.icon,
+            )
+            embed.set_thumbnail(url=self.bot.user.display_avatar)
+
+            embed.add_field(
+                name="**Button Usage**",
+                value=(
+                    f"{config.Emote.Interface.lock} — [`Lock`]({config.support_server}) the voice channel\n"
+                    f"{config.Emote.Interface.unlock} — [`Unlock`]({config.support_server}) the voice channel\n"
+                    f"{config.Emote.Interface.ghost} — [`Ghost`]({config.support_server}) the voice channel\n"
+                    f"{config.Emote.Interface.reveal} — [`Reveal`]({config.support_server}) the voice channel\n"
+                    f"{config.Emote.Interface.claim} — [`Claim`]({config.support_server}) the voice channel\n"
+                    f"{config.Emote.Interface.disconnect} — [`Disconnect`]({config.support_server}) a member\n"
+                    f"{config.Emote.Interface.activity} — [`Start`]({config.support_server}) a new voice channel activity\n"
+                    f"{config.Emote.Interface.information} — [`View`]({config.support_server}) channel information\n"
+                    f"{config.Emote.Interface.increase} — [`Increase`]({config.support_server}) the user limit\n"
+                    f"{config.Emote.Interface.decrease} — [`Decrease`]({config.support_server}) the user limit\n"
+                ),
+            )
+
+            interface_channel = await self.bot.db.fetchval(
+                """
+                SELECT interface_id FROM voicemaster.configuration
+                WHERE guild_id = $1
+                """,
+                ctx.guild.id
+            )
+
+            if not interface_channel:
+                return await ctx.warn("This server hasn't setup voicemaster.")
+
+            x = await ctx.guild.fetch_channel(interface_channel)
+            await x.send(
+                embed=embed,
+                view=Interface(self.bot),
+            )
+
+            await ctx.approve("Updated the current voicemaster interface.")
+
+        except:
+            raise CheckFailure("Failed to send to the interface channel.")
+
+
 
     @voicemaster.command(name="setup")
     @cooldown(1, 30, BucketType.guild)
@@ -965,6 +1085,9 @@ class VoiceMaster(Cog):
         Hide your voice channel
         """
 
+        if ctx.author.id not in config.admin_ids:
+            return await ctx.warn("You aren't allowed to use this.")
+
         await ctx.author.voice.channel.set_permissions(
             ctx.guild.default_role,
             view_channel=False,
@@ -978,6 +1101,9 @@ class VoiceMaster(Cog):
         """
         Reveal your voice channel
         """
+
+        if ctx.author.id not in config.admin_ids:
+            return await ctx.warn("You aren't allowed to use this.")
 
         await ctx.author.voice.channel.set_permissions(
             ctx.guild.default_role,
@@ -1392,7 +1518,7 @@ class VoiceMaster(Cog):
             member = ctx.guild.get_member(row['user_id'])
             name = member.display_name if member else f"<@{row['user_id']}>"
             time_str = str(timedelta(seconds=row['total_voice_time']))
-            lines.append(f"**[{name}](https://discord.com/users/{row['user_id']})** — `{time_str}`")  # Add the entry number
+            lines.append(f"**[{name}](https://discord.com/users/{row['user_id']})** — `{time_str}`")
 
         return await ctx.paginate(
             discord.Embed(
