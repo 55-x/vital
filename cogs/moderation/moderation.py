@@ -35,7 +35,7 @@ class Moderation(Cog, name="Moderation"):
     )
     @commands.has_permissions(kick_members=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
-    async def kick(self, ctx: VitalContext, member: Member = None, reason: str = None) -> None:
+    async def kick(self, ctx: VitalContext, member: Member = None, *, reason: str = None) -> None:
         """
         Kick a member from the server
         """
@@ -74,7 +74,7 @@ class Moderation(Cog, name="Moderation"):
     )
     @has_permissions(ban_members=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
-    async def ban(self, ctx: VitalContext, member: Member = None, reason: str = None) -> None:
+    async def ban(self, ctx: VitalContext, member: Member = None, *, reason: str = None) -> None:
         """
         Ban a member from the server
         """
@@ -112,7 +112,7 @@ class Moderation(Cog, name="Moderation"):
     )
     @commands.has_permissions(ban_members=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
-    async def unban(self, ctx: VitalContext, user_id: int = None, reason: str = None) -> None:
+    async def unban(self, ctx: VitalContext, user_id: int = None, *, reason: str = None) -> None:
         """
         Unban a member from the server
         """
@@ -200,7 +200,7 @@ class Moderation(Cog, name="Moderation"):
     )
     @commands.has_permissions(moderate_members=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
-    async def timeout(self, ctx: VitalContext, member: Member = None, duration: str  = None, reason: str = None) -> None:
+    async def timeout(self, ctx: VitalContext, member: Member = None, duration: str  = None, *, reason: str = None) -> None:
         """
         Timeout a member from the server.
         """
@@ -247,7 +247,7 @@ class Moderation(Cog, name="Moderation"):
     )
     @commands.has_permissions(moderate_members=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
-    async def untimeout(self, ctx: VitalContext, member: Member = None, reason: str = None) -> None:
+    async def untimeout(self, ctx: VitalContext, member: Member = None, *, reason: str = None) -> None:
         """
         Untimeout a member from the server
         """
@@ -326,7 +326,7 @@ class Moderation(Cog, name="Moderation"):
     )
     @commands.has_permissions(manage_channels=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
-    async def unlock(self, ctx: VitalContext, channel: discord.TextChannel = None, reason: str = None) -> None:
+    async def unlock(self, ctx: VitalContext, channel: discord.TextChannel = None, *, reason: str = None) -> None:
         """
         Unlock a channel for everyone except the bot
         """
