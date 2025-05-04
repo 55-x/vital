@@ -56,7 +56,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
     @giveaway.command(
         name="start",
-        usage="<duration> <winners> <prize> vanity(true/false) voice(true/false) [channel]",
+        usage="<duration> <winners> vanity(true/false) voice(true/false) (channel) <prize>",
         example="10m 1 10$ nitro True False #gift",
         aliases=['s'],
     )
