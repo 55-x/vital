@@ -1598,8 +1598,8 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                     description=message
                 )
             )
-            x.add_reaction("⬆️")
-            x.add_reaction("⬇️")
+            await x.add_reaction("⬆️")
+            await x.add_reaction("⬇️")
 
         else:
             raise CheckFailure("Failed to add reaction to message.")
