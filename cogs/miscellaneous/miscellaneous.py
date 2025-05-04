@@ -262,7 +262,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             else:
                 updated_desc_lines.append(line)
 
-        updated_desc_lines.append(f"\n**Winners**: {', '.join(winners_mention)}")
+        updated_desc_lines.append(f"\n**Winners**: {winners_mention}")
 
         new_embed.description = '\n'.join(updated_desc_lines)
 
@@ -470,7 +470,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             return
 
         try:
-            # Fetch the giveaway based on message_id and ensure it's active
             giveaway = await self.bot.db.fetchrow(
                 """
                 SELECT message_id, repping_vanity, in_voice_channel, prize, winners
@@ -480,19 +479,17 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 payload.message_id
             )
             if not giveaway:
-                return  # Giveaway not found or is not active
+                return
 
             if payload.emoji.name != "🎉":
-                return # only handle "🎉" reaction
+                return
 
-            # Fetch member to check for requirements
             try:
                 member = await channel.guild.fetch_member(payload.user_id)
             except discord.NotFound:
-                return #User left server
+                return
 
-            valid_user = True #User is initially valid
-            #Check Requirements
+            valid_user = True
             if giveaway['repping_vanity']:
                 if not member.premium_since:
                     valid_user = False
@@ -513,22 +510,19 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                     valid_user = False
 
             if not valid_user:
-              return # User doesn't meet requirements, so don't add entry.
+              return
 
             message = await channel.fetch_message(payload.message_id)
 
-            # Ensure the message is valid
             if not message:
                 return
 
-            # Insert into giveaway_entries
             await self.bot.db.execute(
                 "INSERT INTO giveaway_entries (giveaway_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
                 payload.message_id, payload.user_id
             )
 
-            # Update entry count in embed (more efficient than before)
-            users: List[discord.User] = []  # Type hint for users
+            users: List[discord.User] = []
             reaction = discord.utils.get(message.reactions, emoji="🎉")
 
             if reaction:
@@ -544,7 +538,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 for i, line in enumerate(desc_lines):
                     if line.startswith("**Entries**:"):
                         desc_lines[i] = f"**Entries**: {entry_count:,}"
-                        embed.description = '\n'.join(desc_lines) #Set new descriptions
+                        embed.description = '\n'.join(desc_lines)
                         break
                 await message.edit(embed=embed)
 
@@ -561,7 +555,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             return
 
         try:
-            # Fetch the giveaway based on message_id and ensure it's active
             giveaway = await self.bot.db.fetchrow(
                 """
                 SELECT message_id, repping_vanity, in_voice_channel, prize, winners
@@ -572,25 +565,23 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             )
 
             if not giveaway:
-                return  # Giveaway not found or is not active
+                return
 
             if payload.emoji.name != "🎉":
-              return # only handle "🎉" reaction
+              return
 
 
             message = await channel.fetch_message(payload.message_id)
 
             if not message:
-                return # Message is invalid
+                return
 
-            # Remove the reaction from giveaway_entries table
             await self.bot.db.execute(
                 "DELETE FROM giveaway_entries WHERE giveaway_id = $1 AND user_id = $2",
                 payload.message_id, payload.user_id
             )
 
-            # Update entry count in embed
-            users: List[discord.User] = []  # Type hint for users
+            users: List[discord.User] = []
             reaction = discord.utils.get(message.reactions, emoji="🎉")
 
             if reaction:
@@ -1572,7 +1563,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
 
             await ctx.approve(f"Moved {moved} member(s) from {origin_channel.mention} to {destination_channel.mention}.\nFailed to move {failed} member(s).\nEstimated time remaining: {eta_string}")
-
 
 
     @command(
