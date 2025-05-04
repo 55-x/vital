@@ -1327,3 +1327,16 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
 
             await ctx.approve(f"Moved {moved} member(s) from {origin_channel.mention} to {destination_channel.mention}.\nFailed to move {failed} member(s).\nEstimated time remaining: {eta_string}")
+
+
+
+    @command(
+        name="blacktea"
+    )
+    @cooldown(1, 2.5, BucketType.user)
+    async def blacktea(self, ctx: VitalContext):
+        """
+        Play a game of blacktea!
+        """
+
+        return await ctx.warn("This command is currently disabled, it will be released after beta is finished.")
