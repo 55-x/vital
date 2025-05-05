@@ -1662,9 +1662,9 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             raise CheckFailure("Failed to add reaction to message.")
         
 
-    @command(name='listtimeouts')
+    @command(name='timeouts')
     @cooldown(1, 2.5, BucketType.user)
-    async def listtimeouts(self, ctx: VitalContext):
+    async def timeouts(self, ctx: VitalContext):
         """
         View the list of people who are timed out.
         """
