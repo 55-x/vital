@@ -1678,7 +1678,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         if not members:
             return await ctx.warn("No members are currently timed out.")
 
-        description = "\n".join(f"{member.mention} {human_timedelta(member.timed_out_until, suffix=False)}" for member in members)
+        description = "\n".join(f"{member.mention} - `{human_timedelta(member.timed_out_until, suffix=True)}`" for member in members)
 
         embed = discord.Embed(
             title="Members in Timeout",
