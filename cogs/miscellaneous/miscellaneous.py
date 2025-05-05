@@ -12,9 +12,10 @@ import re
 import asyncio
 import io
 import random
+import asyncpg
 
 from discord.ext import commands, tasks
-from discord.ext.commands import Cog, command, group, cooldown, BucketType, has_permissions, CheckFailure
+from discord.ext.commands import Cog, command, group, cooldown, BucketType, has_permissions, CheckFailure, Command, Group
 from discord import Embed
 from time import time, monotonic
 from discord.utils import format_dt, utcnow
@@ -43,7 +44,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
     def cog_unload(self):
         self.check_giveaways.cancel()
 
-    @commands.group(
+    @group(
         name="giveaway",
         usage="<subcommand> (args)",
         example="start 10m 1 True True $10 nitro",
@@ -64,7 +65,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         aliases=['s'],
     )
     @has_permissions(manage_guild=True)
-    @cooldown(1, 10, commands.BucketType.guild)
+    @cooldown(1, 10, BucketType.guild)
     async def giveaway_start(
         self, ctx: VitalContext,
         duration: str,
@@ -131,7 +132,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         aliases=['r'],
     )
     @has_permissions(manage_guild=True)
-    @cooldown(1, 2.5, commands.BucketType.guild)
+    @cooldown(1, 2.5, BucketType.guild)
     async def giveaway_reroll(self, ctx: VitalContext, message_id: Optional[int] = None):  # Changed argument type
         """
         Reroll a giveaway to pick new winners.
@@ -463,7 +464,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 giveaway['message_id']
             )
 
-    @commands.Cog.listener()
+    @Cog.listener()
     async def on_raw_reaction_add(self, payload):
         """Updates entries count when someone reacts to a giveaway"""
         if payload.user_id == self.bot.user.id:
@@ -550,7 +551,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             print(f"Error updating giveaway entry count: {e}")
 
 
-    @commands.Cog.listener()
+    @Cog.listener()
     async def on_raw_reaction_remove(self, payload):
         """Updates entries count when someone removes their reaction from a giveaway"""
 
@@ -613,6 +614,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         """
         Deletes all snipes from the database every 2 hours.
         """
+        
         try:
             await self.bot.db.execute(
                 """
@@ -639,18 +641,21 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         if message.attachments:
             attachments = [attachment.url for attachment in message.attachments]
 
-        await self.bot.db.execute(
-            """
-            INSERT INTO message_snipe (guild_id, user_id, username, content, channel_id, attachments)
-            VALUES ($1, $2, $3, $4, $5, $6)
-            """,
-            message.guild.id,
-            message.author.id,
-            message.author.name,
-            message.content,
-            message.channel.id,
-            attachments
-        )
+        try:
+            await self.bot.db.execute(
+                """
+                INSERT INTO message_snipe (guild_id, user_id, username, content, channel_id, attachments)
+                VALUES ($1, $2, $3, $4, $5, $6)
+                """,
+                message.guild.id,
+                message.author.id,
+                message.author.name,
+                message.content,
+                message.channel.id,
+                attachments
+            )
+        except asyncpg.UniqueViolationError:
+            return
  
     @Cog.listener("on_message")
     async def check_afk(self, message: discord.Message) -> None:
@@ -692,12 +697,17 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
     @command(
         name="help",
-        usage="<command>",
+        usage="(command)",
         example="lastfm",
-        aliases=["commands", "h"],
+        aliases=["commands", "h", "cmds"],
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def help(self, ctx: VitalContext, *, command: str = None) -> discord.Message:
+    async def help(
+        self,
+        ctx: VitalContext,
+        *,
+        command: str = None
+    ) -> discord.Message:
         """
         View command information
         """
@@ -709,8 +719,8 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                     continue
 
                 embed = discord.Embed(
-                    color=0x000000,
-                    title=("Group Command: " if isinstance(command, commands.Group) else "Command: ") + command.qualified_name,
+                    color=config.Color.default,
+                    title=("Group Command: " if isinstance(command, Group) else "Command: ") + command.qualified_name,
                     description=command.help or "No description provided.",
                 )
 
@@ -731,6 +741,8 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
                 if command.qualified_name.startswith("antinuke"):
                     information["permissions"] = "Server Owner"
+                elif command.cog_name == "developer":
+                    information["permissions"] == "Developer Only"
 
                 embed.add_field(
                     name="Information",
@@ -761,19 +773,19 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
             return await ctx.paginate(embeds)
 
-        command_obj: commands.Command | commands.Group = self.bot.get_command(command) or self.bot.get_command(command)
+        command_obj: Command | Group = self.bot.get_command(command) or self.bot.get_command(command)
         if not command_obj:
-            return await ctx.warn(f"Command `{command}` does not exist")
+            return await ctx.warn(f"Command `{command}` does not exist!")
 
         embeds = list()
         for command in [command_obj] + (
             list()
-            if not isinstance(command_obj, commands.Group)
+            if not isinstance(command_obj, Group)
             else list(command_obj.walk_commands())
         ):
             embed = discord.Embed(
                 title=(
-                    ("Group Command: " if isinstance(command, commands.Group) else "Command: ")
+                    ("Group Command: " if isinstance(command, Group) else "Command: ")
                     + command.qualified_name
                 ),
                 description=command.help,
@@ -842,7 +854,12 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         example="sleeping...(slart)",
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def afk(self, ctx: VitalContext, *, status: str = "AFK") -> discord.Message:
+    async def afk(
+        self,
+        ctx: VitalContext,
+        *, 
+        status: str = "AFK"
+    ) -> discord.Message:
         """
         Set an AFK status for when you are mentioned.
         """
@@ -871,7 +888,10 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         ]
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def ping(self, ctx: VitalContext) -> discord.Message:
+    async def ping(
+        self,
+        ctx: VitalContext
+    ) -> discord.Message:
         """
         View vital's network latency.
         """
@@ -895,9 +915,12 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         aliases=["onlinefor"]
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def uptime(self, ctx: VitalContext) -> discord.Message:
+    async def uptime(
+        self, 
+        ctx: VitalContext
+    ) -> discord.Message:
         """
-        View vital's uptime.
+        View vital's server uptime.
         """
 
         return await ctx.send(
@@ -913,9 +936,12 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         invoke_without_command=True,
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def prefix(self, ctx: VitalContext) -> discord.Message:
+    async def prefix(
+        self,
+        ctx: VitalContext
+    ) -> discord.Message:
         """
-        View guild prefix
+        View your guild prefix.
         """
 
         prefix = (
@@ -943,11 +969,14 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             "clear",
         ],
     )
-    @cooldown(1, 10, BucketType.guild)
-    @commands.has_permissions(manage_guild=True)
-    async def prefix_remove(self, ctx: VitalContext) -> discord.Message:
+    @cooldown(1, 5, BucketType.guild)
+    @has_permissions(administrator=True)
+    async def prefix_remove(
+        self,
+        ctx: VitalContext
+    ) -> discord.Message:
         """
-        Remove command prefix for guild
+        Remove command prefix for the guild.
         """
 
         await self.bot.db.execute(
@@ -967,14 +996,18 @@ class Miscellaneous(Cog, name="Miscellaneous"):
     @prefix.command(
         name="set",
         usage="(prefix)",
-        example="!",
+        example=",",
         aliases=["add"],
     )
-    @has_permissions(manage_guild=True)
+    @has_permissions(administrator=True)
     @cooldown(1, 5, BucketType.guild)
-    async def prefix_set(self, ctx: VitalContext, prefix: str) -> discord.Message:
+    async def prefix_set(
+        self,
+        ctx: VitalContext,
+        prefix: str
+    ) -> discord.Message:
         """
-        Set command prefix for guild
+        Set command prefix for the guild.
         """
 
         if len(prefix) > 10:
@@ -1005,10 +1038,15 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         usage="<subcommand> (args)",
         example="price eth"
     )
-    async def crypto(self, ctx: VitalContext):
+    async def crypto(
+        self,
+        ctx: VitalContext
+    ):
         """
         View the current price of a crypto currency.
         """
+
+        return await ctx.warn("I've disabled this command.")
 
         return await ctx.send_help()
     
@@ -1018,10 +1056,16 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         example="eth",
         aliases=["currentprice"]
     )
-    async def crypto_price(self, ctx: VitalContext, type: str = None):
+    async def crypto_price(
+        self,
+        ctx: VitalContext,
+        type: str = None
+    ):
         """
         View the current price of any crypto currency.
         """
+
+        return await ctx.warn("I've disabled this command.")
 
         if not type:
             return await ctx.send_help()
@@ -1033,10 +1077,15 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         name="listings",
         aliases=['latest']
     )
-    async def crypto_listings(self, ctx: VitalContext):
+    async def crypto_listings(
+        self,
+        ctx: VitalContext
+    ):
         """
         View the current crypto listings.
         """
+
+        return await ctx.warn("I've disabled this command.")
 
         return 
     
@@ -1050,7 +1099,10 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         invoke_without_command=True
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def sticker(self, ctx: VitalContext):
+    async def sticker(
+        self,
+        ctx: VitalContext
+    ):
         """
         Manage stickers in your server.
         """
@@ -1064,7 +1116,10 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         aliases=["create", "steal", "clone"]
     )
     @has_permissions(manage_emojis_and_stickers=True)
-    async def sticker_add(self, ctx: commands.Context):
+    async def sticker_add(
+        self,
+        ctx: VitalContext
+    ):
         """
         Add a sticker to the server.
         """
@@ -1493,7 +1548,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         name='dragfrom',
         aliases=['af']
     )
-    @commands.has_permissions(manage_guild=True)
+    @has_permissions(manage_guild=True)
     @cooldown(2, 5, BucketType.guild)
     async def drag_allfrom(self, ctx: VitalContext, channel: discord.VoiceChannel | discord.StageChannel = None):
         """
