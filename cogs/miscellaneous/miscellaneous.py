@@ -1130,7 +1130,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         if ctx.guild.vanity_url_code:
             vanity = f" - {ctx.guild.vanity_url_code}"
         else:
-            vanity = " - vital"
+            vanity = " /yea"
 
         if ctx.message.attachments:
             attachment = ctx.message.attachments[0]
@@ -1181,7 +1181,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                         raise CheckFailure(f"An error occured, [Contact Support]({config.support_server})")
 
             await ctx.warn(f"No **attachments** found and no **recent** stickers in **{ctx.channel.name}**.")
-        return
     
     @sticker.command(
         name="remove",
