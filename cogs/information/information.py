@@ -14,6 +14,7 @@ from discord.utils import format_dt
 
 from library.tools import human_timedelta, plural
 from library.vital import VitalSuper
+from library.utilities.convertors.role import Role
 from library.utilities.context import VitalContext
 from library import config
 
@@ -137,7 +138,7 @@ class Information(Cog, name="Information"):
         aliases=["rinfo", "ri"],
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def roleinfo(self, ctx: VitalContext, *, role: str = None) -> discord.Message:
+    async def roleinfo(self, ctx: VitalContext, *, role: Role = None) -> discord.Message:
         """
         View information about a role.
         """
