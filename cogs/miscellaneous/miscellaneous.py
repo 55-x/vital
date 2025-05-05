@@ -45,19 +45,22 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
     @commands.group(
         name="giveaway",
-        aliases=['giveaways', 'g'],
-        invoke_without_command=True,  # Required to prevent the group from being invoked directly
-        description="Commands for managing giveaways."
+        usage="<subcommand> (args)",
+        example="start 10m 1 True True $10 nitro",
+        aliases=['giveaways', 'g', 'gw'],
+        invoke_without_command=True,
     )
     async def giveaway(self, ctx: VitalContext):
-        """Base command for giveaway management."""
+        """
+        Start a giveaway in your server.
+        """
         if ctx.invoked_subcommand is None:
             await ctx.send_help()
 
     @giveaway.command(
         name="start",
-        usage="<duration> <winners> vanity(true/false) voice(true/false) (channel) <prize>",
-        example="10m 1 10$ nitro True False #gift",
+        usage="<duration> <winners> vanity(true/false) voice(true/false) <prize>",
+        example="10m 1 True True $10 nitro",
         aliases=['s'],
     )
     @has_permissions(manage_guild=True)
@@ -66,18 +69,19 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         self, ctx: VitalContext,
         duration: str,
         winners: int,
-        prize: str,
         repping_vanity: Optional[bool] = False,
         in_voice_channel: Optional[bool] = False,
-        channel: Optional[discord.TextChannel] = None,
+        *,
+        prize: str
         ):
         """
         Start a giveaway with optional repping vanity and VC requirements.
         """
-        channel = channel or ctx.channel
+
+        channel = ctx.channel
 
         if winners <= 0 or not prize:
-            return await ctx.send("Invalid number of winners or prize.")
+            return await ctx.send_help()
 
         try:
             duration_delta = parse_eta(duration)
