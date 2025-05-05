@@ -1672,7 +1672,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         members = []
 
         for member in ctx.guild.members:
-            if await member.is_timed_out():
+            if member.is_timed_out():
                 members.append(member)
 
         if not members:
@@ -1687,4 +1687,3 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         )
 
         return await ctx.paginate(embed)
-                        
