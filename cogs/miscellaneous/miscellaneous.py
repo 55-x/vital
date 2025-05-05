@@ -1594,12 +1594,10 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                       moved += 1
                       self.moving_members[guild_id] = moved 
                  except discord.Forbidden:
-                      await ctx.warn(f"I don't have permission to move {member.mention}.")
                       failed += 1
                  except discord.HTTPException as e:
-                      await ctx.warn(f"Failed to move {member.mention} due to a network error: {e}")
                       failed += 1
-                 await asyncio.sleep(0.1)  # Ratelimit (adjust as needed)
+                 await asyncio.sleep(0.5)  # Ratelimit (adjust as needed)
 
         finally:
             end_time = monotonic()
