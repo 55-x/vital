@@ -15,6 +15,7 @@ from discord.utils import format_dt
 from library.tools import human_timedelta, plural
 from library.vital import VitalSuper
 from library.utilities.convertors.role import Role
+from library.utilities.convertors.user import User, Member
 from library.utilities.context import VitalContext
 from library import config
 
@@ -24,16 +25,23 @@ class Information(Cog, name="Information"):
 
     @command(
         name="avatar",
-        usage="<member>",
-        example="@network",
+        usage="(member)",
+        example="@ozu",
         aliases=["av", "avi", "pfp"],
         information={"note": "User ID available"},
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def avatar(self, ctx: VitalContext, member: discord.Member | discord.User = None) -> discord.Message:
+    async def avatar(
+        self,
+        ctx: VitalContext,
+        *,
+        member: Member | User | discord.Member | discord.User = None
+    ) -> discord.Message:
         """
         View the avatar of a member or yourself.
         """
+
+
         member = member or ctx.author
         color = await ctx.dominant(ctx, member.avatar.url)
 
@@ -47,13 +55,18 @@ class Information(Cog, name="Information"):
 
     @command(
         name="serveravatar",
-        usage="<member>",
+        usage="(member)",
         example="@ozu",
         aliases=["sav", "savi", "spfp", "serverav", "gav", "guildav"],
         information={"note": "User ID available"},
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def serveravatar(self, ctx: VitalContext, *, member: discord.Member = None) -> discord.Message:
+    async def serveravatar(
+        self,
+        ctx: VitalContext,
+        *,
+        member: Member | discord.Member = None
+        ) -> discord.Message:
         """
         Get the server avatar of a member or yourself.
         """
@@ -75,13 +88,17 @@ class Information(Cog, name="Information"):
 
     @command(
         name="banner",
-        usage="<member/user>",
-        example="@network",
-        aliases=["bnr"],
+        usage="(member)",
+        example="@ozu",
         information={"note": "User ID available"},
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def banner(self, ctx: VitalContext, user: discord.Member | discord.User = None) -> discord.Message:
+    async def banner(
+        self,
+        ctx: VitalContext,
+        *,
+        user: discord.Member | discord.User | Member | User = None
+    ) -> discord.Message:
         """
         View the banner of a member or yourself.
         """
@@ -108,12 +125,14 @@ class Information(Cog, name="Information"):
     @command(
         name="membercount",
         aliases=["mc"],
-        help="View the total member count of the server, including breakdowns for humans and bots."
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def membercount(self, ctx: VitalContext):
+    async def membercount(
+        self,
+        ctx: VitalContext
+    ) -> discord.Message:
         """
-        View the member count of the server, including breakdowns for humans and bots.
+        View the member count of the server.
         """
         bots = sum(1 for member in ctx.guild.members if member.bot)
         humans = sum(1 for member in ctx.guild.members if not member.bot)
@@ -133,19 +152,25 @@ class Information(Cog, name="Information"):
 
     @command(
         name="roleinfo",
-        usage="<role>",
+        usage="(role)",
         example='Friends',
         aliases=["rinfo", "ri"],
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def roleinfo(self, ctx: VitalContext, *, role: Role = None) -> discord.Message:
+    async def roleinfo(
+        self,
+        ctx: VitalContext,
+        *,
+        role: Role | discord.Role = None
+    ) -> discord.Message:
         """
         View information about a role.
         """
         role = role or ctx.author.top_role
+        if not role:
+            return await ctx.send_help() 
 
-        # Handling @everyone role more clearly
-        if role == ctx.guild.default_role or "@everyone" or "everyone":
+        if role.name == ctx.guild.default_role.name or "@everyone" or "everyone":
             role = ctx.guild.default_role
             role_name = "@everyone"
             role_color = config.Color.default
@@ -155,7 +180,6 @@ class Information(Cog, name="Information"):
 
         embed = discord.Embed(color=role_color, title=role_name)
 
-        # Set role icon if it exists
         if isinstance(role.display_icon, discord.Asset):
             embed.set_thumbnail(url=role.display_icon)
 
@@ -168,7 +192,6 @@ class Information(Cog, name="Information"):
             inline=False,
         )
 
-        # Improved member list presentation with handling for large member lists
         if role.members:
             members_list = ", ".join([user.name for user in role.members][:7])
             members_more = "..." if len(role.members) > 7 else ""
@@ -185,7 +208,7 @@ class Information(Cog, name="Information"):
 
     @command(
         name="channelinfo",
-        usage="<channel>",
+        usage="(channel)",
         example='#general',
         aliases=["cinfo", "ci"],
     )
@@ -238,18 +261,25 @@ class Information(Cog, name="Information"):
     @command(
         name="inviteinfo",
         usage="(invite)",
-        example='/slashyea',
+        example="/yea",
         aliases=["ii"],
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def inviteinfo(self, ctx: VitalContext, invite: discord.Invite) -> discord.Message:
+    async def inviteinfo(
+        self,
+        ctx: VitalContext,
+        invite: discord.Invite = None
+    ) -> discord.Message:
         """
-        View basic invite code information.
+        View basic invite information.
         """
+
+        if not invite:
+            return await ctx.send_help()
 
         color = await ctx.dominant(ctx, invite.guild.icon.url) if invite.guild.icon else config.Color.default
 
-        embed = discord.Embed(title=f"Invite Code: {invite.code}")
+        embed = discord.Embed(title=f"Invite Code: {invite.code}", color=color)
         embed.set_thumbnail(url=invite.guild.icon)
 
         embed.add_field(
@@ -295,9 +325,12 @@ class Information(Cog, name="Information"):
         invoke_without_command=True,
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def boosters(self, ctx: VitalContext) -> discord.Message:
+    async def boosters(
+        self, 
+        ctx: VitalContext
+    ) -> discord.Message:
         """
-        View all recent server boosters
+        View all recent server boosters.
         """
 
         if not (
@@ -332,9 +365,12 @@ class Information(Cog, name="Information"):
         name="lost",
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def boosters_lost(self, ctx: VitalContext) -> discord.Message:
+    async def boosters_lost(
+        self,
+        ctx: VitalContext
+    ) -> discord.Message:
         """
-        View list of most recent lost boosters
+        View list of most recent lost boosters.
         """
 
         if not (
@@ -374,7 +410,10 @@ class Information(Cog, name="Information"):
         name="roles",
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def roles(self, ctx: VitalContext) -> discord.Message:
+    async def roles(
+        self,
+        ctx: VitalContext
+    ) -> discord.Message:
         """
         View all roles in the server.
         """
@@ -393,13 +432,16 @@ class Information(Cog, name="Information"):
         ],
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def emotes(self, ctx: VitalContext) -> discord.Message:
+    async def emotes(
+        self,
+        ctx: VitalContext
+    ) -> discord.Message:
         """
-        View all emotes in the server
+        View all emotes in the server.
         """
 
         if not ctx.guild.emojis:
-            return await ctx.warn("No **emotes** found")
+            return await ctx.warn("No **emotes** found in the server.")
 
         return await ctx.paginate(
             discord.Embed(
@@ -410,10 +452,13 @@ class Information(Cog, name="Information"):
 
     @group(
         name="bots",
-        aliases=['clients']
+        aliases=['apps']
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def bots(self, ctx: VitalContext) -> discord.Message:
+    async def bots(
+        self,
+        ctx: VitalContext
+    ) -> discord.Message:
         """
         View all bots in the server
         """
@@ -435,21 +480,26 @@ class Information(Cog, name="Information"):
 
     @group(
         name="members",
-        usage="<role>",
+        usage="(role)",
         example='Friends',
         aliases=["inrole"],
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def members(self, ctx: VitalContext, *, role: discord.Role = None) -> discord.Message:
+    async def members(
+        self,
+        ctx: VitalContext,
+        *, role: discord.Role | Role = None
+    ) -> discord.Message:
         """
-        View members in a role
+        View members in a role.
         """
-
 
         role = role or ctx.author.top_role
+        if not role:
+            return await ctx.send_help()
 
         if not role.members:
-            return await ctx.warn(f"No **members** have {role.mention}")
+            return await ctx.warn(f"No **members** have {role.mention}.")
 
         return await ctx.paginate(
             discord.Embed(
@@ -477,9 +527,14 @@ class Information(Cog, name="Information"):
         ],
         information={"note": "Server ID & Invite available"},
     )
-    async def icon(self, ctx: VitalContext, *, guild: discord.Guild | discord.Invite = None) -> discord.Message:
+    async def icon(
+        self,
+        ctx: VitalContext,
+        *,
+        guild: discord.Guild | discord.Invite = None
+    ) -> discord.Message:
         """
-        Returns guild icon
+        View your server icon or another server using an invite.
         """
 
         if isinstance(guild, discord.Invite):
@@ -512,10 +567,13 @@ class Information(Cog, name="Information"):
         information={"note": "Server ID & Invite available"},
     )
     async def guildbanner(
-        self, ctx: VitalContext, *, guild: discord.Guild | discord.Invite = None
+        self,
+        ctx: VitalContext,
+        *,
+        guild: discord.Guild | discord.Invite = None
     ) -> discord.Message:
         """
-        Returns guild banner
+        View your server banner or another server using an invite.
         """
 
         if isinstance(guild, discord.Invite):
@@ -538,13 +596,18 @@ class Information(Cog, name="Information"):
 
     @command(
         name="splash",
-        usage="<guild>",
+        usage="(guild)",
         example="136287446...",
         information={"note": "Server ID & Invite available"},
     )
-    async def splash(self, ctx: VitalContext, *, guild: discord.Guild | discord.Invite = None) -> discord.Message:
+    async def splash(
+        self,
+        ctx: VitalContext,
+        *, 
+        guild: discord.Guild | discord.Invite = None
+    ) -> discord.Message:
         """
-        Returns splash background
+        View your server splash or another server using an invite.
         """
 
         if isinstance(guild, discord.Invite):
@@ -567,7 +630,7 @@ class Information(Cog, name="Information"):
 
     @command(
         name="serverinfo",
-        usage="<guild>",
+        usage="(guild)",
         example="1115389989..",
         aliases=[
             "guildinfo",
@@ -577,7 +640,12 @@ class Information(Cog, name="Information"):
             "gi",
         ],
     )
-    async def serverinfo(self, ctx: VitalContext, *, guild: discord.Guild = None) -> discord.Message:
+    async def serverinfo(
+        self,
+        ctx: VitalContext,
+        *,
+        guild: discord.Guild = None
+    ) -> discord.Message:
         """
         View information about a guild.
         """
@@ -671,7 +739,7 @@ class Information(Cog, name="Information"):
 
     @command(
         name="userinfo",
-        usage="<user>",
+        usage="(member)",
         example="@ozu",
         aliases=[
             "whois",
@@ -681,9 +749,14 @@ class Information(Cog, name="Information"):
         ],
         information={"note": "User ID available"},
     )
-    async def userinfo(self, ctx: VitalContext, *, user: discord.Member | discord.User = None) -> discord.Message:
+    async def userinfo(
+        self,
+        ctx: VitalContext,
+        *,
+        user: discord.Member | discord.User = None
+    ) -> discord.Message:
         """
-        View information about a member or yourself
+        View information about a member or yourself.
         """
 
         user = user or ctx.author
@@ -838,24 +911,32 @@ class Information(Cog, name="Information"):
 
         message = await ctx.send(embed=embed)
         return message
-    
 
     @command(
-        name='dominant'
+        name='dominant',
+        usage="<image/url>",
+        example="https://i.pin..."
     )
-    async def dominant(self, ctx: VitalContext, image: str = None):
+    async def dominant(
+        self,
+        ctx: VitalContext,
+        image: str = None
+    ):
         """
         Get the dominant color of an image.
         """
 
         if not image:
-            image = ctx.author.display_avatar
+            if ctx.message.attachments[0]:
+                image = ctx.message.attachments[0].url
 
         color = await ctx.dominant(ctx, image)
 
         embed = discord.Embed(
             color=color,
-            description=f"{color}"
+            description=f"#{color}"
+        ).set_thumbnail(
+            url=f"https://singlecolorimage.com/get/{color}/200x200"
         )
 
         await ctx.send(embed=embed)
