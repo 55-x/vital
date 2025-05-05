@@ -52,7 +52,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
     async def giveaway(self, ctx: VitalContext):
         """Base command for giveaway management."""
         if ctx.invoked_subcommand is None:
-            await ctx.send_help(ctx.command)
+            await ctx.send_help()
 
     @giveaway.command(
         name="start",
