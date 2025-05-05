@@ -1678,12 +1678,12 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         if not members:
             return await ctx.warn("No members are currently timed out.")
 
-        description = "\n".join(f"{member.mention} (`{member}` - {format_dt(member.timed_out_until, 'R')})" for member in members)
+        description = "\n".join(f"{member.mention} {human_timedelta(member.timed_out_until, suffix=False)}" for member in members)
 
         embed = discord.Embed(
-            title="⏱ Timed Out Members",
+            title="Members in Timeout",
             description=description,
-            color=config.Color.default
+            color=config.Color.warn
         )
 
         return await ctx.paginate(embed)
