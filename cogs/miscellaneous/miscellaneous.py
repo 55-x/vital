@@ -1621,7 +1621,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
             await ctx.approve(f"Moved {moved} member(s) from {origin_channel.mention} to {destination_channel.mention}.\nFailed to move {failed} member(s).\nEstimated time remaining: {eta_string}")
 
-
     @command(
         name="blacktea"
     )
@@ -1661,3 +1660,31 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
         else:
             raise CheckFailure("Failed to add reaction to message.")
+        
+
+    @command(name='listtimeouts')
+    @cooldown(1, 2.5, BucketType.user)
+    async def listtimeouts(self, ctx: VitalContext):
+        """
+        View the list of people who are timed out.
+        """
+
+        members = []
+
+        for member in ctx.guild.members:
+            if await member.is_timed_out():
+                members.append(member)
+
+        if not members:
+            return await ctx.warn("No members are currently timed out.")
+
+        description = "\n".join(f"{member.mention} (`{member}`)" for member in members)
+
+        embed = discord.Embed(
+            title="⏱ Timed Out Members",
+            description=description,
+            color=config.Color.default
+        )
+
+        return await ctx.paginate(embed)
+                        
