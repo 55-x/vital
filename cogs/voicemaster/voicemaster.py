@@ -311,9 +311,6 @@ class VoiceMaster(Cog):
         """
         Automatically unmute, undeafen, and move users to the join-to-create channel.
         """
-        
-        if not before.channel:
-            return await member.move_to(None)
 
         if before.channel == after.channel:
             return
