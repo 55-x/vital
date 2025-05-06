@@ -182,6 +182,12 @@ class Music(Cog):
             return
 
         if not after.channel:
+            
+
+            for member in self.channel.members:
+                if not member.bot:  # Skip bots
+                    self.clear_now_playing(member)
+
             await player.destroy()
 
     async def scrobble_track(self, player: VitalPlayer, member: discord.User) -> None:
