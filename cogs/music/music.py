@@ -132,7 +132,7 @@ class VitalPlayer(Player):
         for member in self.channel.members:
             if not member.bot:  # Skip bots
                 if music_cog := self.bot.get_cog('Music'):
-                    asyncio.create_task(music_cog.clear_now_playing(member)) 
+                    asyncio.create_task(music_cog.clear_now_playing(member))  # Just pass the member
 
         return await self.stop()
 
@@ -253,9 +253,9 @@ class Music(Cog):
             session_key = record['session_key']
 
             user_network = LastFMNetwork(
-                api_key=config.Authorization.LastFM.api_key,
-                api_secret=config.Authorization.LastFM.client_secret,
-                session_key=session_key
+                api_key=str(config.Authorization.LastFM.api_key),  # Convert to string
+                api_secret=str(config.Authorization.LastFM.client_secret),  # Convert to string
+                session_key=str(session_key)  # Convert to string
             )
 
             loop = get_event_loop()
