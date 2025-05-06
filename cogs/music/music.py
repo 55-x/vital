@@ -132,7 +132,7 @@ class VitalPlayer(Player):
         for member in self.channel.members:
             if not member.bot:  # Skip bots
                 if music_cog := self.bot.get_cog('Music'):
-                    asyncio.create_task(music_cog.clear_now_playing(self, member))
+                    asyncio.create_task(music_cog.clear_now_playing(member)) 
 
         return await self.stop()
 
