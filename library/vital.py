@@ -109,7 +109,7 @@ class VitalSuper(AutoShardedBot):
     def run(self):
         """Start the bot and run it."""
         super().run(
-            token=config.alpha,
+            token=config.token,
             reconnect=True
         )
 
