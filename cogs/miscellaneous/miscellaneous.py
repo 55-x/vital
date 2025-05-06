@@ -46,16 +46,19 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
 
     @Cog.listener("on_message")
-    async def auto_heart(self, message: discord.Message) -> discord.Message:
+    async def auto_heart(self, message: discord.Message) -> None:
         """
-        Auto reaction with a heart to girls channel.
-        """
-
-        if not message:
-            return
+        Automatically adds a heart reaction to messages in a specific channel.
         
-        if message.channel.id == 1358214229890564196:
-            await message.add_reaction("❤️")
+        Args:
+            message (discord.Message): The message to process
+        """
+        if message and message.channel.id == 1358214229890564196:
+            try:
+                await message.add_reaction("❤️")
+            except discord.errors.Forbidden:
+                # Handle case where bot doesn't have permission to react
+                pass
 
     @group(
         name="giveaway",
