@@ -44,6 +44,19 @@ class Miscellaneous(Cog, name="Miscellaneous"):
     def cog_unload(self):
         self.check_giveaways.cancel()
 
+
+    @Cog.listener("on_message")
+    async def auto_heart(self, message: discord.Message) -> discord.Message:
+        """
+        Auto reaction with a heart to girls channel.
+        """
+
+        if not message:
+            return
+        
+        if message.channel.id == 1358214229890564196:
+            await message.add_reaction("❤️")
+
     @group(
         name="giveaway",
         usage="<subcommand> (args)",
