@@ -116,6 +116,8 @@ CREATE TABLE IF NOT EXISTS lastfm (
     session_key TEXT NOT NULL
 );
 
+--- Giveaways ---
+
 CREATE TABLE IF NOT EXISTS giveaways (
     guild_id BIGINT NOT NULL,
     channel_id BIGINT NOT NULL,

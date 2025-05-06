@@ -1725,7 +1725,7 @@ class Antinuke(Cog, name="Antinuke"):
         if not entry.changes:
             return
 
-        for change in entry.changes:
+        for change in entry.changes: # FIX THIS LATER OZU U CUCK U HOMELESS BITCH
             if change.key != "permissions":
                 continue
 

@@ -88,8 +88,7 @@ class LastFM(Cog, name="LastFM"):
         if include_track:
             np_track = user.get_now_playing()
             if not np_track:
-                #return CheckFailure(f"**{user.name}** isn't playing anything.") #Original problematic line
-                result["nowplaying"] = None # Handle the case where user is not playing anything.  Modify according to what your `get_lastfm_user` function expects.
+                result["nowplaying"] = None
                 result["nowplaying_url"] = None
                 result["nowplaying_artist"] = None
                 result["nowplaying_artist_url"] = None

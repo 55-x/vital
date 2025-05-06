@@ -544,8 +544,6 @@ class VoiceMaster(Cog):
         except:
             raise CheckFailure("Failed to send to the interface channel.")
 
-
-
     @voicemaster.command(name="setup")
     @cooldown(1, 30, BucketType.guild)
     @commands.has_permissions(manage_guild=True)
@@ -617,7 +615,7 @@ class VoiceMaster(Cog):
         )
     
         embed = Embed(
-            color=config.Color.default,
+            color=config.Color.default, 
             title="VoiceMaster Interface",
             description="Click the buttons below to control your voice channel",
         )
@@ -1560,10 +1558,9 @@ class VoiceMaster(Cog):
         """
         try:
             entries = []
-            async for entry in ctx.guild.audit_logs(action=discord.AuditLogAction.member_update, limit=50): #Increased to 50 to find 10 moves
-                if entry.target and hasattr(entry.target, "voice") and entry.target.voice is not None: # Only consider entries where the target has a voice attribute (is a member) and is connected to voice
+            async for entry in ctx.guild.audit_logs(action=discord.AuditLogAction.member_update, limit=50):
+                if entry.target and hasattr(entry.target, "voice") and entry.target.voice is not None:
 
-                     #Check if it was a move
                      old_channel = None
                      new_channel = None
 
@@ -1572,12 +1569,12 @@ class VoiceMaster(Cog):
                        new_channel = getattr(entry.changes.after, 'channel', None)
 
 
-                     if old_channel and new_channel and old_channel != new_channel: #Moved to different channel
+                     if old_channel and new_channel and old_channel != new_channel:
 
                         entries.append(entry)
 
                      if len(entries) >= 10:
-                         break  # Stop once we have 10 valid move events.
+                         break
 
             if not entries:
                 await ctx.send("No recent voice channel move events found in the audit log.")
@@ -1586,8 +1583,8 @@ class VoiceMaster(Cog):
             embed = discord.Embed(title="Last 10 Voice Channel Moves (Audit Log)", color=discord.Color.blue())
 
             for entry in entries:
-                target = entry.target #The member being moved
-                user = entry.user # The user that initiated the move
+                target = entry.target
+                user = entry.user
                 time = entry.created_at.strftime("%Y-%m-%d %H:%M:%S UTC")
 
                 old_channel = None
@@ -1596,9 +1593,6 @@ class VoiceMaster(Cog):
                 if hasattr(entry.changes, 'before') and hasattr(entry.changes, 'after'):
                   old_channel = getattr(entry.changes.before, 'channel', None)
                   new_channel = getattr(entry.changes.after, 'channel', None)
-
-
-
 
                 embed.add_field(
                     name=f"Move by: {user.name}#{user.discriminator}",
