@@ -7,12 +7,18 @@ Full license: https://www.eclipse.org/legal/epl-2.0/
 """
 
 
+import discord
 import random
-import asyncio 
+import asyncio
+import pomice
+import time
+import pylast 
 from asyncio import Queue, TimeoutError
 from datetime import timedelta
 from typing import Literal
 
+from pylast import LastFMNetwork
+from pylast import Node
 from async_timeout import timeout
 from discord import Attachment, Embed, Member, Message, VoiceState
 from discord.ext.commands import Cog, CommandError, command, BucketType, cooldown, hybrid_command
@@ -25,6 +31,10 @@ from library.vital import VitalSuper
 from library.utilities.context import VitalContext
 from library.tools import shorten, human_timedelta, format_duration
 from library.tools import Position, Percentage
+from functools import partial
+from asyncio import get_event_loop
+
+import logging
 
 class VitalPlayer(Player):
     def __init__(
@@ -55,7 +65,6 @@ class VitalPlayer(Player):
         self.waiting = True
         if self.loop == "track" and self.track:
             pass
-
         else:
             try:
                 async with timeout(180):
@@ -83,6 +92,13 @@ class VitalPlayer(Player):
         )
 
         await self.play(self.track)
+
+        # Fix: Access bot directly through self.bot
+        for member in self.channel.members:
+            if not member.bot:  # Skip bots
+                if music_cog := self.bot.get_cog('Music'):
+                    asyncio.create_task(music_cog.scrobble_track(self, member))
+
         if (
             text_channel := self.guild.get_channel(self.invoke_id)
         ) and self.loop != "track":
@@ -115,9 +131,16 @@ class VitalPlayer(Player):
         return await self.stop()
 
 
+logger = logging.getLogger()
+
 class Music(Cog):
     def __init__(self, bot: VitalSuper) -> None:
         self.bot: VitalSuper = bot
+        self.network = pylast.LastFMNetwork(
+            api_key=config.Authorization.LastFM.api_key,
+            api_secret=config.Authorization.LastFM.client_secret
+        )
+        
 
     # https://lavalink.darrennathanael.com/
 
@@ -155,6 +178,93 @@ class Music(Cog):
 
         if not after.channel:
             await player.destroy()
+
+    async def scrobble_track(self, player: VitalPlayer, member: discord.User) -> None:
+        try:
+            record = await self.bot.db.fetchrow(
+                """
+                SELECT session_key FROM lastfm
+                WHERE user_id = $1
+                """,
+                member.id
+            )
+
+            if not record:
+                return
+
+            session_key = record['session_key']
+
+            user_network = LastFMNetwork(
+                api_key=str(config.Authorization.LastFM.api_key),
+                api_secret=str(config.Authorization.LastFM.client_secret),
+                session_key=str(session_key)
+            )
+
+            loop = get_event_loop()
+            await loop.run_in_executor(
+                None,
+                partial(
+                    user_network.update_now_playing,
+                    artist=str(player.current.author),
+                    title=str(player.current.title),
+                    duration=int(player.current.length)
+                )
+            )
+
+            track_length = player.current.length / 1000
+            scrobble_threshold = min(track_length * 0.5, 240)
+
+            while player.current and player.is_playing:
+                if player.position >= scrobble_threshold:
+                    await loop.run_in_executor(
+                        None,
+                        partial(
+                            user_network.scrobble,
+                            artist=str(player.current.author),
+                            title=str(player.current.title),
+                            timestamp=int(time.time())
+                        )
+                    )
+                    print(f"Added scrobble to user {member.name} ({member.id})")
+                    break
+                await asyncio.sleep(1)
+
+        except Exception as e:
+            logger.error(f"Failed to scrobble for user {member.id}: {e}")
+
+    async def clear_now_playing(self, member: discord.User) -> None:
+        try:
+            record = await self.bot.db.fetchrow(
+                """
+                SELECT session_key FROM lastfm
+                WHERE user_id = $1
+                """,
+                member.id
+            )
+
+            if not record:
+                return
+
+            session_key = record['session_key']
+
+            user_network = LastFMNetwork(
+                api_key=config.Authorization.LastFM.api_key,
+                api_secret=config.Authorization.LastFM.client_secret,
+                session_key=session_key
+            )
+
+            loop = get_event_loop()
+            await loop.run_in_executor(
+                None,
+                partial(
+                    user_network.update_now_playing,
+                    artist=None,
+                    title=None
+                )
+            )
+
+        except Exception as e:
+            logger.error(f"Failed to clear now playing for user {member.id}: {e}")
 
     async def get_player(self, ctx: VitalContext, *, connect: bool = False) -> VitalPlayer:
         if not hasattr(self.bot, "node"):
@@ -224,22 +334,21 @@ class Music(Cog):
 
         await ctx.send(embed=embed)
 
-    # Removed deprecaited command: timeleft (just added the time into the currently playing)
     @command(
         name="current",
         aliases=['playing']
-        )
+    )
     @cooldown(1, 2.5, BucketType.user)
     async def current(self, ctx: VitalContext) -> Message:
         """
         View the current track
         """
-
         player: VitalPlayer = await self.get_player(ctx)
 
         if not player.current:
             return await ctx.warn("There isn't a track **currently** playing.")
         
+        # Emote selection logic
         if player.current.track_type.value == "spotify":
             emote = config.Emote.Music.spotify
         elif player.current.track_type.value == "apple_music":
@@ -249,11 +358,11 @@ class Music(Cog):
         elif player.current.track_type.value == "youtube":
             emote = config.Emote.Music.youtube
         else:
-            emote = "🎵" # Returns to default player emote.
+            emote = "🎵"
 
         return await ctx.send(
             embed=Embed(
-            description=f"{emote} Listening to: [**{shorten(player.current.title, 23)}**]({player.current.uri}) "
+                description=f"{emote} Listening to: [**{shorten(player.current.title, 23)}**]({player.current.uri}) "
                     + (
                         f"by **[{player.current.author}]({player.current.uri})** "
                         if player.current.track_type.value == "spotify"
@@ -389,7 +498,7 @@ class Music(Cog):
         ],
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def seek(self, ctx: VitalContext, position: Position) -> None:
+    async def seek(self, ctx: VitalContext, position: str) -> None:
         """
         Seek to a specific position of a track.
         """
