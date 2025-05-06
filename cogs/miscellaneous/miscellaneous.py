@@ -56,6 +56,10 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         if message and message.channel.id == 1358214229890564196:
             try:
                 await message.add_reaction("❤️")
+                try:
+                    await message.add_reaction("<:b_milkhrt:1366962965500264508>")
+                except:
+                    return
             except discord.errors.Forbidden:
                 # Handle case where bot doesn't have permission to react
                 pass
