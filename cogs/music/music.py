@@ -128,6 +128,12 @@ class VitalPlayer(Player):
         if self.is_paused:
             await self.set_pause(False)
 
+
+        for member in self.channel.members:
+            if not member.bot:  # Skip bots
+                if music_cog := self.bot.get_cog('Music'):
+                    asyncio.create_task(music_cog.clear_now_playing(self, member))
+
         return await self.stop()
 
 
@@ -140,7 +146,6 @@ class Music(Cog):
             api_key=config.Authorization.LastFM.api_key,
             api_secret=config.Authorization.LastFM.client_secret
         )
-        
 
     # https://lavalink.darrennathanael.com/
 
