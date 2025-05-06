@@ -60,7 +60,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                     await message.add_reaction("<:b_milkhrt:1366962965500264508>")
                 except:
                     return
-                await message.add_reaction("💀")
+                await message.add_reaction("☠️")
             except discord.errors.Forbidden:
                 # Handle case where bot doesn't have permission to react
                 pass
