@@ -121,6 +121,41 @@ class Information(Cog, name="Information"):
                 url=user.banner.url,
             ).set_image(url=user.banner.url)
         )
+    
+    @command(
+        name="userserverbanner",
+        usage="(member)",
+        example="@ozu",
+        information={"note": "User ID available"},
+    )
+    @cooldown(1, 2.5, BucketType.user)
+    async def userserverbanner(
+        self,
+        ctx: VitalContext,
+        *,
+        user: discord.Member | Member = None
+    ) -> discord.Message:
+        """
+        View the server banner of a member or yourself.
+        """
+        user = user or ctx.author
+
+        if not user:
+            return await ctx.warn(f"Unable to find the user: `{user}`")
+
+        if not user.guild_banner:
+            return await ctx.warn(
+                f"{'You' if user == ctx.author else f'{user.name}'} don't have a **server banner** set!"
+            )
+
+        color = await ctx.dominant(ctx, user.guild_banner.url)
+        return await ctx.send(
+            embed=discord.Embed(
+                color=color,
+                title=f"{user.name}'s banner",
+                url=user.guild_banner.url,
+            ).set_image(url=user.guild_banner.url)
+        )
 
     @command(
         name="membercount",
