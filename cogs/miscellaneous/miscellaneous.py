@@ -1927,3 +1927,20 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 )
             )
         )
+    
+    @command(
+        name='allcommands'
+    )
+    async def allcommands(self, ctx: VitalContext):
+
+        commands = []
+        for command in self.bot.commands:
+            name = command.name
+            commands.append(name)
+            
+
+        return await ctx.paginate(
+            Embed(
+                description="\n".join(commands)
+            )
+        )
