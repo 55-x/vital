@@ -1680,22 +1680,24 @@ class VoiceMaster(Cog):
         )
 
     @leaderboard.command(
-        name='clear'
+        name='clear',
+        hidden=True
     )
-    @has_permissions(manage_guild=True)
     async def leaderboard_clear(self, ctx: VitalContext):
         """
         Clear the current leaderboard.
         """
 
-        await self.bot.db.execute(
-            """
-            DELETE FROM voicemaster.leaderboard
-            WHERE guild_id = $1
-            """,
-            ctx.guild.id
-        )
+        if not ctx.author.id in self.bot.owner_ids:
 
-        await ctx.approve(
-            f"I have reset the voice chat leaderboard."
-        )
+            await self.bot.db.execute(
+                """
+                DELETE FROM voicemaster.leaderboard
+                WHERE guild_id = $1
+                """,
+                ctx.guild.id
+            )
+
+            await ctx.approve(
+                f"I have reset the voice chat leaderboard."
+            )
