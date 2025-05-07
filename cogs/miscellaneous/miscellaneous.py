@@ -40,6 +40,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         self.delete_snipe_task.start()
         self.check_giveaways.start()
         self.moving_members = {}
+        self.cooldowns = {}
         
     def cog_unload(self):
         self.check_giveaways.cancel()
@@ -1733,3 +1734,196 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         )
 
         return await ctx.paginate(embed)
+    
+    @commands.Cog.listener("on_message")
+    async def on_responder(self, message: discord.Message):
+        if message.author.bot or not message.content or not message.guild:
+            return
+
+        user_id = message.author.id
+        now = time()
+        cooldown_period = 2  # seconds
+
+        # Check if user is on cooldown
+        if user_id in self.cooldowns:
+            time_since_last = now - self.cooldowns[user_id]
+            if time_since_last < cooldown_period:
+                return  # Ignore message due to cooldown
+
+        content = message.content.lower()
+
+        # Fetch all trigger-response pairs for this guild
+        rows = await self.bot.db.fetch(
+            """
+            SELECT trigger, response 
+            FROM autoresponder 
+            WHERE guild_id = $1
+            """,
+            message.guild.id
+        )
+
+        for row in rows:
+            trigger = row["trigger"].lower()
+            if trigger in content:
+                await message.reply(row["response"])
+                self.cooldowns[user_id] = now
+                break
+
+    @group(
+        name="autoresponder",
+        usage="<subcommand> (args)",
+        example="<trigger> <response>",
+        aliases=["ar"],
+        invoke_without_command=True
+    )
+    @cooldown(1, 2.5, BucketType.user)
+    async def autoresponder(self, ctx: VitalContext):
+        """
+        Set up automatic replies to messages matching a trigger.
+        """
+
+        await ctx.send_help()
+
+    @autoresponder.command(
+        name="update",
+        usage="<trigger> <response>",
+        example="ozu hi ozu",
+        aliases=["change"]
+    )
+    @cooldown(1, 2.5, BucketType.guild)
+    @has_permissions(manage_guild=True, manage_roles=True)
+    async def autoresponder_update(self, ctx: VitalContext, trigger: str = None, *, response: str = None):
+        """
+        Update a trigger with an updated response.
+        """
+        if not trigger or not response:
+            return await ctx.send_help()
+
+        updated = await self.bot.db.execute(
+            """
+            UPDATE autoresponder 
+            SET response = $1 
+            WHERE guild_id = $2 AND trigger = $3
+            """,
+            response, ctx.guild.id, trigger.lower()
+        )
+
+        if updated == "UPDATE 0":
+            return await ctx.warn("No such trigger found to update.")
+
+        await ctx.approve(f"Updated auto-response for `{trigger}` to `{response}`.")
+
+    @autoresponder.command(
+        name="add",
+        usage="<trigger> <response>",
+        example="ozu @ozu someone wants u!",
+        aliases=["set"]
+    )
+    @cooldown(1, 5, BucketType.guild)
+    @has_permissions(manage_guild=True, manage_roles=True)
+    async def autoresponder_set(
+        self,
+        ctx: VitalContext,
+        trigger: str = None,
+        *,
+        response: str = None
+        ):
+        """
+        Create a reply for a trigger word.
+        """
+
+        if not trigger:
+            return await ctx.send_help()
+        
+        if not response:
+            return await ctx.warn(
+                "You need to have a response message."
+            )
+        
+        if len(trigger) > 50:
+            return await ctx.warn("Trigger message is too large!")
+        
+        if len(response) > 50:
+            return await ctx.warn("Response message is too large!")
+        
+        check = await self.bot.db.fetchrow(
+            """
+            SELECT trigger FROM autoresponder WHERE guild_id = $1 AND trigger = $2
+            """,
+            ctx.guild.id, trigger
+        )
+        if check:
+            return await ctx.warn("There is already a trigger set.")
+        
+        await self.bot.db.execute(
+            """
+            INSERT INTO autoresponder (guild_id, trigger, response) VALUES ($1, $2, $3)
+            """,
+            ctx.guild.id, trigger, response
+        )
+
+        await ctx.approve(f"Added `{trigger}` trigger and vital will reply with `{response}`\n-# There is a two second cooldown per message.")
+
+
+    @autoresponder.command(
+        name="remove",
+        aliases=["delete"],
+        usage="<trigger>",
+        example="ozu"
+    )
+    @cooldown(1, 5, BucketType.guild)
+    @has_permissions(manage_guild=True, manage_roles=True)
+    async def autoresponder_remove(self, ctx: VitalContext, trigger: str = None):
+        """
+        Remove a set autoresponder trigger.
+        """
+        if not trigger:
+            return await ctx.send_help()
+
+        deleted = await self.bot.db.execute(
+            "DELETE FROM autoresponder WHERE guild_id = $1 AND trigger = $2",
+            ctx.guild.id, trigger.lower()
+        )
+
+        if deleted == "DELETE 0":
+            return await ctx.warn("No such trigger to remove.")
+
+        await ctx.approve(f"Removed trigger `{trigger}`.")
+
+    @autoresponder.command(
+        name="reset",
+        aliases=["resetall"]
+    )
+    @cooldown(1, 30, BucketType.guild)
+    @has_permissions(administrator=True)
+    async def autoresponder_reset(self, ctx: VitalContext):
+        """
+        Reset all server autoresponders.
+        """
+
+        await self.bot.db.execute("DELETE FROM autoresponder WHERE guild_id = $1", ctx.guild.id)
+        await ctx.approve("All autorresponders have been reset.")
+
+    @autoresponder.command(name="list")
+    @cooldown(1, 2.5, BucketType.user)
+    @has_permissions(manage_guild=True, manage_roles=True)
+    async def autoresponder_list(self, ctx: VitalContext):
+        """
+        View a list of auto-reply triggers in guild.
+        """
+
+        records = await self.bot.db.fetch(
+            "SELECT trigger, response FROM autoresponder WHERE guild_id = $1", ctx.guild.id
+        )
+
+        if not records:
+            return await ctx.warn("No **auto-responders** found in the server.")
+
+        return await ctx.paginate(
+            discord.Embed(
+                title="List of Auto-Responders",
+                description="\n".join(
+                    f"**Trigger:** `{r['trigger']}` **Response:** {r['response']}" for r in records
+                )
+            )
+        )
