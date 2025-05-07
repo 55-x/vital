@@ -343,7 +343,6 @@ class Moderation(Cog, name="Moderation"):
         Purge messages from the channel
         """
 
-
         if not amount:
             return await ctx.send_help()
         
