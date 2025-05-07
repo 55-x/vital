@@ -1707,3 +1707,29 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         )
 
         return await ctx.paginate(embed)
+    
+    @command(name='servermuted')
+    @cooldown(1, 2.5, BucketType.user)
+    async def servermuted(self, ctx: VitalContext):
+        """
+        View the list of people who are server muted.
+        """
+
+        members = []
+
+        for member in ctx.guild.members:
+            if member.voice.mute():
+                members.append(member)
+
+        if not members:
+            return await ctx.warn("No members are currently server muted.")
+
+        description = "\n".join(f"{member.mention} - is server muted" for member in members)
+
+        embed = discord.Embed(
+            title="Server Muted Members",
+            description=description,
+            color=config.Color.warn
+        )
+
+        return await ctx.paginate(embed)
