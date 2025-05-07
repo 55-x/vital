@@ -330,27 +330,74 @@ class Moderation(Cog, name="Moderation"):
             await member.timeout(None, reason=x)
             await ctx.send(embed=Embed(description=f"**{member}** has been untimed out."))
 
-    @command(
+    @group(
         name='purge',
-        usage='<amount>',
-        example='100'
+        usage='<amount> (reason)',
+        example='100 meow',
+        aliases=["clear"],
+        invoke_without_command=True
     )
-    @commands.has_permissions(manage_messages=True)
-    @commands.cooldown(1, 5, commands.BucketType.user)
+    @has_permissions(manage_messages=True)
+    @cooldown(1, 5, commands.BucketType.channel)
     async def purge(self, ctx: VitalContext, amount: int, *, reason: str = "No reason provided.") -> None:
         """
         Purge messages from the channel
         """
 
-        if amount < 1:
-            return await ctx.deny("You must purge at least 1 message.")
+
+        if not amount:
+            return await ctx.send_help()
         
         if amount > 100:
-            return await ctx.deny("You can only purge up to 100 messages at a time.")
+            return await ctx.deny("You can only purge up to **100** messages at a time.")
         
         x = f"Vital Moderation: {ctx.author.name} ({ctx.author.id}): {reason}"
         deleted = await ctx.channel.purge(limit=amount + 1, reason=x)
         await ctx.send(embed=Embed(description=f"Purged {len(deleted)} messages."), delete_after=5)
+
+    @purge.command(
+        name="member",
+        usage="<member> (amount) (reason)",
+        example="@ozu 10 meow",
+        aliases=["m"]
+    )
+    async def purge_member(
+        self,
+        ctx: VitalContext,
+        member: discord.Member | Member = None,
+        amount: int = 10,
+        *,
+        reason: str = "No reason provided."
+    ):
+        """
+        Purge messages from a specified member.
+        """
+
+        if not member:
+            return await ctx.send_help()
+
+        if amount > 100:
+            return await ctx.deny("You can only purge up to **100** messages at a time.")
+
+        reason = f"Vital Moderation: {ctx.author} ({ctx.author.id}) — {reason}"
+
+        def is_target_user(msg: discord.Message):
+            return msg.author.id == member.id
+
+        try:
+            deleted = await ctx.channel.purge(limit=100, check=is_target_user, reason=reason)
+            deleted = deleted[:amount]
+            count = len(deleted)
+
+            await ctx.approve(
+                f"Successfully purged **{count}** messages from {member.mention}.",
+                delete_after=5
+            )
+
+        except discord.Forbidden:
+            await ctx.deny("I don't have permission to delete messages in this channel.")
+        except discord.HTTPException as e:
+            await ctx.deny(f"An error occurred while purging: `{e}`")
 
     @command(
         name='lock',
