@@ -325,8 +325,14 @@ class VoiceMaster(Cog):
             vc_role = await member.guild.fetch_role(int(get_in_vc_role))
             if not vc_role:
                 return
+            
+            if retry_after := ratelimiter(bucket="voicemaster:add_role", key=member.guild, rate=2, per=3):
+                try:
+                    return
+                except HTTPException:
+                    pass
+                return
 
-            # User joined a voice channel
             if after.channel and not before.channel:
                 if vc_role not in member.roles:
                     await member.add_roles(
