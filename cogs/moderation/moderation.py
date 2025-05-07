@@ -907,7 +907,6 @@ class Moderation(Cog, name="Moderation"):
         name="autorole",
         usage="(subcommand) <args>",
         example="add @mod",
-        aliases=["ar"],
         invoke_without_command=True,
     )
     @commands.has_permissions(manage_guild=True, manage_roles=True)
