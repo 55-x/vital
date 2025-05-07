@@ -74,6 +74,12 @@ class VitalPlayer(Player):
                     await text_channel.warn(
                         f"vital has left {self.channel.mention} due to **3 minutes** of inactivity.",
                     )
+
+                for member in self.channel.members:
+                    if not member.bot:
+                        if music_cog := self.bot.get_cog('Music'):
+                            asyncio.create_task(music_cog.clear_now_playing(member))
+                            
                 return await self.destroy()
 
         self.waiting = False
@@ -93,9 +99,8 @@ class VitalPlayer(Player):
 
         await self.play(self.track)
 
-        # Fix: Access bot directly through self.bot
         for member in self.channel.members:
-            if not member.bot:  # Skip bots
+            if not member.bot:
                 if music_cog := self.bot.get_cog('Music'):
                     asyncio.create_task(music_cog.scrobble_track(self, member))
 
@@ -130,9 +135,9 @@ class VitalPlayer(Player):
 
 
         for member in self.channel.members:
-            if not member.bot:  # Skip bots
+            if not member.bot:
                 if music_cog := self.bot.get_cog('Music'):
-                    asyncio.create_task(music_cog.clear_now_playing(member))  # Just pass the member
+                    asyncio.create_task(music_cog.clear_now_playing(member))
 
         return await self.stop()
 
@@ -146,8 +151,6 @@ class Music(Cog):
             api_key=config.Authorization.LastFM.api_key,
             api_secret=config.Authorization.LastFM.client_secret
         )
-
-    # https://lavalink.darrennathanael.com/
 
     async def cog_load(self) -> None:
         if not hasattr(self.bot, "node"):
@@ -183,9 +186,8 @@ class Music(Cog):
 
         if not after.channel:
             
-
             for member in self.channel.members:
-                if not member.bot:  # Skip bots
+                if not member.bot:
                     self.clear_now_playing(member)
 
             await player.destroy()
