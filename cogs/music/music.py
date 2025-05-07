@@ -22,7 +22,7 @@ from pylast import Node
 from async_timeout import timeout
 from discord import Attachment, Embed, Member, Message, VoiceState
 from discord.ext.commands import Cog, CommandError, command, BucketType, cooldown, hybrid_command, CheckFailure
-from pomice import NodePool, NoNodesAvailable, Player, Playlist, Track, Equalizer
+from pomice import NodePool, NoNodesAvailable, Player, Playlist, Track, Equalizer, Node
 from discord.utils import utcnow
 
 from library import config
@@ -280,7 +280,6 @@ class Music(Cog):
             logger.error(f"Failed to clear now playing for user {member.id}: {e}")
 
     async def get_player(self, ctx: VitalContext, *, connect: bool = False) -> VitalPlayer:
-        raise CheckFailure(f"Vital music is currently under maintinence, check [support]({config.support_server}) for more information.")
         if not hasattr(self.bot, "node"):
             raise CommandError(
                 "The **connection** to the **node** hasn't been established!"
