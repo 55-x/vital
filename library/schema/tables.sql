@@ -77,6 +77,14 @@ CREATE TABLE IF NOT EXISTS message_snipe (
     attachments TEXT[] DEFAULT '{}'
 );
 
+--- Autoresponder --- 
+
+CREATE TABLE IF NOT EXISTS autoresponder (
+    guild_id BIGINT NOT NULL,
+    trigger TEXT NOT NULL,
+    response TEXT NOT NULL
+);
+
 --- VoiceMaster ---
 CREATE SCHEMA IF NOT EXISTS voicemaster;
 
