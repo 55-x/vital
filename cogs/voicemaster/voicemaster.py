@@ -19,7 +19,8 @@ from discord.ext.commands import (
     group,
     has_permissions,
     command,
-    CheckFailure
+    CheckFailure,
+    MissingPermissions
 )
 from discord.utils import format_dt, utcnow
 from discord.ext import commands, tasks
@@ -127,13 +128,10 @@ class VoiceMaster(Cog):
                 
                 description = "\n".join(lines)
 
-
-            #Ratelimiter implementation:
-
             if not rows:
-                bucket = f"voicemaster:leaderboard:no_rows"  # Unique key for no activity case
+                bucket = f"voicemaster:leaderboard:no_rows"
             else:
-                bucket = f"voicemaster:leaderboard"  # Guild-specific key for ratelimiting
+                bucket = f"voicemaster:leaderboard"
             
             if retry_after := ratelimiter(bucket=bucket, key=guild, rate=2, per=10):
                 try:
@@ -142,10 +140,9 @@ class VoiceMaster(Cog):
                     pass
                 return
 
-
             if retry_after:
                 print(f"Ratelimited leaderboard update for guild {guild.id}. Retrying in {retry_after:.2f} seconds.")
-                return  # Skip the update if ratelimited
+                return
 
             embed = discord.Embed(
                 title="Voice Leaderboard - Top 10",
@@ -259,8 +256,8 @@ class VoiceMaster(Cog):
             value=(
                 f"{config.Emote.Interface.lock} — [`Lock`]({config.support_server})\n"
                 f"{config.Emote.Interface.unlock} — [`Unlock`]({config.support_server})\n"
-                f"{config.Emote.Interface.ghost} — [`Ghost`]({config.support_server})\n"
-                f"{config.Emote.Interface.reveal} — [`Reveal`]({config.support_server})\n"
+                f"{config.Emote.Interface.ghost} — [`Ghost` (Disabled)]({config.support_server})\n"
+                f"{config.Emote.Interface.reveal} — [`Reveal` (Disabled)]({config.support_server})\n"
                 f"{config.Emote.Interface.claim} — [`Claim`]({config.support_server})\n"
                 f"{config.Emote.Interface.disconnect} — [`Disconnect`]({config.support_server})\n"
                 f"{config.Emote.Interface.activity} — [`Start`]({config.support_server})\n"
@@ -307,6 +304,41 @@ class VoiceMaster(Cog):
                 pass
 
     @Cog.listener("on_voice_state_update")
+    async def automatic_role(self, member: discord.Member, before: VoiceState, after: VoiceState):
+        """
+        Members get a role when joining a VC and lose it when leaving
+        """
+        if member.bot:
+            return
+
+        try:
+            get_in_vc_role = await self.bot.db.fetchval(
+                """
+                SELECT in_vc_role FROM voicemaster.configuration WHERE guild_id = $1
+                """,
+                member.guild.id
+            )
+            
+            if not get_in_vc_role:
+                return
+
+            vc_role = await member.guild.fetch_role(int(get_in_vc_role))
+            if not vc_role:
+                return
+
+            # User joined a voice channel
+            if after.channel and not before.channel:
+                if vc_role not in member.roles:
+                    await member.add_roles(
+                        vc_role, 
+                        reason="Vital Voicemaster: Added in vc role."
+                    )
+
+        except Exception as e:
+            # Add proper error logging here
+            print(f"Error in automatic_role: {e}")
+
+    @Cog.listener("on_voice_state_update")
     async def automatic_unmute(self, member: discord.Member, before: VoiceState, after: VoiceState):
         """
         Automatically unmute, undeafen, and move users to the join-to-create channel.
@@ -318,7 +350,7 @@ class VoiceMaster(Cog):
         try:
             config = await self.bot.db.fetchrow(
                 """
-                SELECT unmute_channel_id, channel_id  -- SELECT both needed columns
+                SELECT unmute_channel_id_1, unmute_channel_id_2, channel_id
                 FROM voicemaster.configuration
                 WHERE guild_id = $1
                 """,
@@ -328,11 +360,39 @@ class VoiceMaster(Cog):
             if not config:
                 return
 
-            unmute_channel_id = config['unmute_channel_id']
+            unmute_channel_id = config['unmute_channel_id_1']
+            unmute_channel_id_2 = config["unmute_channel_id_2"]
             join_channel_id = config['channel_id']
 
             if after.channel and after.channel.id == unmute_channel_id:
 
+                try:
+                    await member.edit(mute=False, deafen=False)
+
+                except discord.Forbidden:
+                    return
+
+                join_channel = member.guild.get_channel(join_channel_id)
+
+                if join_channel:
+                    if retry_after := ratelimiter("voicemaster:autounmute", key=member.id, rate=2, per=2):
+                        print(f"Rate limited for {member.name}.  Trying to move in {retry_after} seconds")
+                        try:
+                            await member.move_to(None)
+                        except HTTPException as e:
+                            pass
+                        return
+
+                    try:
+                        await member.move_to(join_channel)
+                    except HTTPException as e:
+                        pass
+                    except discord.Forbidden:
+                        pass
+
+                else:
+                    return
+            elif after.channel and after.channel.id == unmute_channel_id_2:
                 try:
                     await member.edit(mute=False, deafen=False)
 
@@ -425,13 +485,13 @@ class VoiceMaster(Cog):
             "voicemaster defaultrole",
             "voicemaster defaultregion",
             "voicemaster defaultbitrate",
+            "voicemaster jointocreate",
             "drag",
             "drag private",
             "drag all",
             "voicemaster leaderboard",
             "voicemaster leaderboard top10",
             "voicemaster leaderboard clear",
-            "last10moves"
         ):
             return True
 
@@ -485,6 +545,63 @@ class VoiceMaster(Cog):
 
         return await ctx.send_help()
     
+    @voicemaster.command(
+        name='jointocreate',
+        usage="(channel)",
+        example="join to create",
+        aliases=['fixvoicemaster']
+    )
+    @cooldown(1, 30, BucketType.guild)
+    @has_permissions(administrator=True)
+    async def voicemaster_jointocreate(self, ctx: VitalContext, channel: discord.VoiceChannel = None):
+        """
+        Set a voicemaster voice channel, or make one using this command.
+        """
+
+        if not channel:
+            category_id = await self.bot.db.fetchrow(
+                """SELECT category_id FROM voicemaster.configuration WHERE guild_id = $1""",
+                ctx.guild.id
+            )
+            if not category_id:
+                return
+
+            overwrite = discord.PermissionOverwrite(
+                send_messages=False,
+                read_message_history=True,
+                view_channel=True,
+                create_public_threads=False,
+                create_private_threads=False,
+                send_messages_in_threads=False,
+            )
+
+            channel = await ctx.guild.create_voice_channel(
+                name="Join to Create",
+                reason=f"Vital Voicemaster: {ctx.author.name} ({ctx.author.id}): Created a new join to create.",
+                category=ctx.guild.get_channel(category_id)
+            )
+            if channel:
+                await channel.set_permissions(ctx.guild.default_role, overwrite=overwrite)
+
+            get_current_voicemaster_channel = await self.bot.db.fetchrow(
+                """SELECT channel_id FROM voicemaster.configuration WHERE guild_id = $1""",
+                ctx.guild.id
+            )
+            if not get_current_voicemaster_channel:
+                return await ctx.warn("Voicemaster isn't setup in this server.")
+
+            await self.bot.db.execute(
+                """
+                UPDATE voicemaster.configuration 
+                SET channel_id = $2
+                WHERE guild_id = $1
+                """,
+                ctx.guild.id,
+                channel.id
+            )
+
+            await ctx.approve("Fixed the voicemaster join to create channel.")
+    
     @voicemaster.command(name='fixinterface')
     @cooldown(1, 30, BucketType.guild)
     @has_permissions(manage_guild=True)
@@ -497,7 +614,7 @@ class VoiceMaster(Cog):
 
             embed = Embed(
                 color=config.Color.default,
-                title=f"Voice Control",
+                title=f"Voice Controls",
                 description="Click the buttons below to control your voice channel",
             )
             embed.set_author(
@@ -511,8 +628,8 @@ class VoiceMaster(Cog):
                 value=(
                     f"{config.Emote.Interface.lock} — [`Lock`]({config.support_server}) the voice channel\n"
                     f"{config.Emote.Interface.unlock} — [`Unlock`]({config.support_server}) the voice channel\n"
-                    f"{config.Emote.Interface.ghost} — [`Ghost`]({config.support_server}) the voice channel\n"
-                    f"{config.Emote.Interface.reveal} — [`Reveal`]({config.support_server}) the voice channel\n"
+                    f"{config.Emote.Interface.ghost} — [`Ghost` (Disabled)]({config.support_server}) the voice channel\n"
+                    f"{config.Emote.Interface.reveal} — [`Reveal` (Disabled)]({config.support_server}) the voice channel\n"
                     f"{config.Emote.Interface.claim} — [`Claim`]({config.support_server}) the voice channel\n"
                     f"{config.Emote.Interface.disconnect} — [`Disconnect`]({config.support_server}) a member\n"
                     f"{config.Emote.Interface.activity} — [`Start`]({config.support_server}) a new voice channel activity\n"
@@ -546,10 +663,10 @@ class VoiceMaster(Cog):
 
     @voicemaster.command(name="setup")
     @cooldown(1, 30, BucketType.guild)
-    @commands.has_permissions(manage_guild=True)
+    @has_permissions(manage_guild=True)
     async def voicemaster_setup(self, ctx: VitalContext) -> Message:
         """
-        Begin VoiceMaster server configuration setup
+        Begin Vital VoiceMaster server configuration setup.
         """
 
         if await self.bot.db.fetchrow(
@@ -563,113 +680,140 @@ class VoiceMaster(Cog):
                 "Server is already configured for **VoiceMaster**, run `voicemaster reset` to reset the **VoiceMaster** server configuration"
             )
 
-        category = await ctx.guild.create_category("Voice Calls")
-        leaderboard = await category.create_text_channel("Leaderboard")
-        interface = await category.create_text_channel("Voice-Controls")
-        unmute = await category.create_voice_channel("Self Unmute")
-        channel = await category.create_voice_channel("Join To Create")
-
-        unmute_permission = discord.PermissionOverwrite(
-            mute_members=True,
-            deafen_members=True,
-        )
-        overwrite = discord.PermissionOverwrite(
-            send_messages=False,
-            read_message_history=True,
-            view_channel=True,
-            create_public_threads=False,
-            create_private_threads=False,
-            send_messages_in_threads=False,
-        )
-
-        await leaderboard.set_permissions(ctx.guild.default_role, overwrite=overwrite)
-        await unmute.set_permissions(ctx.guild.default_role, overwrite=unmute_permission)
-        await interface.set_permissions(ctx.guild.default_role, overwrite=overwrite)
-
-        rows = await self.bot.db.fetch(
-            """
-            SELECT user_id, total_voice_time
-            FROM voicemaster.leaderboard
-            WHERE guild_id = $1
-            ORDER BY total_voice_time DESC
-            LIMIT 10
-            """,
-            ctx.guild.id
-        )
-
-        lines = []
-        for index, row in enumerate(rows, start=1):
-            member = ctx.guild.get_member(row['user_id'])
-            name = member.display_name if member else f"<@{row['user_id']}>"
-            time_str = str(timedelta(seconds=row['total_voice_time']))
-            lines.append(f"**{index}. [{name}](https://discord.com/users/{row['user_id']})** — `{time_str}`")
-
-        leaderboard_message = await leaderboard.send(
-            embed=discord.Embed(
-                title="Voice Leaderboard - Top 10",
-                description="\n".join(lines)
-            ).set_author(
-                name=ctx.guild.name,
-                icon_url=ctx.guild.icon
+        try:
+            category = await ctx.guild.create_category("Voice Calls")
+            leaderboard = await category.create_text_channel("Leaderboard")
+            interface = await category.create_text_channel("Voice-Controls")
+            unmute_1 = await category.create_voice_channel("Unmute Yourself")
+            unmute_2 = await category.create_voice_channel("Unmute Yourself")
+            channel = await category.create_voice_channel("Join To Create")
+            
+            bypass_role = await ctx.guild.create_role(
+                name='vc bypass',
+                reason="Vital Voicemaster: Created voice bypass role.",
+                permissions=discord.Permissions.none()
             )
-        )
-    
-        embed = Embed(
-            color=config.Color.default, 
-            title="VoiceMaster Interface",
-            description="Click the buttons below to control your voice channel",
-        )
-        embed.set_author(
-            name=ctx.guild.name,
-            icon_url=ctx.guild.icon,
-        )
-        embed.set_thumbnail(url=self.bot.user.display_avatar)
+            
+            in_vc_role = await ctx.guild.create_role(
+                name="vc",
+                reason="Vital Voicemaster: Created in-vc role.",
+                permissions=discord.Permissions.none()
+            )
 
-        embed.add_field(
-            name="**Button Usage**",
-            value=(
-                f"{config.Emote.Interface.lock} — [`Lock`]({config.support_server}) the voice channel\n"
-                f"{config.Emote.Interface.unlock} — [`Unlock`]({config.support_server}) the voice channel\n"
-                f"{config.Emote.Interface.ghost} — [`Ghost`]({config.support_server}) the voice channel\n"
-                f"{config.Emote.Interface.reveal} — [`Reveal`]({config.support_server}) the voice channel\n"
-                f"{config.Emote.Interface.claim} — [`Claim`]({config.support_server}) the voice channel\n"
-                f"{config.Emote.Interface.disconnect} — [`Disconnect`]({config.support_server}) a member\n"
-                f"{config.Emote.Interface.activity} — [`Start`]({config.support_server}) a new voice channel activity\n"
-                f"{config.Emote.Interface.information} — [`View`]({config.support_server}) channel information\n"
-                f"{config.Emote.Interface.increase} — [`Increase`]({config.support_server}) the user limit\n"
-                f"{config.Emote.Interface.decrease} — [`Decrease`]({config.support_server}) the user limit\n"
-            ),
-        )
+            overwrite = discord.PermissionOverwrite(
+                send_messages=False,
+                read_message_history=True,
+                view_channel=True,
+                create_public_threads=False,
+                create_private_threads=False,
+                send_messages_in_threads=False,
+            )
 
-        await interface.send(
-            embed=embed,
-            view=Interface(self.bot),
-        )
+            overwrite2 = discord.PermissionOverwrite(
+                connect=True,
+                speak=True,
+                view_channel=True
+            )
 
-        await self.bot.db.execute(
-            """
-            INSERT INTO voicemaster.configuration (
-                guild_id,
-                category_id,
-                interface_id,
-                channel_id,
-                leaderboard_channel_id,
-                leaderboard_message_id,
-                unmute_channel_id
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7)
-            """,
-            ctx.guild.id,
-            category.id,
-            interface.id,
-            channel.id,
-            leaderboard.id,
-            leaderboard_message.id,
-            unmute.id
-        )
+            await leaderboard.set_permissions(ctx.guild.default_role, overwrite=overwrite)
+            await category.set_permissions(bypass_role, overwrite=overwrite2)
+            await interface.set_permissions(ctx.guild.default_role, overwrite=overwrite)
 
-        return await ctx.approve(
-            "Finished setting up the **VoiceMaster** channels. A category and two channels have been created, you can move the channels or rename them if you want."
-        )
+            rows = await self.bot.db.fetch(
+                """
+                SELECT user_id, total_voice_time
+                FROM voicemaster.leaderboard
+                WHERE guild_id = $1
+                ORDER BY total_voice_time DESC
+                LIMIT 10
+                """,
+                ctx.guild.id
+            )
+
+            lines = []
+            for index, row in enumerate(rows, start=1):
+                member = ctx.guild.get_member(row['user_id'])
+                name = member.display_name if member else f"<@{row['user_id']}>"
+                time_str = str(timedelta(seconds=row['total_voice_time']))
+                lines.append(f"**{index}. [{name}](https://discord.com/users/{row['user_id']})** — `{time_str}`")
+
+            leaderboard_message = await leaderboard.send(
+                embed=discord.Embed(
+                    title="Voice Leaderboard - Top 10",
+                    description="\n".join(lines)
+                ).set_author(
+                    name=ctx.guild.name,
+                    icon_url=ctx.guild.icon
+                )
+            )
+        
+            embed = Embed(
+                color=config.Color.default, 
+                title="Voice Controls",
+                description="Click the buttons below to control your voice channel!",
+            )
+            embed.set_author(
+                name=ctx.guild.name,
+                icon_url=ctx.guild.icon,
+            )
+            embed.set_thumbnail(url=self.bot.user.display_avatar)
+
+            embed.add_field(
+                name="**Button Usage**",
+                value=(
+                    f"{config.Emote.Interface.lock} — [`Lock`]({config.support_server}) the voice channel\n"
+                    f"{config.Emote.Interface.unlock} — [`Unlock`]({config.support_server}) the voice channel\n"
+                    f"{config.Emote.Interface.ghost} — [`Ghost (Disabled)`]({config.support_server}) the voice channel\n"
+                    f"{config.Emote.Interface.reveal} — [`Reveal (Disabled)`]({config.support_server}) the voice channel\n"
+                    f"{config.Emote.Interface.claim} — [`Claim`]({config.support_server}) the voice channel\n"
+                    f"{config.Emote.Interface.disconnect} — [`Disconnect`]({config.support_server}) a member\n"
+                    f"{config.Emote.Interface.activity} — [`Start`]({config.support_server}) a new voice channel activity\n"
+                    f"{config.Emote.Interface.information} — [`View`]({config.support_server}) channel information\n"
+                    f"{config.Emote.Interface.increase} — [`Increase`]({config.support_server}) the user limit\n"
+                    f"{config.Emote.Interface.decrease} — [`Decrease`]({config.support_server}) the user limit\n"
+                ),
+            )
+
+            await interface.send(
+                embed=embed,
+                view=Interface(self.bot),
+            )
+
+            await self.bot.db.execute(
+                """
+                INSERT INTO voicemaster.configuration (
+                    guild_id,
+                    category_id,
+                    interface_id,
+                    channel_id,
+                    leaderboard_channel_id,
+                    leaderboard_message_id,
+                    unmute_channel_id_1,
+                    unmute_channel_id_2,
+                    bypass_role,
+                    in_vc_role
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                """,
+                ctx.guild.id,
+                category.id,
+                interface.id,
+                channel.id,
+                leaderboard.id,
+                leaderboard_message.id,
+                unmute_1.id,
+                unmute_2.id,
+                bypass_role.id,
+                in_vc_role.id
+            )
+
+            return await ctx.approve(
+                "Finished setting up the **VoiceMaster** channels. A category and two channels have been created, you can move the channels or rename them if you want."
+            )
+            
+        except discord.Forbidden:
+            return await ctx.warn("I don't have the required permissions to set up VoiceMaster.")
+        except Exception as e:
+            return await ctx.warn(f"An error occurred while setting up VoiceMaster: {str(e)}")
 
     @voicemaster.command(name="reset", aliases=["resetserver"])
     @cooldown(1, 60, BucketType.guild)
@@ -683,7 +827,7 @@ class VoiceMaster(Cog):
             """
             DELETE FROM voicemaster.configuration
             WHERE guild_id = $1
-            RETURNING category_id, interface_id, unmute_channel_id, channel_id
+            RETURNING category_id, interface_id, unmute_channel_id_1, unmute_channel_id_2, channel_id
             """,
             ctx.guild.id,
         ):
@@ -716,7 +860,7 @@ class VoiceMaster(Cog):
 
         permissions = ctx.author.guild_permissions.manage_guild
         if not permissions:
-            return await ctx.warn(config.ResponseMessages.no_permissions + "`manage_guild`")
+            raise MissingPermissions(["manage_guild"])
 
         try:
             await self.bot.db.execute(
@@ -1267,9 +1411,8 @@ class VoiceMaster(Cog):
                     except discord.HTTPException as e:
                         await ctx.warn(f"Failed to move {member.mention} due to a network error: {e}")
                         failed += 1
-                    await asyncio.sleep(0.1)  # Ratelimit (adjust as needed)
+                    await asyncio.sleep(0.1)
 
-            # Move members from stage channels
             for sc in ctx.guild.stage_channels:
                 for member in sc.members:
                     if member.voice and member.voice.channel == destination_channel:
@@ -1358,8 +1501,8 @@ class VoiceMaster(Cog):
             value=(
                 f"{config.Emote.Interface.lock} — [`Lock`]({config.support_server}) the voice channel\n"
                 f"{config.Emote.Interface.unlock} — [`Unlock`]({config.support_server}) the voice channel\n"
-                f"{config.Emote.Interface.ghost} — [`Ghost`]({config.support_server}) the voice channel\n"
-                f"{config.Emote.Interface.reveal} — [`Reveal`]({config.support_server}) the voice channel\n"
+                f"{config.Emote.Interface.ghost} — [`Ghost` (Disabled)]({config.support_server}) the voice channel\n"
+                f"{config.Emote.Interface.reveal} — [`Reveal` (Disabled)]({config.support_server}) the voice channel\n"
                 f"{config.Emote.Interface.claim} — [`Claim`]({config.support_server}) the voice channel\n"
                 f"{config.Emote.Interface.disconnect} — [`Disconnect`]({config.support_server}) a member\n"
                 f"{config.Emote.Interface.activity} — [`Start`]({config.support_server}) a new voice channel activity\n"
@@ -1486,6 +1629,8 @@ class VoiceMaster(Cog):
             ).set_author(
                 name=ctx.guild.name,
                 icon_url=ctx.guild.icon
+            ).set_footer(
+                text="Leaderboard refreshes every 30 seconds"
             )
         )
 
@@ -1548,65 +1693,3 @@ class VoiceMaster(Cog):
         await ctx.approve(
             f"I have reset the voice chat leaderboard."
         )
-
-    @commands.command(name='last10moves')
-    @commands.has_permissions(view_audit_log=True)
-    async def last_ten_moves(self, ctx):
-        """
-        Shows the last 10 voice channel move audit log entries.
-        Requires the "View Audit Log" permission.
-        """
-        try:
-            entries = []
-            async for entry in ctx.guild.audit_logs(action=discord.AuditLogAction.member_update, limit=50):
-                if entry.target and hasattr(entry.target, "voice") and entry.target.voice is not None:
-
-                     old_channel = None
-                     new_channel = None
-
-                     if hasattr(entry.changes, 'before') and hasattr(entry.changes, 'after'):
-                       old_channel = getattr(entry.changes.before, 'channel', None)
-                       new_channel = getattr(entry.changes.after, 'channel', None)
-
-
-                     if old_channel and new_channel and old_channel != new_channel:
-
-                        entries.append(entry)
-
-                     if len(entries) >= 10:
-                         break
-
-            if not entries:
-                await ctx.send("No recent voice channel move events found in the audit log.")
-                return
-
-            embed = discord.Embed(title="Last 10 Voice Channel Moves (Audit Log)", color=discord.Color.blue())
-
-            for entry in entries:
-                target = entry.target
-                user = entry.user
-                time = entry.created_at.strftime("%Y-%m-%d %H:%M:%S UTC")
-
-                old_channel = None
-                new_channel = None
-
-                if hasattr(entry.changes, 'before') and hasattr(entry.changes, 'after'):
-                  old_channel = getattr(entry.changes.before, 'channel', None)
-                  new_channel = getattr(entry.changes.after, 'channel', None)
-
-                embed.add_field(
-                    name=f"Move by: {user.name}#{user.discriminator}",
-                    value=f"Member: {target.name}#{target.discriminator}\n"
-                          f"From: {old_channel.name if old_channel else 'Unknown'}\n"
-                          f"To: {new_channel.name if new_channel else 'Unknown'}\n"
-                          f"Time: {time}",
-                    inline=False
-                )
-
-            await ctx.send(embed=embed)
-
-        except discord.Forbidden:
-            await ctx.send("I do not have permission to view the audit log.  Please ensure I have the 'View Audit Log' permission.")
-        except Exception as e:
-            print(f"An error occurred: {e}")
-            await ctx.send(f"An error occurred while fetching audit log entries: {e}")

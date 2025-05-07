@@ -1,5 +1,4 @@
---- Vital --- 
---- © 2025–present 440c --- 
+--- Vital © 2025–present 440c --- 
 --- Licensed under the Eclipse Public License v2.0. --- 
 --- Distributed on an "AS IS" basis, without warranties or conditions of any kind. --- 
 --- Full license: https://www.eclipse.org/legal/epl-2.0/ --- 
@@ -19,7 +18,6 @@ CREATE TABLE IF NOT EXISTS traceback (
 );
 
 --- MEMBER ---
-
 CREATE TABLE IF NOT EXISTS afk (
     user_id BIGINT UNIQUE NOT NULL,
     status TEXT DEFAULT 'AFK'::TEXT,
@@ -89,7 +87,10 @@ CREATE TABLE IF NOT EXISTS voicemaster.configuration (
     channel_id BIGINT NOT NULL,
     leaderboard_channel_id BIGINT NOT NULL,
     leaderboard_message_id BIGINT NOT NULL,
-    unmute_channel_id BIGINT NOT NULL,
+    unmute_channel_id_1 BIGINT NOT NULL,
+    unmute_channel_id_2 BIGINT,
+    bypass_role BIGINT,
+    in_vc_role BIGINT,
     role_id BIGINT,
     region TEXT,
     bitrate BIGINT
@@ -117,7 +118,6 @@ CREATE TABLE IF NOT EXISTS lastfm (
 );
 
 --- Giveaways ---
-
 CREATE TABLE IF NOT EXISTS giveaways (
     guild_id BIGINT NOT NULL,
     channel_id BIGINT NOT NULL,

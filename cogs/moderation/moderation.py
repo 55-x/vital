@@ -81,7 +81,7 @@ class Moderation(Cog, name="Moderation"):
     @command(
         name='kick',
         usage='<member> (reason)',
-        example='@network spamming images',
+        example='@ozu spamming images',
         aliases=["k"]
     )
     @commands.has_permissions(kick_members=True)
@@ -121,7 +121,7 @@ class Moderation(Cog, name="Moderation"):
     @command(
         name='ban',
         usage='<member> (reason)',
-        example='@network abusing members',
+        example='@ozu abusing members',
         aliases=['b']
     )
     @has_permissions(ban_members=True)
@@ -250,7 +250,7 @@ class Moderation(Cog, name="Moderation"):
     @command(
         name='timeout',
         usage='<member> <duration> (reason)',
-        example='@network 1h spamming',
+        example='@ozu 1h spamming',
         aliases=['tm', "to"]
     )
     @commands.has_permissions(moderate_members=True)
@@ -295,7 +295,7 @@ class Moderation(Cog, name="Moderation"):
     @command(
         name='untimeout',
         usage='<member> (reason)',
-        example='@network feeling generous',
+        example='@ozu feeling generous',
         aliases=['ut', 'uto']
     )
     @commands.has_permissions(moderate_members=True)
@@ -403,7 +403,7 @@ class Moderation(Cog, name="Moderation"):
     @group(
         name='role',
         usage='<member> <role(s)> (reason)',
-        example='@network owners @developers',
+        example='@ozu owners @developers',
         aliases=['r'],
         invoke_without_command=True,
         information={
@@ -702,7 +702,7 @@ class Moderation(Cog, name="Moderation"):
     @group(
         name='fakepermissions',
         usage='(subcommand) (args)',
-        example='grant @network ban_members',
+        example='grant @ozu ban_members',
         aliases=['fp', 'fakepermission', 'fakeperms'],
         invoke_without_command=True
     )
@@ -719,7 +719,7 @@ class Moderation(Cog, name="Moderation"):
     @fakepermissions.command(
         name='grant',
         usage="<role/member> <permission>",
-        example="@network ban_members",
+        example="@ozu ban_members",
         aliases=['create', 'add']
     )
     async def fakepermissions_grant(self, ctx: VitalContext, target: Role, permission: str):
@@ -1062,7 +1062,7 @@ class Moderation(Cog, name="Moderation"):
     @command(
         name='stripstaff',
         usage="<member> (reason)",
-        example="@network dar said so",
+        example="@ozu dar said so",
         aliases=['strip']
     )
     @has_permissions(administrator=True)

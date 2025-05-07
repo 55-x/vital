@@ -293,7 +293,7 @@ class LastFM(Cog, name="LastFM"):
     @lastfm.command(
         name="nowplaying",
         usage="(user)",
-        example="@network",
+        example="@ozu",
         aliases=["np", "playing"]
     )
     @cooldown(1, 2.5, BucketType.user)
