@@ -1765,7 +1765,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         for row in rows:
             trigger = row["trigger"].lower()
             if trigger in content:
-                await message.reply(row["response"])
+                await message.reply(row["response"], delete_after=5)
                 self.cooldowns[user_id] = now
                 break
 
