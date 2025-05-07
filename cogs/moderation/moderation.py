@@ -334,7 +334,6 @@ class Moderation(Cog, name="Moderation"):
         name='purge',
         usage='<amount> (reason)',
         example='100 meow',
-        aliases=["clear"],
         invoke_without_command=True
     )
     @has_permissions(manage_messages=True)
