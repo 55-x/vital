@@ -93,15 +93,24 @@ class Developer(Cog, name="Developer"):
             member_id = member.id
             guild_id = ctx.guild.id
 
-            await self.bot.db.execute(
+            check = await self.bot.db.fetchrow(
                 """
-                INSERT INTO cache_members (guild_id, member, roles)
-                VALUES ($1, $2, $3)
+                SELECT * FROM cache_members WHERE member = $1
                 """,
-                guild_id,
-                member_id,
-                role_names
+                member.id
             )
+
+            if not check:
+
+                await self.bot.db.execute(
+                    """
+                    INSERT INTO cache_members (guild_id, member, roles)
+                    VALUES ($1, $2, $3)
+                    """,
+                    guild_id,
+                    member_id,
+                    role_names
+                )
 
             # Update progress every 10 users or on final user
             if idx % 10 == 0 or idx == total:
