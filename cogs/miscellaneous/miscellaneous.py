@@ -1954,4 +1954,4 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         Join our team server!
         """
 
-        await ctx.send("# /yea | team\nthink ur known or your a current yea staff member?\nif so apply to join the exclusive team guild.")
+        await ctx.send("https://discord.gg/CvjRCVNXvt\n\n# /yea | team\nthink ur known or your a current yea staff member?\nif so apply to join the exclusive team guild.")
