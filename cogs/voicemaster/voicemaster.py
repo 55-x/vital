@@ -122,7 +122,7 @@ class VoiceMaster(Cog):
                 is_private = channel.user_limit > 0 or not channel.overwrites_for(guild.default_role).view_channel
 
                 # Calculate activity score
-                if total_members == 0:
+                if total_members == 1:
                     activity_score = -999999  # Empty channels go to bottom
                 else:
                     # Calculate activity ratio
