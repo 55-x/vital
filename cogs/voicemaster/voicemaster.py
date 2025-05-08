@@ -67,7 +67,7 @@ class VoiceMaster(Cog):
                 [(cid,) for cid in schedule_deletion]
             )
 
-    @tasks.loop(minutes=2.5)
+    @tasks.loop(seconds=10)
     async def adjust_voice_calls(self):
         """
         Adjust voice channels based on activity metrics.
