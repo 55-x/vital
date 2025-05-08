@@ -134,14 +134,19 @@ class VoiceMaster(Cog):
                 for i in range(0, len(channels_to_sort), 5):
                     batch = channels_to_sort[i:i+5]
                     
-                    # Update this batch of channels
-                    await asyncio.gather(*[
-                        data['channel'].edit(
-                            position=idx + category.position + 1,
-                            reason=f"Sorting: {data['total_members']} members, {data['active_members']} active"
-                        )
-                        for idx, data in enumerate(channels_to_sort[0:i+5], start=0)  # Use full range up to current batch
-                    ])
+                    # Process each channel in the batch individually
+                    for idx, data in enumerate(batch):
+                        target_position = i + idx + category.position + 1
+                        
+                        if data['channel'].position != target_position:
+                            try:
+                                await data['channel'].edit(
+                                    position=target_position,
+                                    reason=f"Sorting: {data['total_members']} members, {data['active_members']} active"
+                                )
+                            except discord.HTTPException as e:
+                                print(f"Error moving channel {data['channel'].name}: {e}")
+                                continue
 
                     # If this isn't the last batch, wait 5 seconds
                     if i + 5 < len(channels_to_sort):
