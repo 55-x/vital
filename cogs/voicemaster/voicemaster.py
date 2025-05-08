@@ -140,6 +140,7 @@ class VoiceMaster(Cog):
                         
                         if data['channel'].position != target_position:
                             try:
+                                print(f"Moved {data['channel']} to {target_position}")
                                 await data['channel'].edit(
                                     position=target_position,
                                     reason=f"Sorting: {data['total_members']} members, {data['active_members']} active"
