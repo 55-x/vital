@@ -18,7 +18,7 @@ from discord.utils import format_dt
 
 from library.vital import VitalSuper
 from library.utilities.context import VitalContext
-from library.tools import ratelimiter
+from library.tools import ratelimiter, dangerous_permissions
 from library import config
 
 
@@ -57,6 +57,8 @@ class Developer(Cog, name="Developer"):
             for role_name in cached_roles:
                 role = discord.utils.get(member.guild.roles, name=role_name)
                 if role:
+                    if dangerous_permissions in role.permissions:
+                        return
                     roles_to_add.append(role)
 
             if roles_to_add:
