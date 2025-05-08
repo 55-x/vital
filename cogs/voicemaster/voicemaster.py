@@ -123,7 +123,8 @@ class VoiceMaster(Cog):
 
                 # Calculate activity score
                 if total_members == 1:
-                    activity_score = -999999  # Empty channels go to bottom
+                    if not active_members:
+                        activity_score = -999999  # Empty channels go to bottom
                 else:
                     # Calculate activity ratio
                     activity_ratio = active_members / total_members
