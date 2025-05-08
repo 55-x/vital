@@ -168,6 +168,8 @@ class VoiceMaster(Cog):
                                     print(f"Ratelimited sorting update for guild {guild.id}. Retrying in {retry_after:.2f} seconds.")
                                     return
                                 
+                                print(f"Moved {channel} to {position}")
+                                
                                 await channel.edit(
                                     position=position,
                                     reason=f"Streaming/Camera: {channel_data['streaming_members']}, "
