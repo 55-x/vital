@@ -168,8 +168,6 @@ class VoiceMaster(Cog):
                     channel = data['channel']
                     if channel.position != position:
                         try:
-                            if retry_after := ratelimiter(bucket="voicemaster:sorting", key=guild, rate=10, per=15):
-                                return
 
                             status = "🔒 Private" if data['is_private'] else "🔓 Public"
                             activity_status = (
@@ -179,6 +177,15 @@ class VoiceMaster(Cog):
                                 "⚪ Empty"
                             )
                             
+                            if retry_after := ratelimiter(bucket="voicemaster:sorting", key=guild, rate=10, per=15):
+                                await channel.edit(
+                                    position=position,
+                                    reason=f"{status} | {activity_status} | "
+                                        f"Members: {data['members']} (Active: {data['active']}, "
+                                        f"Streaming: {data['streaming']})"
+                                )
+                                return
+
                             await channel.edit(
                                 position=position,
                                 reason=f"{status} | {activity_status} | "
