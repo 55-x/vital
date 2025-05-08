@@ -141,6 +141,8 @@ class VoiceMaster(Cog):
                         if data['channel'].position != target_position:
                             try:
                                 print(f"Moved {data['channel']} to {target_position}")
+                                if retry_after := ratelimiter(bucket="voicemaster:sorting", key=guild.id, rate=1, per=30):
+                                    return
                                 await data['channel'].edit(
                                     position=target_position,
                                     reason=f"Sorting: {data['total_members']} members, {data['active_members']} active"
