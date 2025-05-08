@@ -162,7 +162,7 @@ class VoiceMaster(Cog):
             ))
 
             try:
-                position = category.position + 10
+                position = category.position + 1
                 
                 for data in channels_to_sort:
                     channel = data['channel']
@@ -190,7 +190,7 @@ class VoiceMaster(Cog):
                         except discord.HTTPException as e:
                             print(f"Failed to move {channel.name}: {e}")
                             continue
-                    position += 5
+                    position -= 1
 
             except discord.HTTPException as e:
                 print(f"Error in guild {guild.id}: {e}")
