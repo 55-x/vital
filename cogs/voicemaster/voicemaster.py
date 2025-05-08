@@ -46,6 +46,7 @@ class VoiceMaster(Cog):
 
     async def cog_load(self) -> None:
         self.leaderboard_sync.start()
+        self.adjust_voice_calls.start()
         schedule_deletion: List[int] = []
 
         for row in await self.bot.db.fetch("SELECT channel_id FROM voicemaster.channels"):
@@ -65,6 +66,132 @@ class VoiceMaster(Cog):
                 "DELETE FROM voicemaster.channels WHERE channel_id = $1",
                 [(cid,) for cid in schedule_deletion]
             )
+
+    @tasks.loop(seconds=10)
+    async def adjust_voice_calls(self):
+        """
+        Adjust voice channels based on activity metrics.
+        """
+        
+        guild = await self.bot.db.fetch(
+            """SELECT guild_id, category_id FROM voicemaster.configuration"""
+        )
+
+        sorting = await self.bot.db.fetch(
+            """
+            SELECT guild_id, category_id FROM voicemaster.sorting
+            """
+        )
+
+        voice_channels = await self.bot.db.fetch(
+            """
+            SELECT guild_id, channel_id FROM voicemaster.channels
+            """
+        )
+        
+        for record in guild:
+            guild = self.bot.get_guild(record["guild_id"])
+            if not guild:
+                continue
+
+            guild_sorting = next((s for s in sorting if s["guild_id"] == record["guild_id"]), None)
+            if not guild_sorting:
+                continue
+
+            guild_channels = [
+                channel for channel in voice_channels 
+                if channel["guild_id"] == record["guild_id"]
+            ]
+            
+            channel_scores = []
+            for channel_data in guild_channels:
+                channel = self.bot.get_channel(channel_data["channel_id"])
+                if not channel:
+                    await self.bot.db.execute(
+                        """DELETE FROM voicemaster.channels WHERE channel_id = $1""",
+                        channel_data["channel_id"]
+                    )
+                    continue
+
+                total_members = len(channel.members)
+                active_members = sum(
+                    1 for member in channel.members 
+                    if not (member.voice.self_deaf or member.voice.self_mute)
+                )
+                streaming_members = sum(
+                    1 for member in channel.members
+                    if member.voice.self_stream or member.voice.self_video
+                )
+                
+                activity_ratio = active_members / total_members if total_members > 0 else 0
+                
+                if total_members == 0:
+                    score = 0
+                elif activity_ratio < 0.3:
+                    score = -1
+                else:
+                    score = (streaming_members * 5) + (active_members * 3) + total_members
+                
+                channel_scores.append({
+                    'channel': channel,
+                    'score': score,
+                    'total_members': total_members,
+                    'active_members': active_members,
+                    'streaming_members': streaming_members,
+                    'activity_ratio': activity_ratio
+                })
+
+            channel_scores.sort(key=lambda x: (x['score'], x['streaming_members'], x['active_members']), reverse=True)
+
+            try:
+                category = guild.get_channel(guild_sorting["category_id"])
+                if not category:
+                    continue
+
+                position = category.position + 1
+                
+
+                for channel_data in channel_scores:
+                    channel = channel_data['channel']
+                    if channel_data['score'] > 0:
+                        if channel.position != position:
+                            try:
+
+                                if retry_after := ratelimiter(bucket="voicemaster:sorting", key=guild, rate=2, per=3):
+                                    try:
+                                        return
+                                    except HTTPException:
+                                        pass
+                                    return
+
+                                if retry_after:
+                                    print(f"Ratelimited sorting update for guild {guild.id}. Retrying in {retry_after:.2f} seconds.")
+                                    return
+                                
+                                await channel.edit(
+                                    position=position,
+                                    reason=f"Streaming/Camera: {channel_data['streaming_members']}, "
+                                        f"Active: {channel_data['active_members']}/{channel_data['total_members']} "
+                                        f"(Activity ratio: {channel_data['activity_ratio']:.2%})"
+                                )
+                            except discord.HTTPException:
+                                continue
+                        position += 1
+
+                for channel_data in channel_scores:
+                    if channel_data['score'] <= 0:
+                        try:
+                            reason = "Empty channel" if channel_data['total_members'] == 0 else "Low activity - mostly muted/deafened"
+                            await channel_data['channel'].edit(
+                                position=position,
+                                reason=reason
+                            )
+                            position += 1
+                        except discord.HTTPException:
+                            continue
+
+            except discord.HTTPException:
+                continue
 
     @tasks.loop(seconds=10)
     async def leaderboard_sync(self):
@@ -498,6 +625,8 @@ class VoiceMaster(Cog):
             "voicemaster leaderboard",
             "voicemaster leaderboard top10",
             "voicemaster leaderboard clear",
+            "enablesorting",
+            "disablesorting"
         ):
             return True
 
@@ -1701,3 +1830,149 @@ class VoiceMaster(Cog):
             await ctx.approve(
                 f"I have reset the voice chat leaderboard."
             )
+
+    @command(
+        name='enablesorting',
+        aliases=['es']
+    )
+    @has_permissions(administrator=True)
+    @cooldown(1, 30, BucketType.guild)
+    async def voicemaster_enablesorting(self, ctx: VitalContext):
+        """
+        Enable the voicemaster sorting module.
+        """
+
+        existing = await self.bot.db.fetchrow(
+            """
+            SELECT category_id FROM voicemaster.sorting 
+            WHERE guild_id = $1
+            """,
+            ctx.guild.id
+        )
+
+        if existing:
+            return await ctx.send("Voice channel sorting is already enabled!")
+
+        config = await self.bot.db.fetchrow(
+            """
+            SELECT category_id FROM voicemaster.configuration 
+            WHERE guild_id = $1
+            """,
+            ctx.guild.id
+        )
+
+        category = None
+        if config and config['category_id']:
+            category = ctx.guild.get_channel(config['category_id'])
+
+        if not category:
+            try:
+                category = await ctx.guild.create_category(
+                    name="Voice Channels",
+                    reason="VoiceMaster sorting enabled"
+                )
+            except discord.HTTPException:
+                return await ctx.send("Failed to create category. Please check my permissions.")
+
+        try:
+            await self.bot.db.execute(
+                """
+                INSERT INTO voicemaster.sorting (guild_id, category_id)
+                VALUES ($1, $2)
+                """,
+                ctx.guild.id, category.id
+            )
+        except Exception:
+            return await ctx.warn("Failed to enable sorting. Please try again.")
+
+        await ctx.approve(
+            f"Voice channel sorting enabled! Voice channels will be sorted in the {category.mention} category."
+        )
+
+        voice_channels = await self.bot.db.fetch(
+            """
+            SELECT channel_id FROM voicemaster.channels
+            WHERE guild_id = $1
+            """,
+            ctx.guild.id
+        )
+
+        moved = 0
+        for channel_data in voice_channels:
+            channel = ctx.guild.get_channel(channel_data['channel_id'])
+            if channel:
+                try:
+                    await channel.edit(
+                        category=category,
+                        reason="Moving to sorted category"
+                    )
+                    moved += 1
+                except discord.HTTPException:
+                    continue
+
+        if moved > 0:
+            await ctx.send(f"Moved {moved} existing voice channels to the sorting category.")
+
+    @command(
+        name='disablesorting',
+        aliases=["ds"]
+    )
+    @has_permissions(administrator=True)
+    @cooldown(1, 30, BucketType.guild)
+    async def voicemaster_disablesorting(self, ctx: VitalContext):
+        """
+        Disable the voicemaster sorting module.
+        """
+
+        existing = await self.bot.db.fetchrow(
+            """
+            SELECT category_id FROM voicemaster.sorting 
+            WHERE guild_id = $1
+            """,
+            ctx.guild.id
+        )
+
+        if not existing:
+            return await ctx.send("Voice channel sorting is not enabled!")
+
+
+        voice_channels = await self.bot.db.fetch(
+            """
+            SELECT channel_id FROM voicemaster.channels
+            WHERE guild_id = $1
+            """,
+            ctx.guild.id
+        )
+        category = ctx.guild.get_channel(existing['category_id'])
+        if category:
+            moved = 0
+            for channel_data in voice_channels:
+                channel = ctx.guild.get_channel(channel_data['channel_id'])
+                if channel and channel.category_id == category.id:
+                    try:
+                        moved += 1
+                    except discord.HTTPException:
+                        continue
+
+        try:
+            await self.bot.db.execute(
+                """
+                DELETE FROM voicemaster.sorting
+                WHERE guild_id = $1
+                """,
+                ctx.guild.id
+            )
+        except Exception:
+            return await ctx.send("Failed to disable sorting. Please try again.")
+
+        response = "Voice channel sorting has been disabled!"
+        if moved > 0:
+            response += f"\nMoved {moved} voice channels out of the sorting category."
+        
+        await ctx.approve(response)
+
+        if category and not category.channels:
+            try:
+                await ctx.approve("Deleted empty sorting category.")
+            except discord.HTTPException:
+                pass
