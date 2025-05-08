@@ -139,7 +139,7 @@ class VoiceMaster(Cog):
                     channel = data['channel']
                     if channel.position != position:
                         try:
-                            if retry_after := ratelimiter(bucket="voicemaster:sorting", key=guild, rate=2, per=3):
+                            if retry_after := ratelimiter(bucket="voicemaster:sorting", key=guild, rate=5, per=10):
                                 return
 
                             status = "🔒 Private" if data['is_private'] else "🔓 Public"
