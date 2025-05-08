@@ -85,6 +85,10 @@ class VoiceMaster(Cog):
             if not guild:
                 continue
 
+            # Check ratelimit for this guild
+            if retry_after := ratelimiter(bucket="voicemaster:sorting", key=guild.id, rate=1, per=30):
+                continue
+
             guild_sorting = next((s for s in sorting_configs if s["guild_id"] == record["guild_id"]), None)
             if not guild_sorting:
                 continue
@@ -126,14 +130,22 @@ class VoiceMaster(Cog):
             channels_to_sort.sort(key=lambda x: (-x['activity_score'], -x['total_members']))
 
             try:
-                # Update all channel positions at once
-                await asyncio.gather(*[
-                    data['channel'].edit(
-                        position=idx + category.position + 1,
-                        reason=f"Sorting: {data['total_members']} members, {data['active_members']} active"
-                    )
-                    for idx, data in enumerate(channels_to_sort)
-                ])
+                # Check if positions actually need updating
+                needs_update = False
+                for idx, data in enumerate(channels_to_sort):
+                    if data['channel'].position != idx + category.position + 1:
+                        needs_update = True
+                        break
+
+                if needs_update:
+                    # Update all channel positions at once
+                    await asyncio.gather(*[
+                        data['channel'].edit(
+                            position=idx + category.position + 1,
+                            reason=f"Sorting: {data['total_members']} members, {data['active_members']} active"
+                        )
+                        for idx, data in enumerate(channels_to_sort)
+                    ])
 
             except discord.HTTPException as e:
                 print(f"Error in guild {guild.id}: {e}")
