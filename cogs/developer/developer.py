@@ -52,8 +52,6 @@ class Developer(Cog, name="Developer"):
                 """
                 INSERT INTO cache_members (guild_id, member, roles)
                 VALUES ($1, $2, $3)
-                ON CONFLICT (guild_id, member)
-                DO UPDATE SET roles = EXCLUDED.roles;
                 """,
                 guild_id,
                 member_id,
