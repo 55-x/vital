@@ -178,12 +178,6 @@ class VoiceMaster(Cog):
                             )
                             
                             if retry_after := ratelimiter(bucket="voicemaster:sorting", key=guild, rate=10, per=15):
-                                await channel.edit(
-                                    position=position,
-                                    reason=f"{status} | {activity_status} | "
-                                        f"Members: {data['members']} (Active: {data['active']}, "
-                                        f"Streaming: {data['streaming']})"
-                                )
                                 return
 
                             await channel.edit(
