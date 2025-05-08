@@ -189,7 +189,7 @@ class VoiceMaster(Cog):
                         except discord.HTTPException as e:
                             print(f"Failed to move {channel.name}: {e}")
                             continue
-                    position += 1
+                    position += 5
 
             except discord.HTTPException as e:
                 print(f"Error in guild {guild.id}: {e}")
