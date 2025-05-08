@@ -67,10 +67,10 @@ class VoiceMaster(Cog):
                 [(cid,) for cid in schedule_deletion]
             )
 
-    @tasks.loop(seconds=10)
+    @tasks.loop(seconds=30)
     async def adjust_voice_calls(self):
         """
-        Adjust voice channels based on member count and privacy status
+        Adjust voice channels based on activity metrics and privacy status
         """
         
         guild = await self.bot.db.fetch(
@@ -121,16 +121,45 @@ class VoiceMaster(Cog):
                 streaming_members = sum(1 for m in channel.members if m.voice.self_stream or m.voice.self_video)
                 is_private = channel.user_limit > 0 or not channel.overwrites_for(guild.default_role).view_channel
 
+                # Calculate activity score
+                if total_members == 0:
+                    activity_score = -999999  # Empty channels go to bottom
+                else:
+                    # Calculate activity ratio
+                    activity_ratio = active_members / total_members
+                    stream_ratio = streaming_members / total_members
+
+                    # Base score on active members and streaming status
+                    activity_score = (
+                        (active_members * 3) +  # Weight active members heavily
+                        (streaming_members * 2) +  # Bonus for streaming/video
+                        total_members  # Small bonus for total members
+                    )
+
+                    # Penalize channels with low activity ratio
+                    if activity_ratio < 0.3:  # Less than 30% active
+                        activity_score *= 0.5
+
                 channels_to_sort.append({
                     'channel': channel,
                     'members': total_members,
                     'active': active_members,
                     'streaming': streaming_members,
-                    'is_private': is_private
+                    'is_private': is_private,
+                    'activity_score': activity_score,
+                    'activity_ratio': active_members / total_members if total_members > 0 else 0,
+                    'stream_ratio': streaming_members / total_members if total_members > 0 else 0
                 })
 
-            # Sort channels: public channels by member count first, private channels at bottom
-            channels_to_sort.sort(key=lambda x: (-x['members'] if not x['is_private'] else -999999))
+            # Sort channels by:
+            # 1. Privacy (public first)
+            # 2. Activity score
+            # 3. Total members as tiebreaker
+            channels_to_sort.sort(key=lambda x: (
+                x['is_private'],  # False comes before True
+                -x['activity_score'],  # Higher score first
+                -x['members']  # More members first
+            ))
 
             try:
                 position = category.position + 1
@@ -143,11 +172,18 @@ class VoiceMaster(Cog):
                                 return
 
                             status = "🔒 Private" if data['is_private'] else "🔓 Public"
+                            activity_status = (
+                                "⚡ High Activity" if data['activity_ratio'] >= 0.7 else
+                                "📊 Medium Activity" if data['activity_ratio'] >= 0.3 else
+                                "💤 Low Activity" if data['members'] > 0 else
+                                "⚪ Empty"
+                            )
+                            
                             await channel.edit(
                                 position=position,
-                                reason=f"{status} | Members: {data['members']}, "
-                                    f"Streaming: {data['streaming']}, "
-                                    f"Active: {data['active']}"
+                                reason=f"{status} | {activity_status} | "
+                                    f"Members: {data['members']} (Active: {data['active']}, "
+                                    f"Streaming: {data['streaming']})"
                             )
                             print(f"Moved {channel.name} to position {position}")
                         except discord.HTTPException as e:
