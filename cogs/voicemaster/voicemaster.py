@@ -131,8 +131,8 @@ class VoiceMaster(Cog):
 
             try:
                 # Process channels in batches of 5
-                for i in range(0, len(channels_to_sort), 5):
-                    batch = channels_to_sort[i:i+5]
+                for i in range(0, len(channels_to_sort), 2):
+                    batch = channels_to_sort[i:i+2]
                     
                     # Process each channel in the batch individually
                     for idx, data in enumerate(batch):
