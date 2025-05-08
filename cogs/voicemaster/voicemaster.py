@@ -126,17 +126,14 @@ class VoiceMaster(Cog):
             channels_to_sort.sort(key=lambda x: (-x['activity_score'], -x['total_members']))
 
             try:
-                # Bulk position update
+                # Create position mapping
                 positions = {
-                    data['channel'].id: idx 
+                    data['channel']: idx 
                     for idx, data in enumerate(channels_to_sort, start=category.position + 1)
                 }
 
-                await guild.bulk_channel_update(
-                    channels=[data['channel'] for data in channels_to_sort],
-                    positions=positions,
-                    reason="Channel sorting by activity"
-                )
+                # Bulk update channel positions
+                await guild.move_channels(positions, reason="Channel sorting by activity")
 
             except discord.HTTPException as e:
                 print(f"Error in guild {guild.id}: {e}")
