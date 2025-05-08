@@ -45,6 +45,12 @@ CREATE TABLE IF NOT EXISTS config (
     prefix VARCHAR(10) DEFAULT ','
 );
 
+CREATE TABLE IF NOT EXISTS cache_members (
+    guild_id BIGINT NOT NULL,
+    member BIGINT NOT NULL,
+    roles TEXT[] NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS fake_permissions (
     guild_id BIGINT NOT NULL,
     role_id BIGINT NOT NULL,
