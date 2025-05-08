@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS config (
 );
 
 CREATE TABLE IF NOT EXISTS cache_members (
-    guild_id BIGINT NOT NULL,
+    guild_id UNIQUE BIGINT NOT NULL,
     member BIGINT NOT NULL,
     roles TEXT[] NOT NULL,
     PRIMARY KEY (guild_id, member)
