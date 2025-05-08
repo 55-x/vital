@@ -130,22 +130,22 @@ class VoiceMaster(Cog):
             channels_to_sort.sort(key=lambda x: (-x['activity_score'], -x['total_members']))
 
             try:
-                # Check if positions actually need updating
-                needs_update = False
-                for idx, data in enumerate(channels_to_sort):
-                    if data['channel'].position != idx + category.position + 1:
-                        needs_update = True
-                        break
-
-                if needs_update:
-                    # Update all channel positions at once
+                # Process channels in batches of 5
+                for i in range(0, len(channels_to_sort), 5):
+                    batch = channels_to_sort[i:i+5]
+                    
+                    # Update this batch of channels
                     await asyncio.gather(*[
                         data['channel'].edit(
                             position=idx + category.position + 1,
                             reason=f"Sorting: {data['total_members']} members, {data['active_members']} active"
                         )
-                        for idx, data in enumerate(channels_to_sort)
+                        for idx, data in enumerate(channels_to_sort[0:i+5], start=0)  # Use full range up to current batch
                     ])
+
+                    # If this isn't the last batch, wait 5 seconds
+                    if i + 5 < len(channels_to_sort):
+                        await asyncio.sleep(5)
 
             except discord.HTTPException as e:
                 print(f"Error in guild {guild.id}: {e}")
