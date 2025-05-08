@@ -177,7 +177,7 @@ class VoiceMaster(Cog):
                                 "⚪ Empty"
                             )
                             
-                            if retry_after := ratelimiter(bucket="voicemaster:sorting", key=guild, rate=10, per=15):
+                            if retry_after := ratelimiter(bucket="voicemaster:sorting", key=guild, rate=5, per=15):
                                 return
 
                             await channel.edit(
