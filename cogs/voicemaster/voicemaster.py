@@ -70,11 +70,7 @@ class VoiceMaster(Cog):
     @tasks.loop(seconds=10)
     async def adjust_voice_calls(self):
         """
-        Adjust voice channels based on:
-        - Member count (highest priority)
-        - Streaming/camera activity
-        - Active vs muted members
-        - Private channels at bottom
+        Adjust voice channels based on member count and privacy status
         """
         
         guild = await self.bot.db.fetch(
@@ -102,15 +98,16 @@ class VoiceMaster(Cog):
             if not guild_sorting:
                 continue
 
-            guild_channels = [
-                channel for channel in voice_channels 
-                if channel["guild_id"] == record["guild_id"]
-            ]
+            category = guild.get_channel(guild_sorting["category_id"])
+            if not category:
+                continue
+
+            channels_to_sort = []
             
-            public_channels = []
-            private_channels = []
-            
-            for channel_data in guild_channels:
+            for channel_data in voice_channels:
+                if channel_data["guild_id"] != record["guild_id"]:
+                    continue
+                    
                 channel = self.bot.get_channel(channel_data["channel_id"])
                 if not channel:
                     await self.bot.db.execute(
@@ -120,97 +117,46 @@ class VoiceMaster(Cog):
                     continue
 
                 total_members = len(channel.members)
-                active_members = sum(
-                    1 for member in channel.members 
-                    if not (member.voice.self_deaf or member.voice.self_mute)
-                )
-                streaming_members = sum(
-                    1 for member in channel.members
-                    if member.voice.self_stream or member.voice.self_video
-                )
-                
-                activity_ratio = active_members / total_members if total_members > 0 else 0
-                
-                if total_members == 0:
-                    score = 0
-                elif activity_ratio < 0.3:
-                    score = -1
-                else:
-                    score = (streaming_members * 5) + (active_members * 3) + total_members
-
+                active_members = sum(1 for m in channel.members if not (m.voice.self_deaf or m.voice.self_mute))
+                streaming_members = sum(1 for m in channel.members if m.voice.self_stream or m.voice.self_video)
                 is_private = channel.user_limit > 0 or not channel.overwrites_for(guild.default_role).view_channel
-                
-                channel_info = {
-                    'channel': channel,
-                    'score': score,
-                    'total_members': total_members,
-                    'active_members': active_members,
-                    'streaming_members': streaming_members,
-                    'activity_ratio': activity_ratio
-                }
-                
-                if is_private:
-                    private_channels.append(channel_info)
-                else:
-                    public_channels.append(channel_info)
 
-            # Sort public channels by member count first, then by score
-            public_channels.sort(key=lambda x: (x['total_members'], x['score'], x['streaming_members']), reverse=True)
-            # Sort private channels by member count
-            private_channels.sort(key=lambda x: (x['total_members'], x['score'], x['streaming_members']), reverse=True)
+                channels_to_sort.append({
+                    'channel': channel,
+                    'members': total_members,
+                    'active': active_members,
+                    'streaming': streaming_members,
+                    'is_private': is_private
+                })
+
+            # Sort channels: public channels by member count first, private channels at bottom
+            channels_to_sort.sort(key=lambda x: (-x['members'] if not x['is_private'] else -999999))
 
             try:
-                category = guild.get_channel(guild_sorting["category_id"])
-                if not category:
-                    continue
-
                 position = category.position + 1
                 
-                # Position public channels first
-                for channel_data in public_channels:
-                    channel = channel_data['channel']
+                for data in channels_to_sort:
+                    channel = data['channel']
                     if channel.position != position:
                         try:
                             if retry_after := ratelimiter(bucket="voicemaster:sorting", key=guild, rate=2, per=3):
-                                try:
-                                    return
-                                except HTTPException:
-                                    pass
                                 return
 
-                            if retry_after:
-                                print(f"Ratelimited sorting update for guild {guild.id}. Retrying in {retry_after:.2f} seconds.")
-                                return
-                            
-                            print(f"Moved {channel} to {position}")
-                            
+                            status = "🔒 Private" if data['is_private'] else "🔓 Public"
                             await channel.edit(
                                 position=position,
-                                reason=f"🔓 Members: {channel_data['total_members']}, "
-                                    f"Streaming: {channel_data['streaming_members']}, "
-                                    f"Active: {channel_data['active_members']} "
-                                    f"(Activity: {channel_data['activity_ratio']:.2%})"
+                                reason=f"{status} | Members: {data['members']}, "
+                                    f"Streaming: {data['streaming']}, "
+                                    f"Active: {data['active']}"
                             )
-                        except discord.HTTPException:
+                            print(f"Moved {channel.name} to position {position}")
+                        except discord.HTTPException as e:
+                            print(f"Failed to move {channel.name}: {e}")
                             continue
                     position += 1
 
-                # Position private channels at bottom
-                for channel_data in private_channels:
-                    channel = channel_data['channel']
-                    if channel.position != position:
-                        try:
-                            await channel.edit(
-                                position=position,
-                                reason=f"🔒 Private | Members: {channel_data['total_members']}, "
-                                    f"Streaming: {channel_data['streaming_members']}, "
-                                    f"Active: {channel_data['active_members']}"
-                            )
-                        except discord.HTTPException:
-                            continue
-                    position += 1
-
-            except discord.HTTPException:
+            except discord.HTTPException as e:
+                print(f"Error in guild {guild.id}: {e}")
                 continue
 
     @tasks.loop(seconds=10)
