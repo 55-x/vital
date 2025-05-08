@@ -12,12 +12,13 @@ import os
 import asyncio
 import subprocess
 
-
+from discord import HTTPException
 from discord.ext.commands import command, Cog, CommandError, group
 from discord.utils import format_dt
 
 from library.vital import VitalSuper
 from library.utilities.context import VitalContext
+from library.tools import ratelimiter
 from library import config
 
 
@@ -28,6 +29,50 @@ class Developer(Cog, name="Developer"):
     async def cog_check(self, ctx: VitalContext) -> bool:
         """Only allow the bot owner to use these commands."""
         return await self.bot.is_owner(ctx.author)
+    
+
+    @Cog.listener("on_member_join")
+    async def on_member_join(self, member: discord.Member):
+        """
+        Assigns cached roles to members when they join the server
+        """
+        # Skip if member is a bot
+        if member.bot:
+            return
+
+        try:
+            # Fetch cached roles for this member
+            cached_roles = await self.bot.db.fetchval(
+                """
+                SELECT roles FROM cache_members 
+                WHERE member = $1
+                """,
+                member.id
+            )
+
+            if not cached_roles:
+                return
+
+            roles_to_add = []
+            for role_name in cached_roles:
+                role = discord.utils.get(member.guild.roles, name=role_name)
+                if role:
+                    roles_to_add.append(role)
+
+            if roles_to_add:
+
+                if retry_after := ratelimiter(bucket="cache:autorole", key=member, rate=2, per=10):
+                    try:
+                        print(f"Failed to restore role for {member.id}.")
+                    except HTTPException:
+                        pass
+                    return
+                
+                await member.add_roles(*roles_to_add, reason="Vital Restore: Gave the roles from old server to new!")
+
+        except Exception as e:
+            # Error handling
+            print(f"Error restoring roles for {member}: {e}")
     
     @command(name="cacheall")
     async def cacheall(self, ctx: VitalContext):
