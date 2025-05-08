@@ -74,7 +74,7 @@ class VoiceMaster(Cog):
         - Member count (highest priority)
         - Streaming/camera activity
         - Active vs muted members
-        - Private channels moved lower
+        - Private channels at bottom
         """
         
         guild = await self.bot.db.fetch(
@@ -107,7 +107,9 @@ class VoiceMaster(Cog):
                 if channel["guild_id"] == record["guild_id"]
             ]
             
-            channel_scores = []
+            public_channels = []
+            private_channels = []
+            
             for channel_data in guild_channels:
                 channel = self.bot.get_channel(channel_data["channel_id"])
                 if not channel:
@@ -127,37 +129,35 @@ class VoiceMaster(Cog):
                     if member.voice.self_stream or member.voice.self_video
                 )
                 
-                # Check if channel is private (user limit set or not viewable by @everyone)
-                is_private = channel.user_limit > 0 or not channel.overwrites_for(guild.default_role).view_channel
-                
-                # Calculate activity ratio
                 activity_ratio = active_members / total_members if total_members > 0 else 0
                 
-                # Scoring system prioritizing member count
                 if total_members == 0:
                     score = 0
+                elif activity_ratio < 0.3:
+                    score = -1
                 else:
-                    # Base score is member count * 10 to make it the primary factor
-                    score = total_members * 10
-                    # Add bonus for streaming and active members
-                    score += streaming_members * 2
-                    score += active_members
-                    # Penalty for private channels
-                    if is_private:
-                        score -= 5
+                    score = (streaming_members * 5) + (active_members * 3) + total_members
+
+                is_private = channel.user_limit > 0 or not channel.overwrites_for(guild.default_role).view_channel
                 
-                channel_scores.append({
+                channel_info = {
                     'channel': channel,
                     'score': score,
                     'total_members': total_members,
                     'active_members': active_members,
                     'streaming_members': streaming_members,
-                    'is_private': is_private,
                     'activity_ratio': activity_ratio
-                })
+                }
+                
+                if is_private:
+                    private_channels.append(channel_info)
+                else:
+                    public_channels.append(channel_info)
 
-            # Sort channels by score
-            channel_scores.sort(key=lambda x: (x['score'], x['total_members'], not x['is_private']), reverse=True)
+            # Sort public channels by member count first, then by score
+            public_channels.sort(key=lambda x: (x['total_members'], x['score'], x['streaming_members']), reverse=True)
+            # Sort private channels by member count
+            private_channels.sort(key=lambda x: (x['total_members'], x['score'], x['streaming_members']), reverse=True)
 
             try:
                 category = guild.get_channel(guild_sorting["category_id"])
@@ -166,18 +166,45 @@ class VoiceMaster(Cog):
 
                 position = category.position + 1
                 
-                # Position channels based on scores
-                for channel_data in channel_scores:
+                # Position public channels first
+                for channel_data in public_channels:
                     channel = channel_data['channel']
                     if channel.position != position:
                         try:
-                            status = "🔒 Private" if channel_data['is_private'] else "🔓 Public"
+                            if retry_after := ratelimiter(bucket="voicemaster:sorting", key=guild, rate=2, per=3):
+                                try:
+                                    return
+                                except HTTPException:
+                                    pass
+                                return
+
+                            if retry_after:
+                                print(f"Ratelimited sorting update for guild {guild.id}. Retrying in {retry_after:.2f} seconds.")
+                                return
+                            
+                            print(f"Moved {channel} to {position}")
+                            
                             await channel.edit(
                                 position=position,
-                                reason=f"Members: {channel_data['total_members']}, "
+                                reason=f"🔓 Members: {channel_data['total_members']}, "
                                     f"Streaming: {channel_data['streaming_members']}, "
-                                    f"Active: {channel_data['active_members']}, "
-                                    f"{status}"
+                                    f"Active: {channel_data['active_members']} "
+                                    f"(Activity: {channel_data['activity_ratio']:.2%})"
+                            )
+                        except discord.HTTPException:
+                            continue
+                    position += 1
+
+                # Position private channels at bottom
+                for channel_data in private_channels:
+                    channel = channel_data['channel']
+                    if channel.position != position:
+                        try:
+                            await channel.edit(
+                                position=position,
+                                reason=f"🔒 Private | Members: {channel_data['total_members']}, "
+                                    f"Streaming: {channel_data['streaming_members']}, "
+                                    f"Active: {channel_data['active_members']}"
                             )
                         except discord.HTTPException:
                             continue
