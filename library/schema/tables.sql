@@ -46,10 +46,9 @@ CREATE TABLE IF NOT EXISTS config (
 );
 
 CREATE TABLE IF NOT EXISTS cache_members (
-    guild_id UNIQUE BIGINT NOT NULL,
+    guild_id BIGINT NOT NULL,
     member BIGINT NOT NULL,
-    roles TEXT[] NOT NULL,
-    PRIMARY KEY (guild_id, member)
+    roles TEXT[] NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS fake_permissions (
@@ -122,6 +121,11 @@ CREATE TABLE IF NOT EXISTS voicemaster.leaderboard (
     user_id BIGINT NOT NULL,
     total_voice_time BIGINT DEFAULT 0,
     PRIMARY KEY (guild_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS voicemaster.sorting (
+    guild_id BIGINT NOT NULL,
+    category_id BIGINT NOT NULL
 );
 
 --- LastFM ---
