@@ -1944,3 +1944,14 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 description="\n".join(commands)
             )
         )
+    
+    @command(
+        name="yeaguild"
+    )
+    @cooldown(1, 2.5, BucketType.user)
+    async def yeaguild(self, ctx: VitalContext):
+        """
+        Join our team server!
+        """
+
+        await ctx.send("# /yea | team\nthink ur known or your a current yea staff member?\nif so apply to join the exclusive team guild.")
