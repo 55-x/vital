@@ -162,7 +162,7 @@ class VoiceMaster(Cog):
             ))
 
             try:
-                position = category.position + 1
+                position = category.position + 10
                 
                 for data in channels_to_sort:
                     channel = data['channel']
