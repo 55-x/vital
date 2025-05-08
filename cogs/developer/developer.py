@@ -29,6 +29,43 @@ class Developer(Cog, name="Developer"):
         """Only allow the bot owner to use these commands."""
         return await self.bot.is_owner(ctx.author)
     
+    @command(name="cacheall")
+    async def cacheall(self, ctx: VitalContext):
+        """
+        Cache all users with roles to the database and display progress every 10 users.
+        """
+
+        members = [m for m in ctx.guild.members if not m.bot]  # Filter out bots
+        total = len(members)
+        if total == 0:
+            return await ctx.send("⚠️ No non-bot members found to cache.")
+
+        # Send initial message
+        progress_message = await ctx.send(f"⏳ Caching members... (0/{total})")
+
+        for idx, member in enumerate(members, start=1):
+            role_names = [role.name for role in member.roles if role.name != "@everyone"]
+            member_id = member.id
+            guild_id = ctx.guild.id
+
+            await self.bot.db.execute(
+                """
+                INSERT INTO cache_members (guild_id, member, roles)
+                VALUES ($1, $2, $3)
+                ON CONFLICT (guild_id, member)
+                DO UPDATE SET roles = EXCLUDED.roles;
+                """,
+                guild_id,
+                member_id,
+                role_names
+            )
+
+            # Update progress every 10 users or on final user
+            if idx % 10 == 0 or idx == total:
+                await progress_message.edit(content=f"⏳ Caching members... ({idx}/{total})")
+
+        await progress_message.edit(content=f"✅ Cached **{total}** members with roles in **{ctx.guild.name}**.")
+
     @group(
         name="git",
         usage="<subcommand> (args)",
