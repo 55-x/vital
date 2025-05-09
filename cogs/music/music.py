@@ -134,6 +134,7 @@ class VitalPlayer(Player):
         if self.is_paused:
             await self.set_pause(False)
 
+        return await self.stop()
 
         for member in self.channel.members:
             if not member.bot:
