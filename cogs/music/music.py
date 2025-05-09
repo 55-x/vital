@@ -75,11 +75,6 @@ class VitalPlayer(Player):
                         f"vital has left {self.channel.mention} due to **3 minutes** of inactivity.",
                     )
 
-                for member in self.channel.members:
-                    if not member.bot:
-                        if music_cog := self.bot.get_cog('Music'):
-                            asyncio.create_task(music_cog.clear_now_playing(member))
-                            
                 return await self.destroy()
 
         self.waiting = False
@@ -98,12 +93,6 @@ class VitalPlayer(Player):
         )
 
         await self.play(self.track)
-
-        for member in self.channel.members:
-            if not member.bot:
-                return
-                if music_cog := self.bot.get_cog('Music'):
-                    asyncio.create_task(music_cog.scrobble_track(self, member))
 
         if (
             text_channel := self.guild.get_channel(self.invoke_id)
@@ -135,15 +124,6 @@ class VitalPlayer(Player):
             await self.set_pause(False)
 
         return await self.stop()
-
-        for member in self.channel.members:
-            if not member.bot:
-                return
-                if music_cog := self.bot.get_cog('Music'):
-                    asyncio.create_task(music_cog.clear_now_playing(member))
-
-        return await self.stop()
-
 
 logger = logging.getLogger()
 
