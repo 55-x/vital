@@ -1323,6 +1323,29 @@ class VoiceMaster(Cog):
             f"Removed **connect permission** from {target.mention} to join"
         )
     
+    @voicemaster.command(name="invcrole")
+    @cooldown(1, 30, BucketType.user)
+    @has_permissions(administrator=True)
+    async def voicemaster_invcrole(self, ctx: VitalContext, role: discord.Role = None):
+        """
+        Change the in vc role.
+        """
+
+        await self.bot.db.execute(
+            """
+            INSERT INTO voicemaster.configuration (guild_id, in_vc_role)
+            VALUES ($1, $2)
+            ON CONFLICT (guild_id) 
+            DO UPDATE SET in_vc_role = $2
+            """,
+            ctx.guild.id, role.id if role else None
+        )
+        
+        if role:
+            await ctx.send(f"Successfully set the in VC role to {role.mention}")
+        else:
+            await ctx.send("Successfully removed the in VC role")
+    
     @group(
         name='drag',
         usage="<member>",
