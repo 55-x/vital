@@ -1739,6 +1739,8 @@ class Miscellaneous(Cog, name="Miscellaneous"):
     async def on_responder(self, message: discord.Message):
         if message.author.bot or not message.content or not message.guild:
             return
+        
+        return
 
         user_id = message.author.id
         guild_id = message.guild.id
