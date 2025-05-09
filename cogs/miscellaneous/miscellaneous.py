@@ -1741,12 +1741,13 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             return
 
         user_id = message.author.id
+        guild_id = message.guild.id
         now = time()
         cooldown_period = 2  # seconds
 
         # Check if user is on cooldown
         if user_id in self.cooldowns:
-            time_since_last = now - self.cooldowns[user_id]
+            time_since_last = now - self.cooldowns[guild_id]
             if time_since_last < cooldown_period:
                 return  # Ignore message due to cooldown
 
@@ -1766,7 +1767,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             trigger = row["trigger"].lower()
             if trigger in content:
                 await message.reply(row["response"], delete_after=5)
-                self.cooldowns[user_id] = now
+                self.cooldowns[guild_id] = now
                 break
 
     @group(
