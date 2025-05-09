@@ -1330,13 +1330,12 @@ class VoiceMaster(Cog):
         """
         Change the in vc role.
         """
-
+        
         await self.bot.db.execute(
             """
-            INSERT INTO voicemaster.configuration (guild_id, in_vc_role)
-            VALUES ($1, $2)
-            ON CONFLICT (guild_id) 
-            DO UPDATE SET in_vc_role = $2
+            UPDATE voicemaster.configuration 
+            SET in_vc_role = $2
+            WHERE guild_id = $1
             """,
             ctx.guild.id, role.id if role else None
         )
