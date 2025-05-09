@@ -101,6 +101,7 @@ class VitalPlayer(Player):
 
         for member in self.channel.members:
             if not member.bot:
+                return
                 if music_cog := self.bot.get_cog('Music'):
                     asyncio.create_task(music_cog.scrobble_track(self, member))
 
@@ -136,6 +137,7 @@ class VitalPlayer(Player):
 
         for member in self.channel.members:
             if not member.bot:
+                return
                 if music_cog := self.bot.get_cog('Music'):
                     asyncio.create_task(music_cog.clear_now_playing(member))
 
