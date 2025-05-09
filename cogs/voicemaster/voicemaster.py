@@ -46,7 +46,6 @@ class VoiceMaster(Cog):
 
     async def cog_load(self) -> None:
         self.leaderboard_sync.start()
-        self.adjust_voice_calls.start()
         schedule_deletion: List[int] = []
 
         for row in await self.bot.db.fetch("SELECT channel_id FROM voicemaster.channels"):
@@ -67,6 +66,7 @@ class VoiceMaster(Cog):
                 [(cid,) for cid in schedule_deletion]
             )
 
+<<<<<<< HEAD
     @tasks.loop(minutes=5)
     async def adjust_voice_calls(self):
         """
@@ -161,6 +161,8 @@ class VoiceMaster(Cog):
                 print(f"Error in guild {guild.id}: {e}")
                 continue
 
+=======
+>>>>>>> refs/remotes/origin/main
     @tasks.loop(seconds=10)
     async def leaderboard_sync(self):
         """
@@ -1780,6 +1782,7 @@ class VoiceMaster(Cog):
         name='clear',
         hidden=True
     )
+    @has_permissions(administrator=True)
     async def leaderboard_clear(self, ctx: VitalContext):
         """
         Clear the current leaderboard.
@@ -1797,6 +1800,7 @@ class VoiceMaster(Cog):
 
             await ctx.approve(
                 f"I have reset the voice chat leaderboard."
+<<<<<<< HEAD
             )
 
     @command(
@@ -1944,3 +1948,6 @@ class VoiceMaster(Cog):
                 await ctx.approve("Deleted empty sorting category.")
             except discord.HTTPException:
                 pass
+=======
+            )
+>>>>>>> refs/remotes/origin/main
