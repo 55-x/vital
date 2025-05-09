@@ -72,9 +72,11 @@ class VoiceMaster(Cog):
         """
         Adjust all voice channels in category based on member count and activity
         """
+        return 
         guild_configs = await self.bot.db.fetch(
             """SELECT guild_id, category_id FROM voicemaster.configuration"""
         )
+
 
         sorting_configs = await self.bot.db.fetch(
             """SELECT guild_id, category_id FROM voicemaster.sorting"""
