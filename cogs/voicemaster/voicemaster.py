@@ -517,7 +517,6 @@ class VoiceMaster(Cog):
             raise CommandError("You're not in a **VoiceMaster** channel!")
 
         elif ctx.command.qualified_name == "voicemaster claim":
-            raise ctx.warn("This command is disabled due to abuse.")
             if ctx.author.id == owner_id:
                 raise CommandError(
                     "You already have **ownership** of this voice channel!"
