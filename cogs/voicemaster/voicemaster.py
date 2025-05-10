@@ -256,9 +256,9 @@ class VoiceMaster(Cog):
             value=(
                 f"{config.Emote.Interface.lock} — [`Lock`]({config.support_server})\n"
                 f"{config.Emote.Interface.unlock} — [`Unlock`]({config.support_server})\n"
-                f"{config.Emote.Interface.ghost} — [`Ghost` (Disabled)]({config.support_server})\n"
-                f"{config.Emote.Interface.reveal} — [`Reveal` (Disabled)]({config.support_server})\n"
-                f"{config.Emote.Interface.claim} — [`Claim`]({config.support_server})\n"
+                f"{config.Emote.Interface.ghost} — [`Ghost (Disabled)`]({config.support_server})\n"
+                f"{config.Emote.Interface.reveal} — [`Reveal (Disabled)`]({config.support_server})\n"
+                f"{config.Emote.Interface.claim} — [`Claim (Disabled)`]({config.support_server})\n"
                 f"{config.Emote.Interface.disconnect} — [`Disconnect`]({config.support_server})\n"
                 f"{config.Emote.Interface.activity} — [`Start`]({config.support_server})\n"
                 f"{config.Emote.Interface.information} — [`View`]({config.support_server})\n"
@@ -341,7 +341,6 @@ class VoiceMaster(Cog):
                     )
 
         except Exception as e:
-            # Add proper error logging here
             print(f"Error in automatic_role: {e}")
 
     @Cog.listener("on_voice_state_update")
@@ -518,6 +517,7 @@ class VoiceMaster(Cog):
             raise CommandError("You're not in a **VoiceMaster** channel!")
 
         elif ctx.command.qualified_name == "voicemaster claim":
+            raise CommandError("This command is disabled due to abuse.")
             if ctx.author.id == owner_id:
                 raise CommandError(
                     "You already have **ownership** of this voice channel!"
@@ -636,9 +636,9 @@ class VoiceMaster(Cog):
                 value=(
                     f"{config.Emote.Interface.lock} — [`Lock`]({config.support_server}) the voice channel\n"
                     f"{config.Emote.Interface.unlock} — [`Unlock`]({config.support_server}) the voice channel\n"
-                    f"{config.Emote.Interface.ghost} — [`Ghost` (Disabled)]({config.support_server}) the voice channel\n"
-                    f"{config.Emote.Interface.reveal} — [`Reveal` (Disabled)]({config.support_server}) the voice channel\n"
-                    f"{config.Emote.Interface.claim} — [`Claim`]({config.support_server}) the voice channel\n"
+                    f"{config.Emote.Interface.ghost} — [`Ghost (Disabled)`]({config.support_server}) the voice channel\n"
+                    f"{config.Emote.Interface.reveal} — [`Reveal (Disabled)`]({config.support_server}) the voice channel\n"
+                    f"{config.Emote.Interface.claim} — [`Claim (Disabled)`]({config.support_server}) the voice channel\n"
                     f"{config.Emote.Interface.disconnect} — [`Disconnect`]({config.support_server}) a member\n"
                     f"{config.Emote.Interface.activity} — [`Start`]({config.support_server}) a new voice channel activity\n"
                     f"{config.Emote.Interface.information} — [`View`]({config.support_server}) channel information\n"
@@ -696,17 +696,22 @@ class VoiceMaster(Cog):
             unmute_2 = await category.create_voice_channel("Unmute Yourself")
             channel = await category.create_voice_channel("Join To Create")
             
-            bypass_role = await ctx.guild.create_role(
-                name='vc bypass',
-                reason="Vital Voicemaster: Created voice bypass role.",
-                permissions=discord.Permissions.none()
-            )
+            vc_role = discord.utils.get(ctx.guild.roles, name="vc")
+            vc_bypass = discord.utils.get(ctx.guild.roles, name="vc bypass")
+
+            if not vc_bypass:
+                bypass_role = await ctx.guild.create_role(
+                    name='vc bypass',
+                    reason="Vital Voicemaster: Created voice bypass role.",
+                    permissions=discord.Permissions.none()
+                )
             
-            in_vc_role = await ctx.guild.create_role(
-                name="vc",
-                reason="Vital Voicemaster: Created in-vc role.",
-                permissions=discord.Permissions.none()
-            )
+            if not vc_role:
+                in_vc_role = await ctx.guild.create_role(
+                    name="vc",
+                    reason="Vital Voicemaster: Created in-vc role.",
+                    permissions=discord.Permissions.none()
+                )
 
             overwrite = discord.PermissionOverwrite(
                 send_messages=False,
@@ -773,7 +778,7 @@ class VoiceMaster(Cog):
                     f"{config.Emote.Interface.unlock} — [`Unlock`]({config.support_server}) the voice channel\n"
                     f"{config.Emote.Interface.ghost} — [`Ghost (Disabled)`]({config.support_server}) the voice channel\n"
                     f"{config.Emote.Interface.reveal} — [`Reveal (Disabled)`]({config.support_server}) the voice channel\n"
-                    f"{config.Emote.Interface.claim} — [`Claim`]({config.support_server}) the voice channel\n"
+                    f"{config.Emote.Interface.claim} — [`Claim (Disabled)`]({config.support_server}) the voice channel\n"
                     f"{config.Emote.Interface.disconnect} — [`Disconnect`]({config.support_server}) a member\n"
                     f"{config.Emote.Interface.activity} — [`Start`]({config.support_server}) a new voice channel activity\n"
                     f"{config.Emote.Interface.information} — [`View`]({config.support_server}) channel information\n"
@@ -1006,9 +1011,9 @@ class VoiceMaster(Cog):
                 f"**Owner:** {ctx.author} (`{ctx.author.id}`)"
                 + f"\n**Locked:** "
                 + (
-                    config.Emoji.approve
+                    config.Emote.approve
                     if channel.permissions_for(ctx.guild.default_role).connect is False
-                    else config.Emoji.deny
+                    else config.Emote.deny
                 )
                 + f"\n**Created:** "
                 + format_dt(
@@ -1056,6 +1061,8 @@ class VoiceMaster(Cog):
         """
         Claim an inactive voice channel
         """
+
+        return await ctx.warn("This command is disabled due to abuse.")
 
         await self.bot.db.execute(
             """

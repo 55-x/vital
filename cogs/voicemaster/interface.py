@@ -246,6 +246,7 @@ class Interface(View):
     @button(
         emoji=config.Emote.Interface.claim,
         custom_id="voicemaster:claim",
+        disabled=True
     )
     async def claim(self, interaction: Interaction, button: Button) -> WebhookMessage:
         """
