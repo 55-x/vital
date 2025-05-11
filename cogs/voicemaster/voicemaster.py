@@ -46,6 +46,29 @@ class VoiceMaster(Cog):
 
     async def cog_load(self) -> None:
         self.leaderboard_sync.start()
+        self.voicemaster_empty.start()
+        schedule_deletion: List[int] = []
+
+        for row in await self.bot.db.fetch("SELECT channel_id FROM voicemaster.channels"):
+            channel_id: int = row.get("channel_id")
+            channel = self.bot.get_channel(channel_id)
+
+            if not channel or not channel.members:
+                try:
+                    if channel:
+                        await channel.delete(reason="Vital Voicemaster: Flushing empty voice channels")
+                except HTTPException:
+                    pass
+                schedule_deletion.append(channel_id)
+
+        if schedule_deletion:
+            await self.bot.db.executemany(
+                "DELETE FROM voicemaster.channels WHERE channel_id = $1",
+                [(cid,) for cid in schedule_deletion]
+            )
+
+    @tasks.loop(seconds=30)
+    async def voicemaster_empty(self):
         schedule_deletion: List[int] = []
 
         for row in await self.bot.db.fetch("SELECT channel_id FROM voicemaster.channels"):
