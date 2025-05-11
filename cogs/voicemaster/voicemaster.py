@@ -69,7 +69,7 @@ class VoiceMaster(Cog):
     @tasks.loop(seconds=10)
     async def leaderboard_sync(self):
         """
-        Automatically update the voice leaderboard. Ratelimited to prevent spamming edits.
+        Automatically update the voice leaderboard.  Ratelimited to prevent spamming edits.
         """
         guilds = await self.bot.db.fetch(
             "SELECT guild_id, leaderboard_channel_id, leaderboard_message_id FROM voicemaster.configuration"
@@ -84,11 +84,10 @@ class VoiceMaster(Cog):
             if not leaderboard_channel:
                 continue
 
-            message = None
             try:
                 message = await leaderboard_channel.fetch_message(record["leaderboard_message_id"])
             except (discord.NotFound, discord.Forbidden):
-                pass  # We'll handle this by creating a new message
+                continue
 
             rows = await self.bot.db.fetch(
                 """
@@ -158,21 +157,9 @@ class VoiceMaster(Cog):
                 )
 
             try:
-                if message:
-                    await message.edit(embed=embed)
-                else:
-                    # Send new message and update the message ID in database
-                    new_message = await leaderboard_channel.send(embed=embed)
-                    await self.bot.db.execute(
-                        """
-                        UPDATE voicemaster.configuration 
-                        SET leaderboard_message_id = $1 
-                        WHERE guild_id = $2
-                        """,
-                        new_message.id, guild.id
-                    )
+                await message.edit(embed=embed)
             except discord.HTTPException as e:
-                print(f"Failed to edit/send message in guild {guild.id}: {e}")
+                print(f"Failed to edit message in guild {guild.id}: {e}")
 
     @Cog.listener("on_voice_state_update")
     async def create_channel(self, member: discord.Member, before: VoiceState, after: VoiceState):
