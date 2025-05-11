@@ -78,6 +78,16 @@ class Moderation(Cog, name="Moderation"):
         self.bot: VitalSuper = bot
 
 
+    @Cog.listener("on_member_join")
+    async def autorole_add(self, member: discord.Member):
+        """
+        Adds roles to a member.
+        """
+
+
+
+
+
     @command(
         name='kick',
         usage='<member> (reason)',
@@ -947,6 +957,34 @@ class Moderation(Cog, name="Moderation"):
         )
 
         return await ctx.paginate([embed])
+    
+    @Cog.listener()
+    async def on_member_join(self, member: discord.Member):
+        row = await self.bot.db.fetchrow(
+            "SELECT role_id FROM autorole WHERE guild_id = $1;",
+            member.guild.id,
+        )
+        
+        if not row or not row["role_id"]:
+            return
+            
+        role_ids = row["role_id"]
+        roles_to_add = []
+
+        for role_id in role_ids:
+            role = member.guild.get_role(role_id)
+            if role:
+                roles_to_add.append(role)
+
+        if not roles_to_add:
+            return
+            
+        try:
+            await member.add_roles(*roles_to_add, reason=f"Vital Moderation: Autorole added to {member} ({member.id})")
+        except discord.Forbidden:
+            pass
+        except discord.HTTPException:
+            pass
     
     @group(
         name="autorole",
