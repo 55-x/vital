@@ -1966,23 +1966,14 @@ class Miscellaneous(Cog, name="Miscellaneous"):
     async def fix_leaderboard(self, ctx: VitalContext, message: discord.Message = None):
         """Fix the voice leaderboard by updating the message ID"""
         
-        # Check if leaderboard already exists
+        # Check if voicemaster configuration exists
         existing = await self.bot.db.fetchrow(
-            "SELECT leaderboard_channel_id, leaderboard_message_id FROM voicemaster.configuration WHERE guild_id = $1",
+            """
+            SELECT * FROM voicemaster.configuration 
+            WHERE guild_id = $1
+            """,
             ctx.guild.id
         )
-
-        if existing:
-            try:
-                old_channel = ctx.guild.get_channel(existing["leaderboard_channel_id"])
-                if old_channel:
-                    try:
-                        old_message = await old_channel.fetch_message(existing["leaderboard_message_id"])
-                        await old_message.delete()
-                    except (discord.NotFound, discord.Forbidden):
-                        pass
-            except discord.HTTPException:
-                pass
 
         # Check if a message was provided or try to get the last message
         if not message:
@@ -1994,20 +1985,55 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             except discord.HTTPException:
                 return await ctx.send("Failed to fetch channel history. Please provide a message ID.")
 
-        # Update the database with the new message ID and channel ID
-        await self.bot.db.execute(
-            """
-            INSERT INTO voicemaster.configuration (guild_id, leaderboard_channel_id, leaderboard_message_id)
-            VALUES ($1, $2, $3)
-            ON CONFLICT (guild_id)
-            DO UPDATE SET 
-                leaderboard_channel_id = $2,
-                leaderboard_message_id = $3
-            """,
-            ctx.guild.id,
-            message.channel.id,
-            message.id
-        )
+        if existing:
+            # Try to delete old leaderboard message if it exists
+            try:
+                old_channel = ctx.guild.get_channel(existing["leaderboard_channel_id"])
+                if old_channel:
+                    try:
+                        old_message = await old_channel.fetch_message(existing["leaderboard_message_id"])
+                        await old_message.delete()
+                    except (discord.NotFound, discord.Forbidden):
+                        pass
+            except discord.HTTPException:
+                pass
+
+            # Update existing configuration
+            await self.bot.db.execute(
+                """
+                UPDATE voicemaster.configuration 
+                SET leaderboard_channel_id = $2,
+                    leaderboard_message_id = $3
+                WHERE guild_id = $1
+                """,
+                ctx.guild.id,
+                message.channel.id,
+                message.id
+            )
+        else:
+            # Insert new configuration with default values
+            await self.bot.db.execute(
+                """
+                INSERT INTO voicemaster.configuration (
+                    guild_id, 
+                    category_id, 
+                    interface_id, 
+                    channel_id, 
+                    leaderboard_channel_id, 
+                    leaderboard_message_id, 
+                    unmute_channel_id_1,
+                    unmute_channel_id_2,
+                    bypass_role,
+                    in_vc_role,
+                    role_id,
+                    region,
+                    bitrate
+                ) VALUES ($1, 0, 0, 0, $2, $3, 0, NULL, NULL, NULL, NULL, NULL, 64000)
+                """,
+                ctx.guild.id,
+                message.channel.id,
+                message.id
+            )
 
         # Fetch leaderboard data
         rows = await self.bot.db.fetch(
