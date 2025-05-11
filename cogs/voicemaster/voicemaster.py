@@ -1669,10 +1669,6 @@ class VoiceMaster(Cog):
                 text="Leaderboard refreshes every 30 seconds"
             )
         )
-    
-    @leaderboard.command(
-        name="fix"
-    )
 
     @leaderboard.command(
         name="top10",
