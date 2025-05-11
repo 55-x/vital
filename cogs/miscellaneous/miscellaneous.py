@@ -1966,6 +1966,25 @@ class Miscellaneous(Cog, name="Miscellaneous"):
     async def fix_leaderboard(self, ctx: VitalContext, message: discord.Message = None):
         """Fix the voice leaderboard by updating the message ID"""
         
+        # Check if leaderboard already exists
+        existing = await self.bot.db.fetchrow(
+            "SELECT leaderboard_channel_id, leaderboard_message_id FROM voicemaster.configuration WHERE guild_id = $1",
+            ctx.guild.id
+        )
+
+        if existing:
+            try:
+                old_channel = ctx.guild.get_channel(existing["leaderboard_channel_id"])
+                if old_channel:
+                    try:
+                        old_message = await old_channel.fetch_message(existing["leaderboard_message_id"])
+                        await old_message.delete()
+                    except (discord.NotFound, discord.Forbidden):
+                        pass
+            except discord.HTTPException:
+                pass
+
+        # Check if a message was provided or try to get the last message
         if not message:
             try:
                 messages = [msg async for msg in ctx.channel.history(limit=1)]
@@ -1975,6 +1994,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             except discord.HTTPException:
                 return await ctx.send("Failed to fetch channel history. Please provide a message ID.")
 
+        # Update the database with the new message ID and channel ID
         await self.bot.db.execute(
             """
             INSERT INTO voicemaster.configuration (guild_id, leaderboard_channel_id, leaderboard_message_id)
@@ -1989,6 +2009,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             message.id
         )
 
+        # Fetch leaderboard data
         rows = await self.bot.db.fetch(
             """
             SELECT user_id, total_voice_time
@@ -2000,6 +2021,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             ctx.guild.id
         )
 
+        # Generate leaderboard content
         if not rows:
             description = "No voice activity found yet."
         else:
@@ -2028,6 +2050,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             
             description = "\n".join(lines)
 
+        # Create and send embed
         embed = discord.Embed(
             title="Voice Leaderboard - Top 10",
             description=description,
@@ -2042,6 +2065,9 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
         try:
             await message.edit(embed=embed)
-            await ctx.send(f"✅ Leaderboard has been fixed and updated with message ID: {message.id}")
+            if existing:
+                await ctx.send(f"✅ Leaderboard has been updated from message ID: {existing['leaderboard_message_id']} to {message.id}")
+            else:
+                await ctx.send(f"✅ Leaderboard has been set up with message ID: {message.id}")
         except discord.HTTPException as e:
             await ctx.send(f"Failed to edit the leaderboard message: {e}")
