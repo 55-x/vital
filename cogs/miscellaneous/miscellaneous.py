@@ -14,6 +14,7 @@ import io
 import random
 import asyncpg
 
+from datetime import timedelta
 from discord.ext import commands, tasks
 from discord.ext.commands import Cog, command, group, cooldown, BucketType, has_permissions, CheckFailure, Command, Group
 from discord import Embed
@@ -1958,3 +1959,89 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         """
 
         await ctx.send("https://discord.gg/CvjRCVNXvt\n# /yea | team\nthink ur known or your a current yea staff member?\nif so apply to join the exclusive team guild.")
+
+
+    @command(name="fixleaderboard", aliases=["fixlb"])
+    @has_permissions(administrator=True)
+    async def fix_leaderboard(self, ctx: VitalContext, message: discord.Message = None):
+        """Fix the voice leaderboard by updating the message ID"""
+        
+        if not message:
+            try:
+                messages = [msg async for msg in ctx.channel.history(limit=1)]
+                if not messages:
+                    return await ctx.send("No message found. Please provide a message ID or send the leaderboard first.")
+                message = messages[0]
+            except discord.HTTPException:
+                return await ctx.send("Failed to fetch channel history. Please provide a message ID.")
+
+        await self.bot.db.execute(
+            """
+            INSERT INTO voicemaster.configuration (guild_id, leaderboard_channel_id, leaderboard_message_id)
+            VALUES ($1, $2, $3)
+            ON CONFLICT (guild_id)
+            DO UPDATE SET 
+                leaderboard_channel_id = $2,
+                leaderboard_message_id = $3
+            """,
+            ctx.guild.id,
+            message.channel.id,
+            message.id
+        )
+
+        rows = await self.bot.db.fetch(
+            """
+            SELECT user_id, total_voice_time
+            FROM voicemaster.leaderboard
+            WHERE guild_id = $1
+            ORDER BY total_voice_time DESC
+            LIMIT 10
+            """,
+            ctx.guild.id
+        )
+
+        if not rows:
+            description = "No voice activity found yet."
+        else:
+            lines = []
+            row_id = 0
+            for row in rows:
+                member = ctx.guild.get_member(row["user_id"])
+                if member not in ctx.guild.members:
+                    await self.bot.db.execute(
+                        """
+                        DELETE FROM voicemaster.leaderboard WHERE user_id = $1
+                        """,
+                        row["user_id"]
+                    )
+                    continue
+
+                row_id += 1
+                name = member.display_name if member else f"<@{row['user_id']}>"
+                time_str = str(timedelta(seconds=row["total_voice_time"]))
+                
+                if row_id == 1:
+                    nt = f"`👑`: "
+                else:
+                    nt = f"`#{row_id}`: "
+                lines.append(f"{nt}**[{name}](https://discord.com/users/{row['user_id']})** — `{time_str}`")
+            
+            description = "\n".join(lines)
+
+        embed = discord.Embed(
+            title="Voice Leaderboard - Top 10",
+            description=description,
+            color=config.Color.default
+        )
+
+        if ctx.guild.icon:
+            embed.set_author(
+                name=ctx.guild.name,
+                icon_url=ctx.guild.icon
+            )
+
+        try:
+            await message.edit(embed=embed)
+            await ctx.send(f"✅ Leaderboard has been fixed and updated with message ID: {message.id}")
+        except discord.HTTPException as e:
+            await ctx.send(f"Failed to edit the leaderboard message: {e}")
