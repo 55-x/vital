@@ -695,26 +695,17 @@ class VoiceMaster(Cog):
             unmute_2 = await category.create_voice_channel("Unmute Yourself")
             channel = await category.create_voice_channel("Join To Create")
             
-            vc_role = discord.utils.get(ctx.guild.roles, name="vc")
-            vc_bypass = discord.utils.get(ctx.guild.roles, name="vc bypass")
+            bypass_role = await ctx.guild.create_role(
+                name='vc bypass',
+                reason="Vital Voicemaster: Created voice bypass role.",
+                permissions=discord.Permissions.none()
+            )
 
-            if not vc_bypass:
-                bypass_role = await ctx.guild.create_role(
-                    name='vc bypass',
-                    reason="Vital Voicemaster: Created voice bypass role.",
-                    permissions=discord.Permissions.none()
-                )
-            else:
-                vc_bypass = vc_bypass
-            
-            if not vc_role:
-                in_vc_role = await ctx.guild.create_role(
-                    name="vc",
-                    reason="Vital Voicemaster: Created in-vc role.",
-                    permissions=discord.Permissions.none()
-                )
-            else:
-                vc_role = vc_role
+            in_vc_role = await ctx.guild.create_role(
+                name="vc",
+                reason="Vital Voicemaster: Created in-vc role.",
+                permissions=discord.Permissions.none()
+            )
 
             overwrite = discord.PermissionOverwrite(
                 send_messages=False,
@@ -818,8 +809,8 @@ class VoiceMaster(Cog):
                 leaderboard_message.id,
                 unmute_1.id,
                 unmute_2.id,
-                bypass_role,
-                in_vc_role
+                bypass_role.id,
+                in_vc_role.id
             )
 
             return await ctx.approve(
@@ -843,7 +834,7 @@ class VoiceMaster(Cog):
             """
             DELETE FROM voicemaster.configuration
             WHERE guild_id = $1
-            RETURNING category_id, interface_id, unmute_channel_id_1, unmute_channel_id_2, channel_id
+            RETURNING category_id, interface_id, unmute_channel_id_1, unmute_channel_id_2, channel_id, leaderboard_channel_id
             """,
             ctx.guild.id,
         ):
