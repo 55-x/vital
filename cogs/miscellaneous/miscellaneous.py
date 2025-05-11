@@ -1975,16 +1975,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             ctx.guild.id
         )
 
-        # Check if a message was provided or try to get the last message
-        if not message:
-            try:
-                messages = [msg async for msg in ctx.channel.history(limit=1)]
-                if not messages:
-                    return await ctx.send("No message found. Please provide a message ID or send the leaderboard first.")
-                message = messages[0]
-            except discord.HTTPException:
-                return await ctx.send("Failed to fetch channel history. Please provide a message ID.")
-
         if not existing:
             # Try to delete old leaderboard message if it exists
             try:
