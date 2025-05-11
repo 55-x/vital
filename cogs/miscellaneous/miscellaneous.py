@@ -1985,7 +1985,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             except discord.HTTPException:
                 return await ctx.send("Failed to fetch channel history. Please provide a message ID.")
 
-        if existing:
+        if not existing:
             # Try to delete old leaderboard message if it exists
             try:
                 old_channel = ctx.guild.get_channel(existing["leaderboard_channel_id"])
