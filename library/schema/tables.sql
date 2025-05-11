@@ -103,9 +103,9 @@ CREATE TABLE IF NOT EXISTS voicemaster.configuration (
     leaderboard_message_id BIGINT NOT NULL,
     unmute_channel_id_1 BIGINT NOT NULL,
     unmute_channel_id_2 BIGINT,
-    bypass_role BIGINT,
-    in_vc_role BIGINT,
-    role_id BIGINT,
+    bypass_role BIGINT NOT NULL,
+    in_vc_role BIGINT NOT NULL,
+    role_id BIGINT NOT NULL,
     region TEXT,
     bitrate BIGINT
 );
