@@ -704,6 +704,8 @@ class VoiceMaster(Cog):
                     reason="Vital Voicemaster: Created voice bypass role.",
                     permissions=discord.Permissions.none()
                 )
+            else:
+                vc_bypass = vc_bypass
             
             if not vc_role:
                 in_vc_role = await ctx.guild.create_role(
@@ -711,6 +713,8 @@ class VoiceMaster(Cog):
                     reason="Vital Voicemaster: Created in-vc role.",
                     permissions=discord.Permissions.none()
                 )
+            else:
+                vc_role = vc_role
 
             overwrite = discord.PermissionOverwrite(
                 send_messages=False,
@@ -814,8 +818,8 @@ class VoiceMaster(Cog):
                 leaderboard_message.id,
                 unmute_1.id,
                 unmute_2.id,
-                bypass_role.id,
-                in_vc_role.id
+                bypass_role,
+                in_vc_role
             )
 
             return await ctx.approve(
