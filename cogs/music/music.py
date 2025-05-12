@@ -432,6 +432,18 @@ class Music(Cog):
                 )
 
             for track in queue:
+
+                if track.track_type.value == "spotify":
+                    emote = config.Emote.Music.spotify
+                elif track.track_type.value == "apple_music":
+                    emote = config.Emote.Music.apple_music
+                elif track.track_type.value == "soundcloud":
+                    emote = config.Emote.Music.soundcloud
+                elif track.track_type.value == "youtube":
+                    emote = config.Emote.Music.youtube
+                else:
+                    emote = "🎵" # Returns to default player emote.
+                    
                 tracks.append(
                     f"{emote} `{len(tracks)}.` [**{shorten(track.title, 23)}**]({track.uri}) - {track.requester.mention}\n"
                 )
