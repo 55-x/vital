@@ -91,6 +91,15 @@ CREATE TABLE IF NOT EXISTS autoresponder (
     response TEXT NOT NULL
 );
 
+--- Sticky Reactions ---
+
+CREATE TABLE IF NOT EXISTS sticky_reaction (
+    guild_id BIGINT NOT NULL,
+    message_id BIGINT UNIQUE NOT NULL,
+    reaction TEXT[] NOT NULL DEFAULT '{}'::TEXT[],
+    roles TEXT[] NOT NULL DEFAULT '{}'::TEXT[]
+);
+
 --- VoiceMaster ---
 CREATE SCHEMA IF NOT EXISTS voicemaster;
 

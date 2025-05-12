@@ -28,7 +28,7 @@ from typing import Union, List, Optional
 
 from library.vital import VitalSuper
 from library.utilities.context import VitalContext
-from library.tools import human_timedelta, shorten, format_duration, parse_eta
+from library.tools import human_timedelta, shorten, format_duration, parse_eta, ratelimiter
 
 from library import config
 
@@ -1949,13 +1949,303 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             )
         )
     
-    @command(
-        name="yeaguild"
+    @Cog.listener()
+    async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent):
+        if payload.user_id == self.bot.user.id:
+            return
+
+        if retry_after := ratelimiter("stickyreaction:add", key=payload.user_id, rate=2, per=2):
+            return
+
+        data = await self.bot.db.fetchrow(
+            "SELECT reaction, roles FROM sticky_reaction WHERE message_id = $1",
+            payload.message_id
+        )
+        
+        if not data:
+            return
+            
+        reaction_str = str(payload.emoji)
+        if reaction_str not in data['reaction']:
+            return
+            
+        # Get index of the reaction to find corresponding role
+        index = data['reaction'].index(reaction_str)
+        role_id = int(data['roles'][index])
+        
+        guild = self.bot.get_guild(payload.guild_id)
+        if not guild:
+            return
+            
+        member = await guild.fetch_member(payload.user_id)
+        if not member:
+            return
+            
+        role = guild.get_role(role_id)
+        if not role:
+            return
+            
+        try:
+            await member.add_roles(role, reason="Sticky Reaction Role")
+        except discord.HTTPException:
+            pass
+
+    @Cog.listener()
+    async def on_raw_reaction_remove(self, payload: discord.RawReactionActionEvent):
+        if payload.user_id == self.bot.user.id:
+            return
+
+        if retry_after := ratelimiter("stickyreaction:remove", key=payload.user_id, rate=2, per=2):
+            return
+
+        data = await self.bot.db.fetchrow(
+            "SELECT reaction, roles FROM sticky_reaction WHERE message_id = $1",
+            payload.message_id
+        )
+        
+        if not data:
+            return
+            
+        reaction_str = str(payload.emoji)
+        if reaction_str not in data['reaction']:
+            return
+            
+        # Get index of the reaction to find corresponding role
+        index = data['reaction'].index(reaction_str)
+        role_id = int(data['roles'][index])
+        
+        guild = self.bot.get_guild(payload.guild_id)
+        if not guild:
+            return
+            
+        member = await guild.fetch_member(payload.user_id)
+        if not member:
+            return
+            
+        role = guild.get_role(role_id)
+        if not role:
+            return
+            
+        try:
+            await member.remove_roles(role, reason="Sticky Reaction Role")
+        except discord.HTTPException:
+            pass
+    
+    @group(
+        name='stickyreaction',
+        usage="<subcommand> (args)",
+        example="list",
+        aliases=[
+            "stickyreact",
+            "sreaction"
+        ]
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def yeaguild(self, ctx: VitalContext):
+    @has_permissions(manage_guild=True)
+    async def stickyreaction(self, ctx: VitalContext) -> discord.Message:
         """
-        Join our team server!
+        Sticky reaction which gives you a role when reacting!
         """
 
-        await ctx.send("https://discord.gg/CvjRCVNXvt\n# /yea | team\nthink ur known or your a current yea staff member?\nif so apply to join the exclusive team guild.")
+        return await ctx.send_help()
+    
+
+    @stickyreaction.command(
+        name="set",
+        usage="(message) (reaction) (role)",
+        example="137124... 💀 @skull",
+        aliases=[
+            "new", "create", "add"
+        ]
+    )
+    @cooldown(1, 5, BucketType.user)
+    @has_permissions(manage_guild=True)
+    async def stickyreaction_set(
+        self,
+        ctx: VitalContext,
+        message: discord.PartialMessage = None,
+        reaction: discord.PartialEmoji | str = None,
+        role: discord.Role = None,
+    ) -> discord.Message:
+        """Set a message and make it have reaction and when clicking it gives a role(s)"""
+        
+        if not all([message, reaction, role]):
+            return await ctx.send("Please provide all required arguments: message, reaction, and role")
+        
+        try:
+            # Fetch the message to verify it exists
+            msg = await message.fetch()
+        except discord.NotFound:
+            return await ctx.send("Message not found. Please provide a valid message ID")
+        
+        # Convert reaction to string format for storage
+        reaction_str = str(reaction)
+        
+        # Check if message already has reactions set
+        existing = await self.bot.db.fetchrow(
+            "SELECT reaction, roles FROM sticky_reaction WHERE message_id = $1",
+            message.id
+        )
+        
+        if existing:
+            # Append to existing arrays
+            new_reactions = existing['reaction'] + [reaction_str]
+            new_roles = existing['roles'] + [str(role.id)]
+            
+            await self.bot.db.execute(
+                """
+                UPDATE sticky_reaction 
+                SET reaction = $1, roles = $2
+                WHERE message_id = $3
+                """,
+                new_reactions, new_roles, message.id
+            )
+        else:
+            # Create new entry
+            await self.bot.db.execute(
+                """
+                INSERT INTO sticky_reaction (guild_id, message_id, reaction, roles)
+                VALUES ($1, $2, $3, $4)
+                """,
+                ctx.guild.id, message.id, [reaction_str], [str(role.id)]
+            )
+        
+        # Add the reaction to the message
+        await msg.add_reaction(reaction)
+        
+        return await ctx.send(
+            f"Successfully set up reaction role:\n"
+            f"Message: {message.jump_url}\n"
+            f"Reaction: {reaction}\n"
+            f"Role: {role.mention}"
+        )
+    
+    @stickyreaction.command(
+        name="remove",
+        usage="(message) [reaction]",
+        example="137124... 💀",
+        aliases=["delete", "del"]
+    )
+    @cooldown(1, 5, BucketType.user)
+    @has_permissions(manage_guild=True)
+    async def stickyreaction_remove(
+        self,
+        ctx: VitalContext,
+        message: discord.PartialMessage = None,
+        reaction: discord.PartialEmoji | str = None
+    ) -> discord.Message:
+        """Remove a sticky reaction from a message. If no reaction is specified, removes all reactions."""
+        
+        if not message:
+            return await ctx.send("Please provide a message ID")
+        
+        try:
+            msg = await message.fetch()
+        except discord.NotFound:
+            return await ctx.send("Message not found. Please provide a valid message ID")
+        
+        data = await self.bot.db.fetchrow(
+            "SELECT reaction, roles FROM sticky_reaction WHERE message_id = $1",
+            message.id
+        )
+        
+        if not data:
+            return await ctx.send("This message has no sticky reactions set up")
+        
+        if reaction:
+            # Remove specific reaction
+            reaction_str = str(reaction)
+            if reaction_str not in data['reaction']:
+                return await ctx.send("This reaction is not set up for this message")
+                
+            index = data['reaction'].index(reaction_str)
+            new_reactions = list(data['reaction'])
+            new_roles = list(data['roles'])
+            new_reactions.pop(index)
+            new_roles.pop(index)
+            
+            if new_reactions:
+                # Update with remaining reactions
+                await self.bot.db.execute(
+                    """
+                    UPDATE sticky_reaction 
+                    SET reaction = $1, roles = $2
+                    WHERE message_id = $3
+                    """,
+                    new_reactions, new_roles, message.id
+                )
+                try:
+                    await msg.clear_reaction(reaction)
+                except discord.HTTPException:
+                    pass
+                
+                return await ctx.send(f"Successfully removed the reaction {reaction} from the message")
+            else:
+                # No reactions left, delete the entire entry
+                await self.bot.db.execute(
+                    "DELETE FROM sticky_reaction WHERE message_id = $1",
+                    message.id
+                )
+                try:
+                    await msg.clear_reactions()
+                except discord.HTTPException:
+                    pass
+                
+                return await ctx.send("Successfully removed all reactions from the message")
+        else:
+            # Remove all reactions
+            await self.bot.db.execute(
+                "DELETE FROM sticky_reaction WHERE message_id = $1",
+                message.id
+            )
+            try:
+                await msg.clear_reactions()
+            except discord.HTTPException:
+                pass
+            
+            return await ctx.send("Successfully removed all reactions from the message")
+        
+    @stickyreaction.command(
+        name="list",
+        aliases=["show", "view"]
+    )
+    @cooldown(1, 5, BucketType.user)
+    @has_permissions(manage_guild=True)
+    async def stickyreaction_list(
+        self,
+        ctx: VitalContext
+    ) -> discord.Message:
+        """List all sticky reactions in the server"""
+        
+        data = await self.bot.db.fetch(
+            "SELECT message_id, reaction, roles FROM sticky_reaction WHERE guild_id = $1",
+            ctx.guild.id
+        )
+        
+        if not data:
+            return await ctx.warn("No **sticky reactions** are currently set up!")
+
+        entries = []
+        for record in data:
+            message_id = record['message_id']
+            reactions = record['reaction']
+            roles = record['roles']
+            
+            # Create entry for each reaction-role pair in the message
+            message_entries = []
+            for reaction, role_id in zip(reactions, roles):
+                role = ctx.guild.get_role(int(role_id))
+                role_mention = role.mention if role else f"Unknown Role ({role_id})"
+                message_entries.append(f"{reaction} → {role_mention}")
+                
+            entries.append(
+                f"**Message:** [Jump](https://discord.com/channels/{ctx.guild.id}/{ctx.channel.id}/{message_id})\n"
+                + "\n".join(message_entries)
+            )
+
+        return await ctx.paginate(
+            discord.Embed(
+                title="Sticky Reactions",
+                description="\n\n".join(entries)
+            )
+        )
