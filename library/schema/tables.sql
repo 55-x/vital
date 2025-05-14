@@ -95,7 +95,7 @@ CREATE TABLE IF NOT EXISTS autoresponder (
 
 CREATE TABLE IF NOT EXISTS sticky_reaction (
     guild_id BIGINT NOT NULL,
-    message_id BIGINT NOT NULL,
+    message_id BIGINT NOT NULL PRIMARY KEY,
     reaction TEXT[] NOT NULL DEFAULT '{}'::TEXT[],
     roles TEXT[] NOT NULL DEFAULT '{}'::TEXT[]
 );

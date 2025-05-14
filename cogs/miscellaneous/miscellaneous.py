@@ -1952,7 +1952,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
     @Cog.listener()
     async def on_message(self, message: discord.Message):
         """Make a sticky reaction work!"""
-        
         if message.author.bot:
             return
             
@@ -1968,25 +1967,44 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         
         if not sticky_messages:
             return
-            
+
+        # Get the last message in the channel before the new one
+        try:
+            async for msg in message.channel.history(limit=2):
+                last_message = msg
+                if last_message.id != message.id:
+                    break
+        except discord.HTTPException:
+            return
+
         for record in sticky_messages:
-            try:
-                # Try to fetch the original message
-                original_msg = await message.channel.fetch_message(record['message_id'])
-                
-                # If message exists and is in this channel
-                if original_msg.channel.id == message.channel.id:
-                    # Send a new copy of the message
-                    new_message = await message.channel.send(original_msg.content, embeds=original_msg.embeds)
+            # Only recreate if the last message wasn't our sticky
+            if last_message.id != record['message_id']:
+                try:
+                    # Try to fetch the original message
+                    original_msg = await message.channel.fetch_message(record['message_id'])
                     
-                    # Add all reactions to the new message
+                    # Delete old sticky message if it exists
+                    try:
+                        await original_msg.delete()
+                    except discord.NotFound:
+                        pass
+
+                    # Send new sticky message
+                    new_message = await message.channel.send(
+                        embed=Embed(
+                            description=original_msg.content
+                        )
+                    )
+                    
+                    # Add reactions
                     for reaction in record['reaction']:
                         try:
                             await new_message.add_reaction(reaction)
                         except discord.HTTPException:
                             continue
                     
-                    # Update the database with the new message ID
+                    # Update database
                     await self.bot.db.execute(
                         """
                         UPDATE sticky_reaction 
@@ -1995,61 +2013,51 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                         """,
                         new_message.id, record['message_id']
                     )
-                    
-                    # Try to delete the old message
-                    try:
-                        await original_msg.delete()
-                    except discord.HTTPException:
-                        pass
                             
-            except discord.NotFound:
-                # If message is deleted, remove it from database
-                await self.bot.db.execute(
-                    "DELETE FROM sticky_reaction WHERE message_id = $1",
-                    record['message_id']
-                )
-            except discord.HTTPException:
-                continue
+                except discord.NotFound:
+                    # Remove from database if original message is gone
+                    await self.bot.db.execute(
+                        "DELETE FROM sticky_reaction WHERE message_id = $1",
+                        record['message_id']
+                    )
+                except discord.HTTPException:
+                    continue
         
     @Cog.listener()
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent):
         if payload.user_id == self.bot.user.id:
             return
 
-        if retry_after := ratelimiter("stickyreaction:add", key=payload.user_id, rate=2, per=2):
-            return
-
-        data = await self.bot.db.fetchrow(
-            "SELECT reaction, roles FROM sticky_reaction WHERE message_id = $1",
-            payload.message_id
-        )
-        
-        if not data:
-            return
-            
-        reaction_str = str(payload.emoji)
-        if reaction_str not in data['reaction']:
-            return
-            
-        # Get index of the reaction to find corresponding role
-        index = data['reaction'].index(reaction_str)
-        role_id = int(data['roles'][index])
-        
-        guild = self.bot.get_guild(payload.guild_id)
-        if not guild:
-            return
-            
-        member = await guild.fetch_member(payload.user_id)
-        if not member:
-            return
-            
-        role = guild.get_role(role_id)
-        if not role:
-            return
-            
         try:
+            data = await self.bot.db.fetchrow(
+                "SELECT reaction, roles FROM sticky_reaction WHERE message_id = $1",
+                payload.message_id
+            )
+            
+            if not data:
+                return
+                
+            reaction_str = str(payload.emoji)
+            if reaction_str not in data['reaction']:
+                return
+                
+            index = data['reaction'].index(reaction_str)
+            role_id = int(data['roles'][index])
+            
+            guild = self.bot.get_guild(payload.guild_id)
+            if not guild:
+                return
+                
+            member = await guild.fetch_member(payload.user_id)
+            if not member:
+                return
+                
+            role = guild.get_role(role_id)
+            if not role:
+                return
+                
             await member.add_roles(role, reason="Sticky Reaction Role")
-        except discord.HTTPException:
+        except (discord.HTTPException, ValueError, IndexError):
             pass
 
     @Cog.listener()
@@ -2116,71 +2124,78 @@ class Miscellaneous(Cog, name="Miscellaneous"):
     @stickyreaction.command(
         name="set",
         usage="(message) (reaction) (role)",
-        example="137124... 💀 @skull",
-        aliases=[
-            "new", "create", "add"
-        ]
+        example="137124... 💀 @skull"
     )
-    @cooldown(1, 5, BucketType.user)
-    @has_permissions(manage_guild=True)
     async def stickyreaction_set(
         self,
         ctx: VitalContext,
-        message: discord.PartialMessage = None,
-        reaction: discord.PartialEmoji | str = None,
-        role: discord.Role = None,
+        message: discord.PartialMessage,
+        reaction: Union[discord.PartialEmoji, str],
+        role: discord.Role
     ) -> discord.Message:
         """Set a message and make it have reaction and when clicking it gives a role(s)"""
         
-        if not all([message, reaction, role]):
-            return await ctx.send("Please provide all required arguments: message, reaction, and role")
-        
+        if role >= ctx.author.top_role and ctx.author != ctx.guild.owner:
+            return await ctx.send("You cannot assign roles higher than your highest role")
+            
+        if role >= ctx.guild.me.top_role:
+            return await ctx.send("I cannot assign roles higher than my highest role")
+
         try:
             msg = await message.fetch()
-        except discord.NotFound:
-            return await ctx.send("Message not found. Please provide a valid message ID")
-        
-        reaction_str = str(reaction)
-        
-        existing = await self.bot.db.fetchrow(
-            "SELECT reaction, roles FROM sticky_reaction WHERE message_id = $1",
-            message.id
-        )
-        
-        if existing:
-            new_reactions = existing['reaction'] + [reaction_str]
-            new_roles = existing['roles'] + [str(role.id)]
             
-            await self.bot.db.execute(
-                """
-                UPDATE sticky_reaction 
-                SET reaction = $1, roles = $2
-                WHERE message_id = $3
-                """,
-                new_reactions, new_roles, message.id
+            # Validate the reaction
+            try:
+                await msg.add_reaction(reaction)
+            except discord.HTTPException:
+                return await ctx.send("Invalid reaction provided")
+                
+            existing = await self.bot.db.fetchrow(
+                "SELECT reaction, roles FROM sticky_reaction WHERE message_id = $1",
+                message.id
             )
-        else:
-            await self.bot.db.execute(
-                """
-                INSERT INTO sticky_reaction (guild_id, message_id, reaction, roles)
-                VALUES ($1, $2, $3, $4)
-                """,
-                ctx.guild.id, message.id, [reaction_str], [str(role.id)]
+            
+            reaction_str = str(reaction)
+            
+            if existing:
+                if reaction_str in existing['reaction']:
+                    return await ctx.send("This reaction is already set up for this message")
+                    
+                new_reactions = existing['reaction'] + [reaction_str]
+                new_roles = existing['roles'] + [str(role.id)]
+                
+                await self.bot.db.execute(
+                    """
+                    UPDATE sticky_reaction 
+                    SET reaction = $1, roles = $2
+                    WHERE message_id = $3
+                    """,
+                    new_reactions, new_roles, message.id
+                )
+            else:
+                await self.bot.db.execute(
+                    """
+                    INSERT INTO sticky_reaction (guild_id, message_id, reaction, roles)
+                    VALUES ($1, $2, $3, $4)
+                    """,
+                    ctx.guild.id, message.id, [reaction_str], [str(role.id)]
+                )
+            
+            embed = Embed(
+                description=(
+                    f"Successfully set up reaction role:\n"
+                    f"Message: {message.jump_url}\n"
+                    f"Reaction: {reaction}\n"
+                    f"Role: {role.mention}"
+                )
             )
-        
-        await msg.add_reaction(reaction)
-
-        embed = Embed(
-            description=(
-                f"Successfully set up reaction role:\n"
-                f"Message: {message.jump_url}\n"
-                f"Reaction: {reaction}\n"
-                f"Role: {role.mention}"
-            )
-        )
-        
-        return await ctx.send(embed=embed
-        )
+            
+            return await ctx.send(embed=embed)
+            
+        except discord.NotFound:
+            return await ctx.send("Message not found")
+        except discord.HTTPException:
+            return await ctx.send("Failed to set up the reaction role")
     
     @stickyreaction.command(
         name="remove",
