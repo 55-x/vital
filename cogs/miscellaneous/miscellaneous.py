@@ -1954,7 +1954,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         """Make a sticky reaction work!"""
         if message.author.bot:
             return
-            
+                
         # Check if there are any sticky reactions in this channel
         sticky_messages = await self.bot.db.fetch(
             """
@@ -1968,60 +1968,49 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         if not sticky_messages:
             return
 
-        # Get the last message in the channel before the new one
-        try:
-            async for msg in message.channel.history(limit=2):
-                last_message = msg
-                if last_message.id != message.id:
-                    break
-        except discord.HTTPException:
-            return
-
         for record in sticky_messages:
-            # Only recreate if the last message wasn't our sticky
-            if last_message.id != record['message_id']:
+            try:
+                # Try to fetch the original message
+                original_msg = await message.channel.fetch_message(record['message_id'])
+                
+                # Delete old sticky message if it exists
                 try:
-                    # Try to fetch the original message
-                    original_msg = await message.channel.fetch_message(record['message_id'])
-                    
-                    # Delete old sticky message if it exists
-                    try:
-                        await original_msg.delete()
-                    except discord.NotFound:
-                        pass
-
-                    # Send new sticky message
-                    new_message = await message.channel.send(
-                        embed=Embed(
-                            description=original_msg.content
-                        )
-                    )
-                    
-                    # Add reactions
-                    for reaction in record['reaction']:
-                        try:
-                            await new_message.add_reaction(reaction)
-                        except discord.HTTPException:
-                            continue
-                    
-                    # Update database
-                    await self.bot.db.execute(
-                        """
-                        UPDATE sticky_reaction 
-                        SET message_id = $1 
-                        WHERE message_id = $2
-                        """,
-                        new_message.id, record['message_id']
-                    )
-                            
+                    await original_msg.delete()
                 except discord.NotFound:
-                    # Remove from database if original message is gone
-                    await self.bot.db.execute(
-                        "DELETE FROM sticky_reaction WHERE message_id = $1",
-                        record['message_id']
+                    pass
+
+                # Send new sticky message
+                new_message = await message.channel.send(
+                    embed=Embed(
+                        description=original_msg.content
                     )
-                except discord.HTTPException:
-                    continue
+                )
+                
+                # Add reactions
+                for reaction in record['reaction']:
+                    try:
+                        await new_message.add_reaction(reaction)
+                    except discord.HTTPException:
+                        continue
+                
+                # Update database
+                await self.bot.db.execute(
+                    """
+                    UPDATE sticky_reaction 
+                    SET message_id = $1 
+                    WHERE message_id = $2
+                    """,
+                    new_message.id, record['message_id']
+                )
+                        
+            except discord.NotFound:
+                # Remove from database if original message is gone
+                await self.bot.db.execute(
+                    "DELETE FROM sticky_reaction WHERE message_id = $1",
+                    record['message_id']
+                )
+            except discord.HTTPException:
+                continue
         
     @Cog.listener()
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent):
