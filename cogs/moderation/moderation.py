@@ -91,7 +91,6 @@ class Moderation(Cog, name="Moderation"):
             if not roles:
                 return
                 
-            # Convert role IDs to actual role objects
             roles_to_add = []
             for role_id in roles:
                 role = member.guild.get_role(role_id)
@@ -100,7 +99,6 @@ class Moderation(Cog, name="Moderation"):
                 if role:
                     roles_to_add.append(role)
             
-            # Add the roles to the member
             if roles_to_add:
                 await member.add_roles(*roles_to_add, reason="Autorole")
                 

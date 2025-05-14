@@ -2006,12 +2006,8 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                     except discord.HTTPException:
                         pass
                             
-            except discord.NotFound:
-                # If message is deleted, remove it from database
-                await self.bot.db.execute(
-                    "DELETE FROM sticky_reaction WHERE message_id = $1",
-                    record['message_id']
-                )
+            except discord.NotFound as error:
+                print(f"Message not found. {error.response}")
             except discord.HTTPException:
                 continue
             
@@ -2064,7 +2060,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 print(f"Role not found for ID: {role_id}")  # Debug print
                 return
                 
-            await member.add_roles(role, reason="Sticky Reaction Role")
+            await member.add_roles(role, reason="Vital Module: Sticky Reaction Role")
             print(f"Successfully added role {role.name} to {member.name}")  # Debug print
             
         except Exception as e:
