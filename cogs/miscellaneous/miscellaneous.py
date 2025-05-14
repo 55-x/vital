@@ -2014,7 +2014,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 )
             except discord.HTTPException:
                 continue
-        
+            
     @Cog.listener()
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent):
         if payload.user_id == self.bot.user.id:
@@ -2023,38 +2023,52 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         if retry_after := ratelimiter("stickyreaction:add", key=payload.user_id, rate=2, per=2):
             return
 
-        data = await self.bot.db.fetchrow(
-            "SELECT reaction, roles FROM sticky_reaction WHERE message_id = $1",
-            payload.message_id
-        )
-        
-        if not data:
-            return
-            
-        reaction_str = str(payload.emoji)
-        if reaction_str not in data['reaction']:
-            return
-            
-        # Get index of the reaction to find corresponding role
-        index = data['reaction'].index(reaction_str)
-        role_id = int(data['roles'][index])
-        
-        guild = self.bot.get_guild(payload.guild_id)
-        if not guild:
-            return
-            
-        member = await guild.fetch_member(payload.user_id)
-        if not member:
-            return
-            
-        role = guild.get_role(role_id)
-        if not role:
-            return
-            
         try:
+            # Fetch the data and print it for debugging
+            data = await self.bot.db.fetchrow(
+                "SELECT reaction, roles FROM sticky_reaction WHERE message_id = $1",
+                payload.message_id
+            )
+            
+            print(f"Data from DB: {data}")  # Debug print
+            
+            if not data:
+                print("No data found for this message")  # Debug print
+                return
+                
+            reaction_str = str(payload.emoji)
+            print(f"Reaction string: {reaction_str}")  # Debug print
+            print(f"Available reactions: {data['reaction']}")  # Debug print
+            
+            if reaction_str not in data['reaction']:
+                print("Reaction not found in data")  # Debug print
+                return
+                
+            # Get index of the reaction to find corresponding role
+            index = data['reaction'].index(reaction_str)
+            role_id = int(data['roles'][index])
+            print(f"Role ID found: {role_id}")  # Debug print
+            
+            guild = self.bot.get_guild(payload.guild_id)
+            if not guild:
+                print("Guild not found")  # Debug print
+                return
+                
+            member = await guild.fetch_member(payload.user_id)
+            if not member:
+                print("Member not found")  # Debug print
+                return
+                
+            role = guild.get_role(role_id)
+            if not role:
+                print(f"Role not found for ID: {role_id}")  # Debug print
+                return
+                
             await member.add_roles(role, reason="Sticky Reaction Role")
-        except discord.HTTPException:
-            pass
+            print(f"Successfully added role {role.name} to {member.name}")  # Debug print
+            
+        except Exception as e:
+            print(f"Error in reaction add: {str(e)}")  # Debug print
 
     @Cog.listener()
     async def on_raw_reaction_remove(self, payload: discord.RawReactionActionEvent):
@@ -2120,71 +2134,78 @@ class Miscellaneous(Cog, name="Miscellaneous"):
     @stickyreaction.command(
         name="set",
         usage="(message) (reaction) (role)",
-        example="137124... 💀 @skull",
-        aliases=[
-            "new", "create", "add"
-        ]
+        example="137124... 💀 @skull"
     )
-    @cooldown(1, 5, BucketType.user)
-    @has_permissions(manage_guild=True)
     async def stickyreaction_set(
         self,
         ctx: VitalContext,
-        message: discord.PartialMessage = None,
-        reaction: discord.PartialEmoji | str = None,
-        role: discord.Role = None,
+        message: discord.PartialMessage,
+        reaction: Union[discord.PartialEmoji, str],
+        role: discord.Role
     ) -> discord.Message:
-        """Set a message and make it have reaction and when clicking it gives a role(s)"""
-        
-        if not all([message, reaction, role]):
-            return await ctx.send("Please provide all required arguments: message, reaction, and role")
-        
         try:
             msg = await message.fetch()
-        except discord.NotFound:
-            return await ctx.send("Message not found. Please provide a valid message ID")
-        
-        reaction_str = str(reaction)
-        
-        existing = await self.bot.db.fetchrow(
-            "SELECT reaction, roles FROM sticky_reaction WHERE message_id = $1",
-            message.id
-        )
-        
-        if existing:
-            new_reactions = existing['reaction'] + [reaction_str]
-            new_roles = existing['roles'] + [str(role.id)]
+            reaction_str = str(reaction)
             
-            await self.bot.db.execute(
-                """
-                UPDATE sticky_reaction 
-                SET reaction = $1, roles = $2
-                WHERE message_id = $3
-                """,
-                new_reactions, new_roles, message.id
+            # Debug prints
+            print(f"Setting up reaction role:")
+            print(f"Message ID: {message.id}")
+            print(f"Reaction: {reaction_str}")
+            print(f"Role ID: {role.id}")
+            
+            existing = await self.bot.db.fetchrow(
+                "SELECT reaction, roles FROM sticky_reaction WHERE message_id = $1",
+                message.id
             )
-        else:
-            await self.bot.db.execute(
-                """
-                INSERT INTO sticky_reaction (guild_id, message_id, reaction, roles)
-                VALUES ($1, $2, $3, $4)
-                """,
-                ctx.guild.id, message.id, [reaction_str], [str(role.id)]
+            
+            if existing:
+                print(f"Existing data: {existing}")  # Debug print
+                if reaction_str in existing['reaction']:
+                    return await ctx.send("This reaction is already set up for this message")
+                    
+                new_reactions = existing['reaction'] + [reaction_str]
+                new_roles = existing['roles'] + [str(role.id)]
+                
+                await self.bot.db.execute(
+                    """
+                    UPDATE sticky_reaction 
+                    SET reaction = $1, roles = $2
+                    WHERE message_id = $3
+                    """,
+                    new_reactions, new_roles, message.id
+                )
+            else:
+                await self.bot.db.execute(
+                    """
+                    INSERT INTO sticky_reaction (guild_id, message_id, reaction, roles)
+                    VALUES ($1, $2, $3, $4)
+                    """,
+                    ctx.guild.id, message.id, [reaction_str], [str(role.id)]
+                )
+            
+            # Verify the data was stored correctly
+            verification = await self.bot.db.fetchrow(
+                "SELECT * FROM sticky_reaction WHERE message_id = $1",
+                message.id
             )
-        
-        await msg.add_reaction(reaction)
-
-        embed = Embed(
-            description=(
-                f"Successfully set up reaction role:\n"
-                f"Message: {message.jump_url}\n"
-                f"Reaction: {reaction}\n"
-                f"Role: {role.mention}"
+            print(f"Stored data: {verification}")  # Debug print
+            
+            await msg.add_reaction(reaction)
+            
+            embed = Embed(
+                description=(
+                    f"Successfully set up reaction role:\n"
+                    f"Message: {message.jump_url}\n"
+                    f"Reaction: {reaction}\n"
+                    f"Role: {role.mention}"
+                )
             )
-        )
-        
-        return await ctx.send(embed=embed
-        )
+            
+            return await ctx.send(embed=embed)
+            
+        except Exception as e:
+            print(f"Error in set command: {str(e)}")  # Debug print
+            return await ctx.send(f"An error occurred: {str(e)}")
     
     @stickyreaction.command(
         name="remove",
