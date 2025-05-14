@@ -2100,7 +2100,8 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         aliases=[
             "stickyreact",
             "sreaction"
-        ]
+        ],
+        invoke_without_command=True
     )
     @cooldown(1, 2.5, BucketType.user)
     @has_permissions(manage_guild=True)
