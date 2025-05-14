@@ -2126,6 +2126,8 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         usage="(message) (reaction) (role)",
         example="137124... 💀 @skull"
     )
+    @cooldown(1, 2.5, BucketType.user)
+    @has_permissions(manage_guild=True)
     async def stickyreaction_set(
         self,
         ctx: VitalContext,
@@ -2195,6 +2197,8 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         usage="(message) [reaction]",
         example="137124... 💀"
     )
+    @cooldown(1, 2.5, BucketType.user)
+    @has_permissions(manage_guild=True)
     async def stickyreaction_remove(
         self,
         ctx: VitalContext,
@@ -2279,6 +2283,8 @@ class Miscellaneous(Cog, name="Miscellaneous"):
     @stickyreaction.command(
         name="list"
     )
+    @cooldown(1, 2.5, BucketType.user)
+    @has_permissions(manage_guild=True)
     async def stickyreaction_list(
         self,
         ctx: VitalContext
