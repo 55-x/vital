@@ -1948,7 +1948,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 description="\n".join(commands)
             )
         )
-    
+        
     @Cog.listener()
     async def on_message(self, message: discord.Message):
         """Make a sticky reaction work!"""
@@ -1978,12 +1978,11 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 # Try to fetch the original message
                 original_msg = await message.channel.fetch_message(record['message_id'])
                 
-                # Send a new copy of the message
-                new_message = await message.channel.send(
-                    embed=Embed(
-                        description=original_msg.content
-                    )
-                )
+                # Check if message has an embed and send accordingly
+                if original_msg.embeds:
+                    new_message = await message.channel.send(embed=original_msg.embeds[0])
+                else:
+                    new_message = await message.channel.send(content=original_msg.content)
                 
                 # Add all reactions to the new message
                 for reaction in record['reaction']:
@@ -2009,7 +2008,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                     pass
                         
             except discord.NotFound:
-                # If message not found, continue with next record
                 continue
             except discord.HTTPException:
                 continue
