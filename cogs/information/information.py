@@ -296,7 +296,7 @@ class Information(Cog, name="Information"):
     @command(
         name="inviteinfo",
         usage="(invite)",
-        example="/yea",
+        example="/vitalbot",
         aliases=["ii"],
     )
     @cooldown(1, 2.5, BucketType.user)

@@ -1153,7 +1153,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         if ctx.guild.vanity_url_code:
             vanity = f" - {ctx.guild.vanity_url_code}"
         else:
-            vanity = " /yea"
+            vanity = " "
 
         if ctx.message.attachments:
             attachment = ctx.message.attachments[0]
@@ -1228,7 +1228,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         if ctx.guild.vanity_url_code:
             vanity = f" - /{ctx.guild.vanity_url_code}"
         else:
-            vanity = " /yea"
+            vanity = " "
 
         stickers = await ctx.guild.fetch_stickers()  # Get ALL stickers.
 
