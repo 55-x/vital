@@ -2169,12 +2169,17 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             )
         
         await msg.add_reaction(reaction)
+
+        embed = Embed(
+            description=(
+                f"Successfully set up reaction role:\n"
+                f"Message: {message.jump_url}\n"
+                f"Reaction: {reaction}\n"
+                f"Role: {role.mention}"
+            )
+        )
         
-        return await ctx.send(
-            f"Successfully set up reaction role:\n"
-            f"Message: {message.jump_url}\n"
-            f"Reaction: {reaction}\n"
-            f"Role: {role.mention}"
+        return await ctx.send(embed=embed
         )
     
     @stickyreaction.command(
