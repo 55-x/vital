@@ -1973,6 +1973,17 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             try:
                 # Try to fetch the original message
                 original_msg = await message.channel.fetch_message(record['message_id'])
+
+                if retry_after := ratelimiter(bucket="stickyreaction:response", key=message.channel, rate=2, per=10):
+                    try:
+                        return
+                    except discord.HTTPException:
+                        pass
+                    return
+
+                if retry_after:
+                    print(f"Failed to update the sticky reaction in {message.channel.name}: {message.channel.id}. Retrying in {retry_after:.2f} seconds.")
+                    return
                 
                 # If message exists and is in this channel
                 if original_msg.channel.id == message.channel.id:
