@@ -1950,6 +1950,68 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         )
     
     @Cog.listener()
+    async def on_message(self, message: discord.Message):
+        """Make a sticky reaction work!"""
+        
+        if message.author.bot:
+            return
+            
+        # Check if there are any sticky reactions in this channel
+        sticky_messages = await self.bot.db.fetch(
+            """
+            SELECT message_id, reaction, roles 
+            FROM sticky_reaction 
+            WHERE guild_id = $1
+            """,
+            message.guild.id
+        )
+        
+        if not sticky_messages:
+            return
+            
+        for record in sticky_messages:
+            try:
+                # Try to fetch the original message
+                original_msg = await message.channel.fetch_message(record['message_id'])
+                
+                # If message exists and is in this channel
+                if original_msg.channel.id == message.channel.id:
+                    # Send a new copy of the message
+                    new_message = await message.channel.send(original_msg.content, embeds=original_msg.embeds)
+                    
+                    # Add all reactions to the new message
+                    for reaction in record['reaction']:
+                        try:
+                            await new_message.add_reaction(reaction)
+                        except discord.HTTPException:
+                            continue
+                    
+                    # Update the database with the new message ID
+                    await self.bot.db.execute(
+                        """
+                        UPDATE sticky_reaction 
+                        SET message_id = $1 
+                        WHERE message_id = $2
+                        """,
+                        new_message.id, record['message_id']
+                    )
+                    
+                    # Try to delete the old message
+                    try:
+                        await original_msg.delete()
+                    except discord.HTTPException:
+                        pass
+                            
+            except discord.NotFound:
+                # If message is deleted, remove it from database
+                await self.bot.db.execute(
+                    "DELETE FROM sticky_reaction WHERE message_id = $1",
+                    record['message_id']
+                )
+            except discord.HTTPException:
+                continue
+        
+    @Cog.listener()
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent):
         if payload.user_id == self.bot.user.id:
             return
@@ -2073,22 +2135,18 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             return await ctx.send("Please provide all required arguments: message, reaction, and role")
         
         try:
-            # Fetch the message to verify it exists
             msg = await message.fetch()
         except discord.NotFound:
             return await ctx.send("Message not found. Please provide a valid message ID")
         
-        # Convert reaction to string format for storage
         reaction_str = str(reaction)
         
-        # Check if message already has reactions set
         existing = await self.bot.db.fetchrow(
             "SELECT reaction, roles FROM sticky_reaction WHERE message_id = $1",
             message.id
         )
         
         if existing:
-            # Append to existing arrays
             new_reactions = existing['reaction'] + [reaction_str]
             new_roles = existing['roles'] + [str(role.id)]
             
@@ -2101,7 +2159,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 new_reactions, new_roles, message.id
             )
         else:
-            # Create new entry
             await self.bot.db.execute(
                 """
                 INSERT INTO sticky_reaction (guild_id, message_id, reaction, roles)
@@ -2110,7 +2167,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 ctx.guild.id, message.id, [reaction_str], [str(role.id)]
             )
         
-        # Add the reaction to the message
         await msg.add_reaction(reaction)
         
         return await ctx.send(
