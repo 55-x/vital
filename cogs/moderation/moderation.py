@@ -81,11 +81,31 @@ class Moderation(Cog, name="Moderation"):
     @Cog.listener("on_member_join")
     async def autorole_add(self, member: discord.Member):
         """
-        Adds roles to a member.
+        Automatically adds configured roles to new members when they join.
         """
-
-
-
+        try:
+            # Fetch autorole configuration for this guild
+            query = "SELECT role_id FROM autorole WHERE guild_id = $1;"
+            roles = await self.bot.pool.fetchval(query, member.guild.id)
+            
+            if not roles:
+                return
+                
+            # Convert role IDs to actual role objects
+            roles_to_add = []
+            for role_id in roles:
+                role = member.guild.get_role(role_id)
+                if role in member.roles:
+                    return
+                if role:
+                    roles_to_add.append(role)
+            
+            # Add the roles to the member
+            if roles_to_add:
+                await member.add_roles(*roles_to_add, reason="Autorole")
+                
+        except Exception as e:
+            print(f"Error in autorole: {e}")
 
 
     @command(
