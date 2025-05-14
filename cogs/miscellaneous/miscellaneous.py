@@ -2013,7 +2013,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 continue
             except discord.HTTPException:
                 continue
-            
+
     @Cog.listener()
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent):
         if payload.user_id == self.bot.user.id:
@@ -2023,51 +2023,41 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             return
 
         try:
-            # Fetch the data and print it for debugging
             data = await self.bot.db.fetchrow(
-                "SELECT reaction, roles FROM sticky_reaction WHERE message_id = $1",
+                """
+                SELECT reaction, roles, message_id 
+                FROM sticky_reaction 
+                WHERE message_id = $1 OR original_message_id = $1
+                """,
                 payload.message_id
             )
             
-            print(f"Data from DB: {data}")  # Debug print
-            
             if not data:
-                print("No data found for this message")  # Debug print
                 return
-                
+                    
             reaction_str = str(payload.emoji)
-            print(f"Reaction string: {reaction_str}")  # Debug print
-            print(f"Available reactions: {data['reaction']}")  # Debug print
-            
             if reaction_str not in data['reaction']:
-                print("Reaction not found in data")  # Debug print
                 return
-                
-            # Get index of the reaction to find corresponding role
+                    
             index = data['reaction'].index(reaction_str)
             role_id = int(data['roles'][index])
-            print(f"Role ID found: {role_id}")  # Debug print
             
             guild = self.bot.get_guild(payload.guild_id)
             if not guild:
-                print("Guild not found")  # Debug print
                 return
-                
+                    
             member = await guild.fetch_member(payload.user_id)
             if not member:
-                print("Member not found")  # Debug print
                 return
-                
+                    
             role = guild.get_role(role_id)
             if not role:
-                print(f"Role not found for ID: {role_id}")  # Debug print
                 return
-                
+                    
             await member.add_roles(role, reason="Vital Module: Sticky Reaction Role")
-            print(f"Successfully added role {role.name} to {member.name}")  # Debug print
-            
+                
         except Exception as e:
-            print(f"Error in reaction add: {str(e)}")  # Debug print
+            print(f"Error in reaction add: {str(e)}")
 
     @Cog.listener()
     async def on_raw_reaction_remove(self, payload: discord.RawReactionActionEvent):
@@ -2078,37 +2068,41 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             return
 
         data = await self.bot.db.fetchrow(
-            "SELECT reaction, roles FROM sticky_reaction WHERE message_id = $1",
+            """
+            SELECT reaction, roles 
+            FROM sticky_reaction 
+            WHERE message_id = $1 OR original_message_id = $1
+            """,
             payload.message_id
         )
         
         if not data:
             return
-            
+                
         reaction_str = str(payload.emoji)
         if reaction_str not in data['reaction']:
             return
-            
-        # Get index of the reaction to find corresponding role
+                
         index = data['reaction'].index(reaction_str)
         role_id = int(data['roles'][index])
         
         guild = self.bot.get_guild(payload.guild_id)
         if not guild:
             return
-            
+                
         member = await guild.fetch_member(payload.user_id)
         if not member:
             return
-            
+                
         role = guild.get_role(role_id)
         if not role:
             return
-            
+                
         try:
             await member.remove_roles(role, reason="Sticky Reaction Role")
         except discord.HTTPException:
             pass
+
     
     @group(
         name='stickyreaction',
@@ -2128,7 +2122,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         """
 
         return await ctx.send_help()
-    
 
     @stickyreaction.command(
         name="set",
@@ -2146,19 +2139,16 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             msg = await message.fetch()
             reaction_str = str(reaction)
             
-            # Debug prints
-            print(f"Setting up reaction role:")
-            print(f"Message ID: {message.id}")
-            print(f"Reaction: {reaction_str}")
-            print(f"Role ID: {role.id}")
-            
             existing = await self.bot.db.fetchrow(
-                "SELECT reaction, roles FROM sticky_reaction WHERE message_id = $1",
+                """
+                SELECT reaction, roles, original_message_id 
+                FROM sticky_reaction 
+                WHERE message_id = $1 OR original_message_id = $1
+                """,
                 message.id
             )
             
             if existing:
-                print(f"Existing data: {existing}")  # Debug print
                 if reaction_str in existing['reaction']:
                     return await ctx.send("This reaction is already set up for this message")
                     
@@ -2169,25 +2159,22 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                     """
                     UPDATE sticky_reaction 
                     SET reaction = $1, roles = $2
-                    WHERE message_id = $3
+                    WHERE message_id = $3 OR original_message_id = $3
                     """,
                     new_reactions, new_roles, message.id
                 )
             else:
                 await self.bot.db.execute(
                     """
-                    INSERT INTO sticky_reaction (guild_id, message_id, reaction, roles)
-                    VALUES ($1, $2, $3, $4)
+                    INSERT INTO sticky_reaction (
+                        guild_id, channel_id, message_id, 
+                        original_message_id, reaction, roles
+                    )
+                    VALUES ($1, $2, $3, $3, $4, $5)
                     """,
-                    ctx.guild.id, message.id, [reaction_str], [str(role.id)]
+                    ctx.guild.id, ctx.channel.id, message.id, 
+                    [reaction_str], [str(role.id)]
                 )
-            
-            # Verify the data was stored correctly
-            verification = await self.bot.db.fetchrow(
-                "SELECT * FROM sticky_reaction WHERE message_id = $1",
-                message.id
-            )
-            print(f"Stored data: {verification}")  # Debug print
             
             await msg.add_reaction(reaction)
             
@@ -2203,35 +2190,33 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             return await ctx.send(embed=embed)
             
         except Exception as e:
-            print(f"Error in set command: {str(e)}")  # Debug print
             return await ctx.send(f"An error occurred: {str(e)}")
-    
+
     @stickyreaction.command(
         name="remove",
         usage="(message) [reaction]",
-        example="137124... 💀",
-        aliases=["delete", "del"]
+        example="137124... 💀"
     )
-    @cooldown(1, 5, BucketType.user)
-    @has_permissions(manage_guild=True)
     async def stickyreaction_remove(
         self,
         ctx: VitalContext,
         message: discord.PartialMessage = None,
-        reaction: discord.PartialEmoji | str = None
+        reaction: Union[discord.PartialEmoji, str] = None
     ) -> discord.Message:
-        """Remove a sticky reaction from a message. If no reaction is specified, removes all reactions."""
-        
         if not message:
             return await ctx.send("Please provide a message ID")
         
         try:
             msg = await message.fetch()
         except discord.NotFound:
-            return await ctx.send("Message not found. Please provide a valid message ID")
+            return await ctx.send("Message not found")
         
         data = await self.bot.db.fetchrow(
-            "SELECT reaction, roles FROM sticky_reaction WHERE message_id = $1",
+            """
+            SELECT reaction, roles 
+            FROM sticky_reaction 
+            WHERE message_id = $1 OR original_message_id = $1
+            """,
             message.id
         )
         
@@ -2239,7 +2224,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             return await ctx.send("This message has no sticky reactions set up")
         
         if reaction:
-            # Remove specific reaction
             reaction_str = str(reaction)
             if reaction_str not in data['reaction']:
                 return await ctx.send("This reaction is not set up for this message")
@@ -2251,12 +2235,11 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             new_roles.pop(index)
             
             if new_reactions:
-                # Update with remaining reactions
                 await self.bot.db.execute(
                     """
                     UPDATE sticky_reaction 
                     SET reaction = $1, roles = $2
-                    WHERE message_id = $3
+                    WHERE message_id = $3 OR original_message_id = $3
                     """,
                     new_reactions, new_roles, message.id
                 )
@@ -2265,11 +2248,13 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 except discord.HTTPException:
                     pass
                 
-                return await ctx.send(f"Successfully removed the reaction {reaction} from the message")
+                return await ctx.send(f"Successfully removed the reaction {reaction}")
             else:
-                # No reactions left, delete the entire entry
                 await self.bot.db.execute(
-                    "DELETE FROM sticky_reaction WHERE message_id = $1",
+                    """
+                    DELETE FROM sticky_reaction 
+                    WHERE message_id = $1 OR original_message_id = $1
+                    """,
                     message.id
                 )
                 try:
@@ -2277,11 +2262,13 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 except discord.HTTPException:
                     pass
                 
-                return await ctx.send("Successfully removed all reactions from the message")
+                return await ctx.send("Successfully removed all reactions")
         else:
-            # Remove all reactions
             await self.bot.db.execute(
-                "DELETE FROM sticky_reaction WHERE message_id = $1",
+                """
+                DELETE FROM sticky_reaction 
+                WHERE message_id = $1 OR original_message_id = $1
+                """,
                 message.id
             )
             try:
@@ -2289,22 +2276,21 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             except discord.HTTPException:
                 pass
             
-            return await ctx.send("Successfully removed all reactions from the message")
-        
+            return await ctx.send("Successfully removed all reactions")
+
     @stickyreaction.command(
-        name="list",
-        aliases=["show", "view"]
+        name="list"
     )
-    @cooldown(1, 5, BucketType.user)
-    @has_permissions(manage_guild=True)
     async def stickyreaction_list(
         self,
         ctx: VitalContext
     ) -> discord.Message:
-        """List all sticky reactions in the server"""
-        
         data = await self.bot.db.fetch(
-            "SELECT message_id, reaction, roles FROM sticky_reaction WHERE guild_id = $1",
+            """
+            SELECT message_id, original_message_id, reaction, roles 
+            FROM sticky_reaction 
+            WHERE guild_id = $1
+            """,
             ctx.guild.id
         )
         
@@ -2313,11 +2299,10 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
         entries = []
         for record in data:
-            message_id = record['message_id']
+            message_id = record['original_message_id'] or record['message_id']
             reactions = record['reaction']
             roles = record['roles']
             
-            # Create entry for each reaction-role pair in the message
             message_entries = []
             for reaction, role_id in zip(reactions, roles):
                 role = ctx.guild.get_role(int(role_id))
