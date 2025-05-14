@@ -1961,64 +1961,56 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             """
             SELECT message_id, reaction, roles 
             FROM sticky_reaction 
-            WHERE guild_id = $1
+            WHERE guild_id = $1 AND channel_id = $2
             """,
-            message.guild.id
+            message.guild.id, message.channel.id
         )
         
         if not sticky_messages:
             return
-            
+
+        if retry_after := ratelimiter(bucket="stickyreaction:response", key=message.channel, rate=2, per=10):
+            print(f"Rate limited in {message.channel.name}: {message.channel.id}. Retrying in {retry_after:.2f} seconds.")
+            return
+
         for record in sticky_messages:
             try:
                 # Try to fetch the original message
                 original_msg = await message.channel.fetch_message(record['message_id'])
-
-                if retry_after := ratelimiter(bucket="stickyreaction:response", key=message.channel, rate=2, per=10):
-                    try:
-                        return
-                    except discord.HTTPException:
-                        pass
-                    return
-
-                if retry_after:
-                    print(f"Failed to update the sticky reaction in {message.channel.name}: {message.channel.id}. Retrying in {retry_after:.2f} seconds.")
-                    return
                 
-                # If message exists and is in this channel
-                if original_msg.channel.id == message.channel.id:
-                    # Send a new copy of the message
-                    new_message = await message.channel.send(
-                        embed=Embed(
-                            description=original_msg.content
-                        )
+                # Send a new copy of the message
+                new_message = await message.channel.send(
+                    embed=Embed(
+                        description=original_msg.content
                     )
-                    
-                    # Add all reactions to the new message
-                    for reaction in record['reaction']:
-                        try:
-                            await new_message.add_reaction(reaction)
-                        except discord.HTTPException:
-                            continue
-                    
-                    # Update the database with the new message ID
-                    await self.bot.db.execute(
-                        """
-                        UPDATE sticky_reaction 
-                        SET message_id = $1 
-                        WHERE message_id = $2
-                        """,
-                        new_message.id, record['message_id']
-                    )
-                    
-                    # Try to delete the old message
+                )
+                
+                # Add all reactions to the new message
+                for reaction in record['reaction']:
                     try:
-                        await original_msg.delete()
+                        await new_message.add_reaction(reaction)
                     except discord.HTTPException:
-                        pass
-                            
-            except discord.NotFound as error:
-                print(f"Message not found. {error.response}")
+                        continue
+                
+                # Update the database with the new message ID
+                await self.bot.db.execute(
+                    """
+                    UPDATE sticky_reaction 
+                    SET message_id = $1 
+                    WHERE message_id = $2
+                    """,
+                    new_message.id, record['message_id']
+                )
+                
+                # Try to delete the old message
+                try:
+                    await original_msg.delete()
+                except discord.HTTPException:
+                    pass
+                        
+            except discord.NotFound:
+                # If message not found, continue with next record
+                continue
             except discord.HTTPException:
                 continue
             
