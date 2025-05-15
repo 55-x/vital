@@ -67,7 +67,7 @@ class VoiceMaster(Cog):
                 [(cid,) for cid in schedule_deletion]
             )
 
-    @tasks.loop(seconds=30)
+    @tasks.loop(seconds=10)
     async def voicemaster_empty(self):
         schedule_deletion: List[int] = []
 
