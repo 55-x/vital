@@ -49,15 +49,9 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
     @Cog.listener("on_message")
     async def auto_heart(self, message: discord.Message) -> None:
-        """
-        Automatically adds a heart reaction to messages in a specific channel.
-        
-        Args:
-            message (discord.Message): The message to process
-        """
         if message and message.channel.id == 1372110345325252638:
             try:
-                await message.add_reaction("")
+                await message.add_reaction("<:12_PinkBow:1372568687487483948>")
             except discord.errors.Forbidden:
                 # Handle case where bot doesn't have permission to react
                 pass
