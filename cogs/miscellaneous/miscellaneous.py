@@ -1967,6 +1967,16 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 # Try to fetch the original message
                 original_msg = await message.channel.fetch_message(record['message_id'])
                 
+                if retry_after := ratelimiter(bucket="meow:bucket", key=message.guild, rate=2, per=5):
+                    try:
+                        return
+                    except discord.HTTPException:
+                        pass
+                    return
+
+                if retry_after:
+                    print(f"Ratelimited leaderboard update for guild {message.guild.id}. Retrying in {retry_after:.2f} seconds.")
+                    return
                 # Check if message has an embed and send accordingly
                 if original_msg.embeds:
                     new_message = await message.channel.send(embed=original_msg.embeds[0])
