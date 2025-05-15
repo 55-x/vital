@@ -1352,7 +1352,7 @@ class VoiceMaster(Cog):
     @cooldown(1, 30, BucketType.user)
     @has_permissions(administrator=True)
     async def voicemaster_unlockall(self, ctx: VitalContext) -> discord.Message:
-        channels = await self.bot.db.fetchmany(
+        channels = await self.bot.db.fetch(
             """
             SELECT * FROM voicemaster.channels WHERE guild_id = $1
             """,
