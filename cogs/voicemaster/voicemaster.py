@@ -110,7 +110,7 @@ class VoiceMaster(Cog):
                 [(cid,) for cid in schedule_deletion]
             )
 
-    @tasks.loop(seconds=10)
+    @tasks.loop(seconds=30)
     async def leaderboard_sync(self):
         """
         Automatically update the voice leaderboard.  Ratelimited to prevent spamming edits.
