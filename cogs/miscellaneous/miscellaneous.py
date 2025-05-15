@@ -2050,6 +2050,17 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             role = guild.get_role(role_id)
             if not role:
                 return
+            
+            if retry_after := ratelimiter(bucket="meow:bucket", key=role.guild, rate=2, per=5):
+                try:
+                    return
+                except discord.HTTPException:
+                    pass
+                return
+
+            if retry_after:
+                print(f"Ratelimited leaderboard update for guild {role.guild.id}. Retrying in {retry_after:.2f} seconds.")
+                return
                     
             await member.add_roles(role, reason="Vital Module: Sticky Reaction Role")
                 
@@ -2061,7 +2072,15 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         if payload.user_id == self.bot.user.id:
             return
 
-        if retry_after := ratelimiter("stickyreaction:remove", key=payload.user_id, rate=2, per=2):
+        if retry_after := ratelimiter(bucket="meow:bucket", key=role.guild, rate=2, per=5):
+            try:
+                return
+            except discord.HTTPException:
+                pass
+            return
+
+        if retry_after:
+            print(f"Ratelimited leaderboard update for guild {role.guild.id}. Retrying in {retry_after:.2f} seconds.")
             return
 
         data = await self.bot.db.fetchrow(
