@@ -71,18 +71,38 @@ class VoiceMaster(Cog):
     async def voicemaster_empty(self):
         schedule_deletion: List[int] = []
 
-        for row in await self.bot.db.fetch("SELECT channel_id FROM voicemaster.channels"):
-            channel_id: int = row.get("channel_id")
-            channel = self.bot.get_channel(channel_id)
+        # Get all guild configurations
+        guild_configs = await self.bot.db.fetch("SELECT guild_id, category_id FROM voicemaster.configuration")
+        
+        for config in guild_configs:
+            guild_id = config.get("guild_id")
+            category_id = config.get("category_id")
+            
+            # Get the category
+            category = self.bot.get_channel(category_id)
+            if not category:
+                continue
 
-            if not channel or not channel.members:
-                try:
-                    if channel:
+            # Check all voice channels in the category
+            for channel in category.voice_channels:
+                # Skip if channel has members
+                if channel.members:
+                    continue
+                    
+                # Check if this is a voicemaster channel
+                is_voicemaster = await self.bot.db.fetchrow(
+                    "SELECT channel_id FROM voicemaster.channels WHERE channel_id = $1 AND guild_id = $2",
+                    channel.id, guild_id
+                )
+                
+                if is_voicemaster:
+                    try:
                         await channel.delete(reason="Vital Voicemaster: Flushing empty voice channels")
-                except HTTPException:
-                    pass
-                schedule_deletion.append(channel_id)
+                        schedule_deletion.append(channel.id)
+                    except HTTPException:
+                        pass
 
+        # Remove deleted channels from database
         if schedule_deletion:
             await self.bot.db.executemany(
                 "DELETE FROM voicemaster.channels WHERE channel_id = $1",
