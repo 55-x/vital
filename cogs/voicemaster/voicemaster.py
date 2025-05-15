@@ -1347,41 +1347,44 @@ class VoiceMaster(Cog):
         return await ctx.approve(
             f"Removed **connect permission** from {target.mention} to join"
         )
-    
-    @voicemaster.command(
-        name="unlockall"
-    )
+        
+    @voicemaster.command(name="unlockall")
     @cooldown(1, 30, BucketType.user)
     @has_permissions(administrator=True)
     async def voicemaster_unlockall(self, ctx: VitalContext) -> discord.Message:
-        
         channels = await self.bot.db.fetchmany(
             """
             SELECT * FROM voicemaster.channels WHERE guild_id = $1
             """,
             ctx.guild.id
         )
+        
         if not channels:
-            return
+            return await ctx.send("No voice master channels found.")
         
+        unlocked_count = 0
         for channel in channels:
-            id = channel["channel_id"]
-            if id:
-                x = ctx.guild.get_channel(id)
-                if not x:
-                    return
+            channel_id = channel["channel_id"]
+            if not channel_id:
+                continue
                 
-                overwrites = discord.PermissionOverwrite(
-                    ctx.guild.default_role,
-                    connect=True
-                )
-                await x.edit(
-                    overwrites=overwrites
-                )
+            voice_channel = ctx.guild.get_channel(channel_id)
+            if not voice_channel:
+                continue
+                
+            try:
+                overwrites = {
+                    ctx.guild.default_role: discord.PermissionOverwrite(connect=True)
+                }
+                
+                await voice_channel.edit(overwrites=overwrites)
+                unlocked_count += 1
+            except discord.Forbidden:
+                continue
+            except discord.HTTPException:
+                continue
         
-        await ctx.approve(
-            f"Unlocked all {len(channels)}"
-        )
+        return await ctx.approve(f"Unlocked {unlocked_count} channels")
 
     
     @voicemaster.command(name="invcrole")
