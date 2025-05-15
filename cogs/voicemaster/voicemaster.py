@@ -1347,6 +1347,42 @@ class VoiceMaster(Cog):
             f"Removed **connect permission** from {target.mention} to join"
         )
     
+    @voicemaster.command(
+        name="unlockall"
+    )
+    @cooldown(1, 30, BucketType.user)
+    @has_permissions(administrator=True)
+    async def voicemaster_unlockall(self, ctx: VitalContext) -> discord.Message:
+        
+        channels = await self.bot.db.fetchmany(
+            """
+            SELECT * FROM voicemaster.channels WHERE guild_id = $1
+            """,
+            ctx.guild.id
+        )
+        if not channels:
+            return
+        
+        for channel in channels:
+            id = channel["channel_id"]
+            if id:
+                x = ctx.guild.get_channel(id)
+                if not x:
+                    return
+                
+                overwrites = discord.PermissionOverwrite(
+                    ctx.guild.default_role,
+                    connect=True
+                )
+                await x.edit(
+                    overwrites=overwrites
+                )
+        
+        await ctx.approve(
+            f"Unlocked all {len(channels)}"
+        )
+
+    
     @voicemaster.command(name="invcrole")
     @cooldown(1, 30, BucketType.user)
     @has_permissions(administrator=True)
