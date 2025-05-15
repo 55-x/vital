@@ -165,7 +165,11 @@ class VoiceMaster(Cog):
                     time_str = str(timedelta(seconds=row["total_voice_time"]))
                     
                     if row_id == 1:
-                        nt = f"`👑`: "
+                        nt = f"`🥇`: "
+                    elif row_id == 2:
+                        nt = f"`🥈`: "
+                    elif row_id == 3:
+                        nt = f"`🥉`: "
                     else:
                         nt = f"`#{row_id}`: "
                     lines.append(f"{nt}**[{name}](https://discord.com/users/{row['user_id']})** — `{time_str}`")
@@ -193,8 +197,6 @@ class VoiceMaster(Cog):
                 description=description,
                 color=config.Color.default,
                 timestamp=utcnow()
-            ).set_footer(
-                text=f"Last Updated:"
             )
 
             if guild.icon:
