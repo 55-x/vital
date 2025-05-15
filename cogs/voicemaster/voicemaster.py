@@ -1372,26 +1372,24 @@ class VoiceMaster(Cog):
     @cooldown(1, 30, BucketType.user)
     @has_permissions(administrator=True)
     async def voicemaster_unlockall(self, ctx: VitalContext) -> discord.Message:
-        channels = await self.bot.db.fetch(
+        # First get the category_id from configuration
+        config = await self.bot.db.fetchrow(
             """
-            SELECT * FROM voicemaster.channels WHERE guild_id = $1
+            SELECT category_id FROM voicemaster.configuration WHERE guild_id = $1
             """,
             ctx.guild.id
         )
         
-        if not channels:
-            return await ctx.send("No voice master channels found.")
+        if not config:
+            return await ctx.send("No voice master configuration found.")
+            
+        category = ctx.guild.get_channel(config['category_id'])
+        if not category:
+            return await ctx.send("Could not find the voice master category.")
         
         unlocked_count = 0
-        for channel in channels:
-            channel_id = channel["channel_id"]
-            if not channel_id:
-                continue
-                
-            voice_channel = ctx.guild.get_channel(channel_id)
-            if not voice_channel:
-                continue
-                
+        # Get all voice channels in the category
+        for voice_channel in category.voice_channels:
             try:
                 overwrites = {
                     ctx.guild.default_role: discord.PermissionOverwrite(connect=True)
@@ -1404,7 +1402,7 @@ class VoiceMaster(Cog):
             except discord.HTTPException:
                 continue
         
-        return await ctx.approve(f"Unlocked {unlocked_count} channels")
+        return await ctx.approve(f"Unlocked {unlocked_count} channels in the voice master category")
 
     
     @voicemaster.command(name="invcrole")
