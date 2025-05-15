@@ -181,9 +181,9 @@ class VoiceMaster(Cog):
             else:
                 bucket = f"voicemaster:leaderboard"
             
-            if retry_after := ratelimiter(bucket=bucket, key=guild, rate=2, per=10):
+            if retry_after := ratelimiter(bucket=bucket, key=guild, rate=2, per=5):
                 try:
-                    await member.move_to(member.voice.channel)
+                    return
                 except HTTPException:
                     pass
                 return
@@ -797,10 +797,13 @@ class VoiceMaster(Cog):
             leaderboard_message = await leaderboard.send(
                 embed=discord.Embed(
                     title="Voice Leaderboard - Top 10",
-                    description="\n".join(lines)
+                    description="\n".join(lines),
+                    timestamp=utcnow()                    
                 ).set_author(
                     name=ctx.guild.name,
                     icon_url=ctx.guild.icon
+                ).set_footer(
+                    text="Last Updated:"
                 )
             )
         
