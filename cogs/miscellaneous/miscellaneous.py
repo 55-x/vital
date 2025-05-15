@@ -55,11 +55,11 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         Args:
             message (discord.Message): The message to process
         """
-        if message and message.channel.id == 1369865731939762309:
+        if message and message.channel.id == 1372110345325252638:
             try:
                 await message.add_reaction("❤️")
                 try:
-                    await message.add_reaction("<:b_milkhrt:1366962965500264508>")
+                    await message.add_reaction("<:b_milkhrt:1371101356357582998>")
                 except:
                     return
                 await message.add_reaction("☠️")
