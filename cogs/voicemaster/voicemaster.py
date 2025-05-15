@@ -165,13 +165,13 @@ class VoiceMaster(Cog):
                     time_str = str(timedelta(seconds=row["total_voice_time"]))
                     
                     if row_id == 1:
-                        nt = f"`🥇`: "
+                        nt = f"`🥇` "
                     elif row_id == 2:
-                        nt = f"`🥈`: "
+                        nt = f"`🥈` "
                     elif row_id == 3:
-                        nt = f"`🥉`: "
+                        nt = f"`🥉` "
                     else:
-                        nt = f"`#{row_id}`: "
+                        nt = f"`#{row_id}` "
                     lines.append(f"{nt}**[{name}](https://discord.com/users/{row['user_id']})** — `{time_str}`")
                 
                 description = "\n".join(lines)
