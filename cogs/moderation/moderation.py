@@ -94,12 +94,24 @@ class Moderation(Cog, name="Moderation"):
             roles_to_add = []
             for role_id in roles:
                 role = member.guild.get_role(role_id)
+                if not role:
+                    return
                 if role in member.roles:
                     return
                 if role:
                     roles_to_add.append(role)
             
             if roles_to_add:
+                if retry_after := ratelimiter(bucket="meow:bucket", key=role.guild, rate=2, per=5):
+                    try:
+                        return
+                    except discord.HTTPException:
+                        pass
+                    return
+
+                if retry_after:
+                    print(f"Ratelimited leaderboard update for guild {role.guild.id}. Retrying in {retry_after:.2f} seconds.")
+                    return
                 await member.add_roles(*roles_to_add, reason="Autorole")
                 
         except Exception as e:
