@@ -373,11 +373,11 @@ class VoiceMaster(Cog):
 
             vc_role = await member.guild.fetch_role(int(get_in_vc_role))
             if not vc_role:
-                return
+                pass
             
             if retry_after := ratelimiter(bucket="meow:bucket", key=member.guild, rate=2, per=5):
                 try:
-                    pass
+                    return
                 except discord.HTTPException:
                     pass
                 return
@@ -385,13 +385,14 @@ class VoiceMaster(Cog):
             if retry_after:
                 print(f"Ratelimited leaderboard update for guild {member.guild.id}. Retrying in {retry_after:.2f} seconds.")
                 return
+            else:
 
-            if after.channel and not before.channel:
-                if vc_role not in member.roles:
-                    await member.add_roles(
-                        vc_role, 
-                        reason="Vital Voicemaster: Added in vc role."
-                    )
+                if after.channel and not before.channel:
+                    if vc_role not in member.roles:
+                        await member.add_roles(
+                            vc_role, 
+                            reason="Vital Voicemaster: Added in vc role."
+                        )
 
         except Exception as e:
             print(f"Error in automatic_role: {e}")
