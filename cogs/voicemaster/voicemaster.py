@@ -377,7 +377,7 @@ class VoiceMaster(Cog):
             
             if retry_after := ratelimiter(bucket="meow:bucket", key=member.guild, rate=2, per=5):
                 try:
-                    await member.add_roles(None)
+                    pass
                 except discord.HTTPException:
                     pass
                 return
