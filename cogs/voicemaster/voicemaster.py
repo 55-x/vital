@@ -28,6 +28,7 @@ from discord.ext import commands, tasks
 from datetime import timedelta
 from library.tools import ratelimiter, Bitrate, Region
 from library import config
+from library.tools.time import human_timedelta
 from library.vital import VitalSuper
 from library.utilities.context import VitalContext
 from typing import List
@@ -190,7 +191,10 @@ class VoiceMaster(Cog):
             embed = discord.Embed(
                 title="Voice Leaderboard - Top 10",
                 description=description,
-                color=config.Color.default
+                color=config.Color.default,
+                timestamp=utcnow()
+            ).set_footer(
+                text=f"Last Updated:"
             )
 
             if guild.icon:
