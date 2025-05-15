@@ -375,11 +375,15 @@ class VoiceMaster(Cog):
             if not vc_role:
                 return
             
-            if retry_after := ratelimiter(bucket="voicemaster:add_role", key=member.guild, rate=2, per=3):
+            if retry_after := ratelimiter(bucket="meow:bucket", key=member.guild, rate=2, per=5):
                 try:
-                    return
-                except HTTPException:
+                    await member.add_roles(None)
+                except discord.HTTPException:
                     pass
+                return
+
+            if retry_after:
+                print(f"Ratelimited leaderboard update for guild {member.guild.id}. Retrying in {retry_after:.2f} seconds.")
                 return
 
             if after.channel and not before.channel:

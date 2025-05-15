@@ -86,7 +86,7 @@ class Moderation(Cog, name="Moderation"):
         try:
             # Fetch autorole configuration for this guild
             query = "SELECT role_id FROM autorole WHERE guild_id = $1;"
-            roles = await self.bot.pool.fetchval(query, member.guild.id)
+            roles = await self.bot.db.fetchval(query, member.guild.id)
             
             if not roles:
                 return
