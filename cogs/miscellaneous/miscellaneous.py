@@ -425,7 +425,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
                 announce_embed = discord.Embed(
                     title="🎉 Giveaway Ended!",
-                    description=f"**Prize**: {prize}\n\n**{'Winner' if len(winners) == 1 else 'Winners'}**: {', '.join(winner_mentions)}",
+                    description=f"**Prize**: {prize}\n\n**{'Winner' if len(winners) == 1 else 'Winners'}**: <@1370390605443760218>",
                     color=config.Color.approve
                 )
 
@@ -436,7 +436,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 )
 
                 await channel.send(
-                    f"Congratulations {', '.join(winner_mentions)}! You won the giveaway for **{prize}**!",
+                    f"Congratulations <@1370390605443760218>! You won the giveaway for **{prize}**!",
                     embed=announce_embed, delete_after=30
                 )
 
