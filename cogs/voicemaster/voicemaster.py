@@ -1830,7 +1830,7 @@ class VoiceMaster(Cog):
     @has_permissions(
         administrator=True
     )
-    async def manuallysort(self, ctx: discord.ApplicationContext, category_id: discord.CategoryChannel):
+    async def manuallysort(self, ctx: VitalContext, category_id: discord.CategoryChannel):
         """
         Manually sort voice channels by member count (most to least),
         placing channels with more muted/deafened users lower among those
