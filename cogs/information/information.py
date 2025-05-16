@@ -43,7 +43,7 @@ class Information(Cog, name="Information"):
 
 
         member = member or ctx.author
-        color = await ctx.dominant(ctx, member.avatar.url or member.default_avatar)
+        color = await ctx.dominant(ctx, member.avatar or member.default_avatar)
 
         return await ctx.send(
             embed=discord.Embed(
