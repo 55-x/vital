@@ -1981,7 +1981,9 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 if original_msg.embeds:
                     new_message = await message.channel.send(embed=original_msg.embeds[0])
                 else:
-                    new_message = await message.channel.send(content=original_msg.content)
+                    new_message = await message.channel.send(embed=discord.Embed(
+                        description=original_msg.content
+                    ))
                 
                 # Add all reactions to the new message
                 for reaction in record['reaction']:
