@@ -1830,7 +1830,7 @@ class VoiceMaster(Cog):
     @has_permissions(
         administrator=True
     )
-    async def manuallysort(self, ctx: VitalContext, category_id: discord.CategoryChannel):
+    async def manuallysort(self, ctx: discord.ApplicationContext, category_id: discord.CategoryChannel):
         """
         Manually sort voice channels by member count (most to least),
         placing channels with more muted/deafened users lower among those
@@ -1855,9 +1855,12 @@ class VoiceMaster(Cog):
             await ctx.send(f"No voice channels found in category `{category_id.name}`.")
             return
 
-        def sort_key(channel):
+        def sort_key(channel: discord.VoiceChannel):
             total_members = len(channel.members)
-            muted_or_deafened_count = sum(1 for member in channel.members if member.self_mute or member.self_deaf)
+            muted_or_deafened_count = sum(
+                1 for member in channel.members
+                if member.voice and (member.voice.self_mute or member.voice.self_deaf or member.voice.mute or member.voice.deaf)
+            )
             return (-total_members, muted_or_deafened_count)
 
         sorted_voice_channels = sorted(voice_channels, key=sort_key)
@@ -1879,11 +1882,16 @@ class VoiceMaster(Cog):
                 success_count += 1
             except discord.Forbidden:
                 failed_channels.append(f"{channel.name} (Missing Permissions)")
+            except discord.HTTPException as e:
+                if e.code == 429:
+                    failed_channels.append(f"{channel.name} (Discord API Rate Limit)")
+                    print(f"Discord API Rate Limit hit for channel {channel.name} during edit. HTTP Code 429.")
+                else:
+                    failed_channels.append(f"{channel.name} ({e})")
 
             await asyncio.sleep(0.2)
 
-
         if not failed_channels:
-            await sent_message.edit(content=f"Successfully sorted {success_count} voice channels in `{category_id.name}` by member count (most to least), prioritizing users not muted/deafened.")
+            await sent_message.edit(content=f"✅ Successfully sorted `{success_count}` voice channels in `{category_id.name}` by member count (most to least), prioritizing those NOT muted or deafened.")
         else:
-            await sent_message.edit(content=f"Sorted {success_count} voice channels in `{category_id.name}`. Failed to sort: {', '.join(failed_channels)}")
+            await sent_message.edit(content=f"⚠️ Sorted `{success_count}` voice channels in `{category_id.name}`.\nFailed to sort: {', '.join(failed_channels)}")
