@@ -24,6 +24,12 @@ CREATE TABLE IF NOT EXISTS afk (
     date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS membercount (
+    guild_id BIGINT UNIQUE NOT NULL,
+    members BIGINT DEFAULT 0,
+    messages BIGINT DEFAULT 0
+);
+
 --- Antinuke ---
 CREATE TABLE IF NOT EXISTS antinuke (
     guild_id BIGINT UNIQUE NOT NULL,

@@ -23,34 +23,197 @@ class Information(Cog, name="Information"):
     def __init__(self: "Information", bot: VitalSuper) -> None:
         self.bot: VitalSuper = bot
 
+    @Cog.listener("on_member_join")
+    async def membercount_members(self, member: discord.Member):
+        """
+        Member count counter per day.
+        """
+        if not member.bot:
+            check = await self.bot.db.fetchrow(
+                """
+                SELECT * FROM membercount WHERE guild_id = $1
+                """, member.guild.id
+            )
+            if check:
+                await self.bot.db.execute(
+                    """
+                    UPDATE membercount 
+                    SET members = members + 1
+                    WHERE guild_id = $1
+                    """, member.guild.id
+                )
+            else:
+                await self.bot.db.execute(
+                    """
+                    INSERT INTO membercount (guild_id, members)
+                    VALUES ($1, 1)
+                    """, member.guild.id
+                )
+
+    @Cog.listener("on_message")
+    async def membercount_message(self, message: discord.Message):
+        """
+        Message count counter per day.
+        """
+        if not message.author.bot:
+            check = await self.bot.db.fetchrow(
+                """
+                SELECT * FROM membercount WHERE guild_id = $1
+                """, message.guild.id
+            )
+            if check:
+                await self.bot.db.execute(
+                    """
+                    UPDATE membercount 
+                    SET messages = messages + 1
+                    WHERE guild_id = $1
+                    """, message.guild.id
+                )
+            else:
+                await self.bot.db.execute(
+                    """
+                    INSERT INTO membercount (guild_id, messages)
+                    VALUES ($1, 1)
+                    """, message.guild.id
+                )
+
+    @Cog.listener("on_member_remove")
+    async def membercount_leave(self, member: discord.Member):
+        """
+        Decrement member count when a member leaves.
+        """
+        if not member.bot:
+            await self.bot.db.execute(
+                """
+                UPDATE membercount 
+                SET members = members - 1
+                WHERE guild_id = $1
+                """, member.guild.id
+            )
+
     @command(
         name="avatar",
         usage="(member)",
         example="@ozu",
-        aliases=["av", "avi", "pfp"],
-        information={"note": "User ID available"},
+        aliases=[
+            "av",
+            "avi",
+            "pfp"
+        ]
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def avatar(
-        self,
-        ctx: VitalContext,
-        *,
-        member: Member | User | discord.Member | discord.User = None
-    ) -> discord.Message:
+    async def avatar(self, ctx: VitalContext, *, user: discord.Member | discord.User = None) -> discord.Message:
         """
         View the avatar of a member or yourself.
         """
 
+        if not user:
+            user = ctx.author
 
+        embed=discord.Embed(
+            title=f"{user.name}'s avatar",
+            url=f"{user.avatar.url}"
+        ).set_image(
+            url=user.avatar or user.default_avatar
+        )
+
+        
+        if user != ctx.author:
+            embed.set_author(
+                name=ctx.author,
+                icon_url=ctx.author.display_avatar
+            )
+            
+        return await ctx.send(
+            embed=embed
+        )
+    
+    @command(
+        name="serveravatar",
+        usage="(member)",
+        example="@ozu",
+        aliases=[
+            "sav",
+            "savi",
+            "spfp",
+            "serverav",
+            "gav",
+            "guildav"
+        ],
+    )
+    @cooldown(1, 2.5, BucketType.user)
+    async def serveravatar(
+        self,
+        ctx: VitalContext,
+        *,
+        member: discord.Member = None
+        ) -> discord.Message:
+        """
+        Get the server avatar of a member or yourself.
+        """
         member = member or ctx.author
-        color = await ctx.dominant(ctx, member.avatar or member.default_avatar)
+
+        if not member.guild_avatar:
+            return await ctx.warn(
+                f"{'You' if member == ctx.author else f'{member}'} don't have a **server avatar** set!"
+            )
+
+        embed=discord.Embed(
+            url=member.guild_avatar,
+            title=f"{member.name}'s server avatar",
+        ).set_image(url=member.guild_avatar)
+
+        
+        if member != ctx.author:
+            embed.set_author(
+                name=ctx.author,
+                icon_url=ctx.author.display_avatar
+            )
 
         return await ctx.send(
-            embed=discord.Embed(
-                color=color,
-                url=member.avatar or member.default_avatar,
-                title=f"{member.name}'s avatar",
-            ).set_image(url=member.avatar or member.default_avatar)
+            embed=embed
+        )
+
+    @command(
+        name="banner",
+        usage="(member)",
+        example="@ozu",
+        information={"note": "User ID available"},
+    )
+    @cooldown(1, 2.5, BucketType.user)
+    async def banner(
+        self,
+        ctx: VitalContext,
+        *,
+        user: discord.Member | discord.User = None
+    ) -> discord.Message:
+        """
+        View the banner of a member or yourself.
+        """
+        user = user or ctx.author
+        user = await self.bot.fetch_user(user.id)
+
+        if not user:
+            return await ctx.warn(f"Unable to find the user: `{user}`")
+
+        if not user.banner:
+            return await ctx.warn(
+                f"{'You' if user == ctx.author else f'{user.name}'} don't have a **banner** set!"
+            )
+        
+        embed=discord.Embed(
+            title=f"{user.name}'s banner",
+            url=user.banner.url,
+        ).set_image(url=user.banner.url)
+        
+        if user != ctx.author:
+            embed.set_author(
+                name=ctx.author,
+                icon_url=ctx.author.display_avatar
+            )
+
+        return await ctx.send(
+            embed=embed
         )
 
     @command(
@@ -84,42 +247,6 @@ class Information(Cog, name="Information"):
                 url=member.guild_avatar,
                 title=f"{member.name}'s server avatar",
             ).set_image(url=member.guild_avatar)
-        )
-
-    @command(
-        name="banner",
-        usage="(member)",
-        example="@ozu",
-        information={"note": "User ID available"},
-    )
-    @cooldown(1, 2.5, BucketType.user)
-    async def banner(
-        self,
-        ctx: VitalContext,
-        *,
-        user: discord.Member | discord.User | Member | User = None
-    ) -> discord.Message:
-        """
-        View the banner of a member or yourself.
-        """
-        user = user or ctx.author
-        user = await self.bot.fetch_user(user.id)
-
-        if not user:
-            return await ctx.warn(f"Unable to find the user: `{user}`")
-
-        if not user.banner:
-            return await ctx.warn(
-                f"{'You' if user == ctx.author else f'{user.name}'} don't have a **banner** set!"
-            )
-
-        color = await ctx.dominant(ctx, user.banner.url)
-        return await ctx.send(
-            embed=discord.Embed(
-                color=color,
-                title=f"{user.name}'s banner",
-                url=user.banner.url,
-            ).set_image(url=user.banner.url)
         )
     
     @command(
@@ -169,17 +296,30 @@ class Information(Cog, name="Information"):
         """
         View the member count of the server.
         """
+        stats = await self.bot.db.fetchrow(
+            """
+            SELECT members, messages FROM membercount WHERE guild_id = $1
+            """, 
+            ctx.guild.id
+        )
+        
+        members_joined = stats['members'] if stats else 0
+        messages_sent = stats['messages'] if stats else 0
+        
         bots = sum(1 for member in ctx.guild.members if member.bot)
         humans = sum(1 for member in ctx.guild.members if not member.bot)
 
-        embed = discord.Embed(color=config.Color.default).add_field(
+        embed = discord.Embed(colour=config.Colour.default).add_field(
             name="Users", value=f"{len(ctx.guild.members):,}", inline=True
         ).add_field(
             name="Humans", value=f"{humans:,}", inline=True
         ).add_field(
             name="Bots", value=f"{bots:,}", inline=True
         ).set_author(
-            name=f"{ctx.guild.name}'s statistics", icon_url=ctx.guild.icon
+            name=f"{ctx.guild.name}'s statistics", 
+            icon_url=ctx.guild.icon.url if ctx.guild.icon else None
+        ).set_footer(
+            text=f"+{messages_sent:,} messages, +{members_joined:,} members"
         )
 
         await ctx.send(embed=embed)
