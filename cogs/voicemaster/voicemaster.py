@@ -1822,3 +1822,64 @@ class VoiceMaster(Cog):
             await ctx.approve(
                 f"I have reset the voice chat leaderboard."
             )
+
+
+    @command(
+        name="manuallysort"
+    )
+    @cooldown(1, 30, BucketType.user)
+    @has_permissions(
+        administrator=True
+    )
+    async def manuallysort(self, ctx: VitalContext, category_id: discord.CategoryChannel):
+        """
+        Manually sort voice channels ranging from member count (most to least).
+        Applies a custom guild-wide rate limit.
+        """
+
+        if not ctx.guild:
+            await ctx.send("This command can only be used in a server.")
+            return
+
+        guild = ctx.guild
+
+        rate_limit_key = guild.id
+
+        await ctx.defer()
+
+        voice_channels = [
+            channel for channel in category_id.channels
+            if isinstance(channel, discord.VoiceChannel)
+        ]
+
+        if not voice_channels:
+            await ctx.send(f"No voice channels found in category `{category_id.name}`.")
+            return
+
+        sorted_voice_channels = sorted(voice_channels, key=lambda ch: len(ch.members), reverse=True)
+
+        sent_message = await ctx.send(f"Sorting {len(voice_channels)} voice channels in `{category_id.name}`...")
+
+        success_count = 0
+        failed_channels = []
+
+        for index, channel in enumerate(sorted_voice_channels):
+
+            retry_after = ratelimiter(bucket="manual_sort_voice_command", key=rate_limit_key, rate=2, per=5)
+
+            if retry_after:
+                await ctx.send(f"This command is currently on cooldown for this server. Please try again in {retry_after:.1f} seconds.")
+                print(f"Ratelimited manuallysort for guild {guild.id}. Retrying in {retry_after:.2f} seconds.")
+                return
+            try:
+                await channel.edit(position=index)
+                success_count += 1
+            except discord.Forbidden:
+                failed_channels.append(f"{channel.name} (Missing Permissions)")
+            except discord.HTTPException as e:
+                failed_channels.append(f"{channel.name} ({e})")
+
+        if not failed_channels:
+            await sent_message.edit(content=f"Successfully sorted {success_count} voice channels in `{category_id.name}` by member count (most to least).")
+        else:
+            await sent_message.edit(content=f"Sorted {success_count} voice channels in `{category_id.name}`. Failed to sort: {', '.join(failed_channels)}")
