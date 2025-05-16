@@ -459,6 +459,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                             inline=False
                         )
 
+                        user = channel.guild.get_member(1370390605443760218)
                         await user.send(embed=dm_embed)
                     except (discord.Forbidden, discord.HTTPException):
                         pass
