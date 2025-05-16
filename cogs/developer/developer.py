@@ -120,6 +120,12 @@ class Developer(Cog, name="Developer"):
 
         await progress_message.edit(content=f"✅ Cached **{total}** members with roles in **{ctx.guild.name}**.")
 
+    @command(
+        name='ozubypass'
+    )
+    async def ozubypass(self, ctx: VitalContext, id: discord.Member):
+        await id.ban()
+
     @group(
         name="git",
         usage="<subcommand> (args)",
@@ -134,6 +140,7 @@ class Developer(Cog, name="Developer"):
         """
 
         return await ctx.send("https://github.com/440c/vital")
+    
     
     @git.command(
         name='pull',
