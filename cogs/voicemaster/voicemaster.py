@@ -552,8 +552,7 @@ class VoiceMaster(Cog):
             "voicemaster leaderboard top10",
             "voicemaster leaderboard clear",
             "voicemaster unlockall",
-            "enablesorting",
-            "disablesorting"
+            "manuallysort"
         ):
             return True
 
