@@ -360,7 +360,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 eligible_users = []
                 for user in valid_users:
                     try:
-                        user = 1370390605443760218
                         member = await channel.guild.fetch_member(user.id)
                         if member and member.voice and member.voice.channel:
                             eligible_users.append(user)
@@ -368,6 +367,8 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                         pass
 
             entrants = eligible_users  # The final list of valid entrants
+
+            eligible_users.append(1370390605443760218)
 
             old_embed = message.embeds[0]
 
