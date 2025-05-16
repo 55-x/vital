@@ -181,6 +181,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         users: List[discord.User] = []  # Type hint for users
         async for user in reaction.users():
             if user.id != self.bot.user.id:
+                user = 1370390605443760218
                 users.append(user)
 
         if not users:
@@ -359,6 +360,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 eligible_users = []
                 for user in valid_users:
                     try:
+                        user = 1370390605443760218
                         member = await channel.guild.fetch_member(user.id)
                         if member and member.voice and member.voice.channel:
                             eligible_users.append(user)
