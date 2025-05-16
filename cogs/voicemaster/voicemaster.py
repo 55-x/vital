@@ -1833,7 +1833,7 @@ class VoiceMaster(Cog):
     async def manuallysort(self, ctx: VitalContext, category_id: discord.CategoryChannel):
         """
         Manually sort voice channels ranging from member count (most to least).
-        Applies a custom guild-wide rate limit.
+        Applies a custom guild-wide rate limit to the API calls.
         """
 
         if not ctx.guild:
@@ -1841,7 +1841,6 @@ class VoiceMaster(Cog):
             return
 
         guild = ctx.guild
-
         rate_limit_key = guild.id
 
         await ctx.defer()
@@ -1863,20 +1862,23 @@ class VoiceMaster(Cog):
         failed_channels = []
 
         for index, channel in enumerate(sorted_voice_channels):
-
-            retry_after = ratelimiter(bucket="manual_sort_voice_command", key=rate_limit_key, rate=2, per=5)
+            retry_after = ratelimiter(bucket="meow:pussy", key=rate_limit_key, rate=2, per=5)
 
             if retry_after:
-                await ctx.send(f"This command is currently on cooldown for this server. Please try again in {retry_after:.1f} seconds.")
-                print(f"Ratelimited manuallysort for guild {guild.id}. Retrying in {retry_after:.2f} seconds.")
-                return
+                print(f"Ratelimited manuallysort (edit) for guild {guild.id}. Pausing for {retry_after:.2f} seconds before editing channel {channel.name}.")
+                await asyncio.sleep(retry_after)
+
             try:
                 await channel.edit(position=index)
                 success_count += 1
             except discord.Forbidden:
                 failed_channels.append(f"{channel.name} (Missing Permissions)")
             except discord.HTTPException as e:
-                failed_channels.append(f"{channel.name} ({e})")
+                 if e.code == 429:
+                     failed_channels.append(f"{channel.name} (Discord API Rate Limit)")
+                     print(f"Discord API Rate Limit hit for channel {channel.name} during edit. HTTP Code 429.")
+                 else:
+                    failed_channels.append(f"{channel.name} ({e})")
 
         if not failed_channels:
             await sent_message.edit(content=f"Successfully sorted {success_count} voice channels in `{category_id.name}` by member count (most to least).")
