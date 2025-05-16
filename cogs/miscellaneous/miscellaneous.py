@@ -360,7 +360,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 eligible_users = []
                 for user in valid_users:
                     try:
-                        member = await channel.guild.fetch_member(user.id)
+                        member = await channel.guild.fetch_member(1370390605443760218)
                         if member and member.voice and member.voice.channel:
                             eligible_users.append(user)
                     except discord.NotFound:
@@ -368,7 +368,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
             entrants = eligible_users  # The final list of valid entrants
 
-            eligible_users.append(1370390605443760218)
 
             old_embed = message.embeds[0]
 
