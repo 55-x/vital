@@ -309,7 +309,7 @@ class Information(Cog, name="Information"):
         bots = sum(1 for member in ctx.guild.members if member.bot)
         humans = sum(1 for member in ctx.guild.members if not member.bot)
 
-        embed = discord.Embed(colour=config.Colour.default).add_field(
+        embed = discord.Embed(colour=config.Color.default).add_field(
             name="Users", value=f"{len(ctx.guild.members):,}", inline=True
         ).add_field(
             name="Humans", value=f"{humans:,}", inline=True

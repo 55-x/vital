@@ -1,58 +1,18 @@
-        VALID_NAMES: ClassVar[Set[str]]
-        PURE_FLAGS: ClassVar[Set[str]]
-        # I wish I didn't have to do this
-        create_instant_invite: Optional[bool]
-        kick_members: Optional[bool]
-        ban_members: Optional[bool]
-        administrator: Optional[bool]
-        manage_channels: Optional[bool]
-        manage_guild: Optional[bool]
-        add_reactions: Optional[bool]
-        view_audit_log: Optional[bool]
-        priority_speaker: Optional[bool]
-        stream: Optional[bool]
-        read_messages: Optional[bool]
-        view_channel: Optional[bool]
-        send_messages: Optional[bool]
-        send_tts_messages: Optional[bool]
-        manage_messages: Optional[bool]
-        embed_links: Optional[bool]
-        attach_files: Optional[bool]
-        read_message_history: Optional[bool]
-        mention_everyone: Optional[bool]
-        external_emojis: Optional[bool]
-        use_external_emojis: Optional[bool]
-        view_guild_insights: Optional[bool]
-        connect: Optional[bool]
-        speak: Optional[bool]
-        mute_members: Optional[bool]
-        deafen_members: Optional[bool]
-        move_members: Optional[bool]
-        use_voice_activation: Optional[bool]
-        change_nickname: Optional[bool]
-        manage_nicknames: Optional[bool]
-        manage_roles: Optional[bool]
-        manage_permissions: Optional[bool]
-        manage_webhooks: Optional[bool]
-        manage_expressions: Optional[bool]
-        manage_emojis: Optional[bool]
-        manage_emojis_and_stickers: Optional[bool]
-        use_application_commands: Optional[bool]
-        request_to_speak: Optional[bool]
-        manage_events: Optional[bool]
-        manage_threads: Optional[bool]
-        create_public_threads: Optional[bool]
-        create_private_threads: Optional[bool]
-        send_messages_in_threads: Optional[bool]
-        external_stickers: Optional[bool]
-        use_external_stickers: Optional[bool]
-        use_embedded_activities: Optional[bool]
-        moderate_members: Optional[bool]
-        use_soundboard: Optional[bool]
-        use_external_sounds: Optional[bool]
-        send_voice_messages: Optional[bool]
-        create_expressions: Optional[bool]
-        create_events: Optional[bool]
-        send_polls: Optional[bool]
-        create_polls: Optional[bool]
-        use_external_apps: Optional[bool]
+administrator:Allows the user to perform all administrative actions.
+ban_members:Allows the user to ban members.
+kick_members:Allows the user to kick members.
+manage_guild:Allows the user to manage the guild.
+manage_channels:Allows the user to manage channels.
+manage_roles:Allows the user to manage roles.
+manage_messages:Allows the user to manage messages in text channels.
+view_audit_log:Allows the user to view the audit log.
+manage_webhooks:Allows the user to manage webhooks.
+manage_expressions:Allows the user to manage emojis.
+mute_members:Allows the user to mute members in voice channels.
+deafen_members:Allows the user to deafen members in voice channels.
+move_members:Allows the user to move members in voice channels.
+manage_nicknames:Allows the user to manage nicknames.
+mention_everyone:Allows the user to mention everyone in messages.
+view_guild_insights:Allows the user to view guild insights.
+external_emojis:Allows the user to use external emojis.
+change_nickname:Allows the user to change their nickname.
