@@ -93,7 +93,10 @@ class Moderation(Cog, name="Moderation"):
                 
             roles_to_add = []
             for role_id in roles:
-                role = member.guild.get_role(role_id)
+                try:
+                    role = member.guild.get_role(role_id)
+                except:
+                    return
                 if not role:
                     return
                 if role in member.roles:
