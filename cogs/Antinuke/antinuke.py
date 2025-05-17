@@ -161,7 +161,9 @@ class Antinuke(Cog, name="Antinuke"):
         """
         Antinuke to protect your server
         """
-        return await ctx.send_help()
+        return await ctx.warn(
+            "Vital Antinuke is currently globally disabled."
+        )
 
     def _parse_flags(self, flags: str) -> dict:
         if not flags:
@@ -1042,7 +1044,7 @@ class Antinuke(Cog, name="Antinuke"):
             bucket=f"antinuke:channel:{action}:{guild.id}",
             key=user.id,
             rate=config.channel.threshold,
-            per=30
+            per=10
         ):
             return
 
