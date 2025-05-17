@@ -371,9 +371,10 @@ class VoiceMaster(Cog):
             if not get_in_vc_role:
                 return
 
-            vc_role = await member.guild.fetch_role(int(get_in_vc_role))
-            if not vc_role:
-                pass
+            try:
+                vc_role = await member.guild.fetch_role(int(get_in_vc_role))
+            except:
+                return
             
             if retry_after := ratelimiter(bucket="meow:bucket", key=member.guild, rate=2, per=5):
                 try:
