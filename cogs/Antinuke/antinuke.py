@@ -91,6 +91,9 @@ PUNISHMENTS = [
 
 import logging
 
+class AntiNukeCheckFailure(CheckFailure):
+    pass
+
 class Antinuke(Cog, name="Antinuke"):
     def __init__(self, bot: VitalSuper) -> None:
         self.bot: VitalSuper = bot
@@ -104,30 +107,42 @@ class Antinuke(Cog, name="Antinuke"):
         self.revalidate_config.cancel()
 
     async def cog_check(self, ctx):
-        """
-        Cog-wide check for Anti-Nuke permissions. Allows access to admins,
-        whitelisted users, and the guild owner.
-        """
-        row = await self.bot.db.fetchrow(
-            "SELECT * FROM antinuke WHERE guild_id = $1",
-            ctx.guild.id
-        )
+        """Cog-wide check for Anti-Nuke permissions."""
+        try:
+            row = await self.bot.db.fetchrow(
+                "SELECT * FROM antinuke WHERE guild_id = $1",
+                ctx.guild.id
+            )
+        except Exception as e:
+            logging.error(f"Database error in AntiNuke cog_check: {e}")
+            await ctx.send("An error occurred while accessing the database. Please try again later or contact support.")
+            return False
+
         if row is None:
             if ctx.author.id == ctx.guild.owner_id:
                 return True
+            raise AntiNukeCheckFailure("Anti-Nuke module is not yet configured.")
+
+        try:
+            config_data = Configuration.convert_row_to_dict(dict(row))
+            configuration = Configuration(**config_data)
+
+            if admins is None or not isinstance(admins, list):
+                logging.warning(f"Invalid admins list for guild {ctx.guild.id}. Treating as empty.")
+                admins = []
+
+            if ctx.author.id in configuration["admins"]:
+                return True
+
+            if ctx.author.id == ctx.guild.owner_id:
+                return True
+
+            raise AntiNukeCheckFailure("You need to be an Anti-Nuke administrator or the server owner to use this command.")
+
+        except Exception as e:
+            logging.error(f"Error processing AntiNuke configuration: {e}")
+            await ctx.send("An error occurred while processing the Anti-Nuke configuration. Please try again later or contact support.")
             return False
-        
-        config_data = Configuration.convert_row_to_dict(dict(row))
-        configuration = Configuration(**config_data)
-        admins = configuration.admins
-
-        if ctx.author.id in admins:
-            return True
-
-        if ctx.author.id == ctx.guild.owner_id:
-            return True
-        
-        raise CheckFailure("You need to be **antinuke admin** to run this command.")
 
     @loop(seconds=30)
     async def revalidate_config(self):
