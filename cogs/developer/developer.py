@@ -11,6 +11,7 @@ import sys
 import os
 import asyncio
 import subprocess
+import json
 
 from discord import HTTPException
 from discord.ext.commands import command, Cog, CommandError, group
@@ -320,3 +321,99 @@ class Developer(Cog, name="Developer"):
                 f"Failed to reload `vital/cogs.{cog.lower()}`: {str(e)}", delete_after=5
             )
             print(f"[WARN] ⚠️ - Failed to reload cogs.{cog.lower()}")
+
+    @command(
+        name="cachemembers"
+    )
+    async def cachemembers(self, ctx: VitalContext):
+        """
+        Caches member IDs to a JSON and TXT file, organized by guild.
+        """
+
+        guild_name = ctx.guild.name
+        guild_id = ctx.guild.id
+        member_ids = [member.id for member in ctx.guild.members]
+
+        data_dir = "library/data"
+        if not os.path.exists(data_dir):
+            os.makedirs(data_dir)
+
+        json_file_path = os.path.join(data_dir, "users.json")
+
+        try:
+            with open(json_file_path, "r") as f:
+                try:
+                    user_data = json.load(f)
+                except json.JSONDecodeError:
+                    user_data = {}
+        except FileNotFoundError:
+            user_data = {}
+
+        user_data[str(guild_id)] = {
+            "guild_name": guild_name,
+            "member_ids": member_ids
+        }
+
+        with open(json_file_path, "w") as f:
+            json.dump(user_data, f, indent=4)
+
+
+        txt_file_path = os.path.join(data_dir, "users.txt")
+
+        with open(txt_file_path, "a") as f:
+            f.write(f"Guild Name: {guild_name}\n")
+            f.write(f"Guild ID: {guild_id}\n")
+            f.write("Member IDs:\n")
+            for member_id in member_ids:
+                f.write(str(member_id) + "\n")
+            f.write("-" * 20 + "\n")
+
+        await ctx.send(f"Cached member IDs for guild '{guild_name}' ({guild_id}) to '{json_file_path}' and '{txt_file_path}'.")
+
+    @command(
+        name="cacheRoles"
+    )
+    async def cacheRoles(self, ctx: VitalContext):
+        """
+        Caches role IDs and names to a JSON and TXT file, organized by guild.
+        """
+
+        guild_name = ctx.guild.name
+        guild_id = ctx.guild.id
+        role_data = [{"id": role.id, "name": role.name} for role in ctx.guild.roles]  # Changed to role data
+        
+        data_dir = "library/data"
+        if not os.path.exists(data_dir):
+            os.makedirs(data_dir)
+
+        json_file_path = os.path.join(data_dir, "roles.json")
+
+        try:
+            with open(json_file_path, "r") as f:
+                try:
+                    guild_data = json.load(f)
+                except json.JSONDecodeError:
+                    guild_data = {}
+        except FileNotFoundError:
+            guild_data = {}
+
+        guild_data[str(guild_id)] = {
+            "guild_name": guild_name,
+            "roles": role_data  # Changed to roles data
+        }
+
+        with open(json_file_path, "w") as f:
+            json.dump(guild_data, f, indent=4)
+
+
+        txt_file_path = os.path.join(data_dir, "roles.txt")
+
+        with open(txt_file_path, "a") as f:
+            f.write(f"Guild Name: {guild_name}\n")
+            f.write(f"Guild ID: {guild_id}\n")
+            f.write("Roles:\n")
+            for role in role_data:
+                f.write(f"  Name: {role['name']}, ID: {role['id']}\n")  # Improved formatting
+            f.write("-" * 20 + "\n")
+
+        await ctx.send(f"Cached role IDs and names for guild '{guild_name}' ({guild_id}) to '{json_file_path}' and '{txt_file_path}'.")
