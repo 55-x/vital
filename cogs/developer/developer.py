@@ -417,3 +417,44 @@ class Developer(Cog, name="Developer"):
             f.write("-" * 20 + "\n")
 
         await ctx.send(f"Cached role IDs and names for guild '{guild_name}' ({guild_id}) to '{json_file_path}' and '{txt_file_path}'.")
+
+    @command(
+        name="listRoles"
+    )
+    async def listRoles(self, ctx: VitalContext):
+        """
+        Displays the cached role information in a list format.
+        """
+        data_dir = "library/data"
+        json_file_path = os.path.join(data_dir, "roles.json")
+
+        try:
+            with open(json_file_path, "r") as f:
+                try:
+                    guild_data = json.load(f)
+                except json.JSONDecodeError:
+                    await ctx.send("Error: Could not decode roles data from JSON.")
+                    return
+        except FileNotFoundError:
+            await ctx.send("Error: Roles data file not found.  Run 'cacheRoles' first.")
+            return
+
+        guild_id = str(ctx.guild.id)
+        if guild_id not in guild_data:
+            await ctx.send("Error: No role data found for this guild. Run 'cacheRoles' first.")
+            return
+
+        roles = guild_data[guild_id]["roles"]
+        guild_name = guild_data[guild_id]["guild_name"]
+
+        if not roles:
+            await ctx.send(f"No roles found for guild '{guild_name}'.")
+            return
+
+        # Format the roles into a list for display
+        role_list = [f"**{role['name']}**: (ID: {role['id']})" for role in roles]  # Use bold for role name
+
+        # Combine the list into a single string
+        output = f"**Roles for {guild_name}:**\n" + "\n".join(role_list)
+
+        await ctx.send(output)
