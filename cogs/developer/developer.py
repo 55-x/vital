@@ -419,9 +419,9 @@ class Developer(Cog, name="Developer"):
         await ctx.send(f"Cached role IDs and names for guild '{guild_name}' ({guild_id}) to '{json_file_path}' and '{txt_file_path}'.")
 
     @command(
-        name="listRoles"
+        name="listroles"
     )
-    async def listRoles(self, ctx: VitalContext):
+    async def listroles(self, ctx: VitalContext):
         """
         Displays the cached role information in a list format.
         """

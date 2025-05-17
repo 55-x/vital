@@ -47,7 +47,7 @@ class VitalSuper(AutoShardedBot):
         super().__init__(
             command_prefix=self.get_prefix,
             intents=Intents.all(),
-            case_insensitive=False,
+            case_insensitive=True,
             strip_after_prefix=True,
             max_messages=1000,
             allowed_mentions=AllowedMentions(
