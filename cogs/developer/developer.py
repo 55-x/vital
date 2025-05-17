@@ -71,7 +71,7 @@ class Developer(Cog, name="Developer"):
                         pass
                     return
                 
-                await member.add_roles(*roles_to_add, reason="Vital Restore: Gave the roles from old server to new!")
+                await member.add_roles(*roles_to_add, reason="Vital Restore")
 
         except Exception as e:
             # Error handling
