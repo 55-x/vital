@@ -1950,32 +1950,31 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         if message.author.bot:
             return
 
-        await self.message_queue.put(message)  # Add the message to the queue
+        await self.message_queue.put(message)
         if not self.processing:
-            async with self.processing_lock: # Acquire lock to prevent multiple processing tasks
+            async with self.processing_lock:
                 if not self.processing:
                     self.processing = True
-                    asyncio.create_task(self.process_messages())  # Start processing if not already running
+                    asyncio.create_task(self.process_messages())
 
     async def process_messages(self):
         """Process messages from the queue, limiting the rate of sending."""
         try:
             while not self.message_queue.empty():
                 message = await self.message_queue.get()
-                self.message_queue.task_done()  # Mark task as complete
+                self.message_queue.task_done()
 
-                await self.handle_sticky_reactions(message)  # Process the sticky reactions
+                await self.handle_sticky_reactions(message)
 
         finally:
-            self.processing = False  # Reset processing flag when the queue is empty
-            print("Sticky reaction processing queue is empty.  Stopping processor.")  # Informational message
+            self.processing = False
+            print("Sticky reaction processing queue is empty.  Stopping processor.")
             if not self.processing:
                 return
 
     async def handle_sticky_reactions(self, message: discord.Message):
         """Handle the sticky reaction logic for a given message."""
 
-        # Check if there are any sticky reactions in this channel
         sticky_messages = await self.bot.db.fetch(
             """
             SELECT message_id, reaction, roles 
@@ -1994,10 +1993,8 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
         for record in sticky_messages:
             try:
-                # Try to fetch the original message
                 original_msg = await message.channel.fetch_message(record['message_id'])
 
-                # Check if message has an embed and send accordingly
                 if original_msg.embeds:
                     new_message = await message.channel.send(embed=original_msg.embeds[0])
                 else:
@@ -2005,14 +2002,12 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                         description=original_msg.content
                     ))
 
-                # Add all reactions to the new message
                 for reaction in record['reaction']:
                     try:
                         await new_message.add_reaction(reaction)
                     except discord.HTTPException:
                         continue
 
-                # Update the database with the new message ID
                 await self.bot.db.execute(
                     """
                     UPDATE sticky_reaction 
@@ -2022,7 +2017,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                     new_message.id, record['message_id']
                 )
 
-                # Try to delete the old message
                 try:
                     await original_msg.delete()
                 except discord.HTTPException:
