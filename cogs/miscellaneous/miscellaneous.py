@@ -42,6 +42,9 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         self.check_giveaways.start()
         self.moving_members = {}
         self.cooldowns = {}
+        self.message_queue = asyncio.Queue()  # Queue of messages to process
+        self.processing = False
+        self.processing_lock = asyncio.Lock() # Ensure only one processing loop is running
         
     def cog_unload(self):
         self.check_giveaways.cancel()
@@ -1941,13 +1944,35 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             )
         )
         
-    @Cog.listener()
+    @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
-        """Make a sticky reaction work!"""
-        
+        """Queue incoming messages for processing."""
         if message.author.bot:
             return
-            
+
+        await self.message_queue.put(message)  # Add the message to the queue
+        if not self.processing:
+            async with self.processing_lock: # Acquire lock to prevent multiple processing tasks
+                if not self.processing:
+                    self.processing = True
+                    asyncio.create_task(self.process_messages())  # Start processing if not already running
+
+    async def process_messages(self):
+        """Process messages from the queue, limiting the rate of sending."""
+        try:
+            while not self.message_queue.empty():
+                message = await self.message_queue.get()
+                self.message_queue.task_done()  # Mark task as complete
+
+                await self.handle_sticky_reactions(message)  # Process the sticky reactions
+
+        finally:
+            self.processing = False  # Reset processing flag when the queue is empty
+            print("Sticky reaction processing queue is empty.  Stopping processor.")  # Informational message
+
+    async def handle_sticky_reactions(self, message: discord.Message):
+        """Handle the sticky reaction logic for a given message."""
+
         # Check if there are any sticky reactions in this channel
         sticky_messages = await self.bot.db.fetch(
             """
@@ -1957,7 +1982,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             """,
             message.guild.id, message.channel.id
         )
-        
+
         if not sticky_messages:
             return
 
@@ -1969,17 +1994,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             try:
                 # Try to fetch the original message
                 original_msg = await message.channel.fetch_message(record['message_id'])
-                
-                if retry_after := ratelimiter(bucket="meow:bucket", key=message.guild, rate=2, per=5):
-                    try:
-                        return
-                    except discord.HTTPException:
-                        pass
-                    return
 
-                if retry_after:
-                    print(f"Ratelimited leaderboard update for guild {message.guild.id}. Retrying in {retry_after:.2f} seconds.")
-                    return
                 # Check if message has an embed and send accordingly
                 if original_msg.embeds:
                     new_message = await message.channel.send(embed=original_msg.embeds[0])
@@ -1987,14 +2002,14 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                     new_message = await message.channel.send(embed=discord.Embed(
                         description=original_msg.content
                     ))
-                
+
                 # Add all reactions to the new message
                 for reaction in record['reaction']:
                     try:
                         await new_message.add_reaction(reaction)
                     except discord.HTTPException:
                         continue
-                
+
                 # Update the database with the new message ID
                 await self.bot.db.execute(
                     """
@@ -2004,13 +2019,13 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                     """,
                     new_message.id, record['message_id']
                 )
-                
+
                 # Try to delete the old message
                 try:
                     await original_msg.delete()
                 except discord.HTTPException:
                     pass
-                        
+
             except discord.NotFound:
                 continue
             except discord.HTTPException:
