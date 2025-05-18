@@ -174,7 +174,6 @@ class LastFM(Cog, name="LastFM"):
         Login and authenticate the bot to use your Last.fm account
         """
 
-        return await ctx.warn("Disabled Last.FM until Vital V2")
         await ctx.message.add_reaction("📩")
 
         network = pylast.LastFMNetwork(
@@ -249,8 +248,6 @@ class LastFM(Cog, name="LastFM"):
         Remove your Last.fm account with weed's internal system
         """
 
-        return await ctx.warn("Disabled Last.FM until Vital V2")
-
         check = await self.bot.db.fetchrow(
             """SELECT * FROM lastfm WHERE user_id = $1""",
             ctx.author.id
@@ -305,8 +302,6 @@ class LastFM(Cog, name="LastFM"):
         """
         View a user's or your currently playing track.
         """
-
-        return await ctx.warn("Disabled Last.FM until Vital V2")
 
         if not user:
             user = ctx.author
