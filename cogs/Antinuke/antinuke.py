@@ -127,11 +127,12 @@ class Antinuke(Cog, name="Antinuke"):
             config_data = Configuration.convert_row_to_dict(dict(row))
             configuration = Configuration(**config_data)
 
-            if admins is None or not isinstance(admins, list):
+            # Use configuration.admins directly.
+            if configuration.admins is None or not isinstance(configuration.admins, list):
                 logging.warning(f"Invalid admins list for guild {ctx.guild.id}. Treating as empty.")
-                admins = []
+                configuration.admins = []
 
-            if ctx.author.id in configuration["admins"]:
+            if ctx.author.id in configuration.admins:
                 return True
 
             if ctx.author.id == ctx.guild.owner_id:
