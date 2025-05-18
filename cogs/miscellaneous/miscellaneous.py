@@ -1970,7 +1970,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             self.processing = False
             print("Sticky reaction processing queue is empty.  Stopping processor.")
             if not self.processing:
-                return
+                pass
 
     async def handle_sticky_reactions(self, message: discord.Message):
         """Handle the sticky reaction logic for a given message."""
