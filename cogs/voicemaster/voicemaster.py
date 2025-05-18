@@ -36,7 +36,7 @@ from time import monotonic
 
 from .interface import Interface
 
-class VoiceMaster(Cog):
+class VoiceMaster(Cog, name="Voicemaster"):
     def __init__(self, bot: VitalSuper) -> None:
         self.bot: VitalSuper = bot
         self.queue = asyncio.Queue()
