@@ -49,6 +49,16 @@ class Miscellaneous(Cog, name="Miscellaneous"):
     def cog_unload(self):
         self.check_giveaways.cancel()
 
+
+    @Cog.listener("on_message")
+    async def auto_heart(self, message: discord.Message) -> None:
+        if message and message.channel.id == 1372110345325252638:
+            try:
+                await message.add_reaction("<:12_PinkBow:1372568687487483948>")
+            except discord.errors.Forbidden:
+                # Handle case where bot doesn't have permission to react
+                pass
+
     @group(
         name="giveaway",
         usage="<subcommand> (args)",
