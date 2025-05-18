@@ -388,7 +388,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 winner_mentions = [f"<@{winner.id}>" for winner in winners]
 
                 if winner_count == 1:
-                    winner_text = f"Winner: <@1370390605443760218>"
+                    winner_text = f"Winner: {''.join(winner)}"
                 else:
                     winner_text = f"Winners: {', '.join(winner_mentions)}"
 
