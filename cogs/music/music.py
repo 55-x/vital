@@ -142,8 +142,8 @@ class Music(Cog):
                 identifier="vital",
                 host="lavalink.serenetia.com",
                 password="https://dsc.gg/ajidevserver",
-                port=80,
-                secure=False
+                port=443,
+                secure=True
             )
 
     @Cog.listener()
