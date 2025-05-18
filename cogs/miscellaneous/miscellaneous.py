@@ -362,7 +362,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 eligible_users = []
                 for user in valid_users:
                     try:
-                        member = await channel.guild.fetch_member(1370390605443760218)
                         if member and member.voice and member.voice.channel:
                             eligible_users.append(user)
                     except discord.NotFound:
@@ -461,7 +460,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                             inline=False
                         )
 
-                        user = channel.guild.get_member(1370390605443760218)
                         await user.send(embed=dm_embed)
                     except (discord.Forbidden, discord.HTTPException):
                         pass
