@@ -1969,6 +1969,8 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         finally:
             self.processing = False  # Reset processing flag when the queue is empty
             print("Sticky reaction processing queue is empty.  Stopping processor.")  # Informational message
+            if not self.processing:
+                return
 
     async def handle_sticky_reactions(self, message: discord.Message):
         """Handle the sticky reaction logic for a given message."""
