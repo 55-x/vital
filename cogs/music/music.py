@@ -140,9 +140,9 @@ class Music(Cog):
             self.bot.node = await NodePool().create_node(
                 bot=self.bot,
                 identifier="vital",
-                host="lava-v4.ajieblogs.eu.org",
+                host="lavalinkv4-id.serenetia.com",
                 password="https://dsc.gg/ajidevserver",
-                port=80,
+                port=443,
                 secure=False
             )
 
