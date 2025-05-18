@@ -139,7 +139,8 @@ class Music(Cog):
         if not hasattr(self.bot, "node"):
             self.bot.node = await NodePool().create_node(
                 bot=self.bot,
-                host="lavalinkv4-id.serenetia.com",
+                identifier="vital",
+                host="lava-v4.ajieblogs.eu.org",
                 password="https://dsc.gg/ajidevserver",
                 port=443,
                 secure=True
