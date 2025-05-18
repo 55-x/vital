@@ -84,8 +84,10 @@ class VoiceMaster(Cog, name="Voicemaster"):
             if not category:
                 continue
 
+            guild = self.bot.get_guild(guild_id)
+
             # Check all voice channels in the category
-            for channel in category.voice_channels:
+            for channel in guild.voice_channels:
                 # Skip if channel has members
                 if channel.members:
                     continue
