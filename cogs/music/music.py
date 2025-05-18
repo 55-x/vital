@@ -71,9 +71,13 @@ class VitalPlayer(Player):
                     self.track = await self.queue.get()
             except TimeoutError:
                 if text_channel := self.guild.get_channel(self.invoke_id):
-                    await text_channel.warn(
-                        f"vital has left {self.channel.mention} due to **3 minutes** of inactivity.",
-                    )
+                    if self.channel.mention:
+
+                        await text_channel.warn(
+                            f"Vital has left {self.channel.mention} due to **3 minutes** of inactivity.",
+                        )
+                    else:
+                        return
 
                 return await self.destroy()
 
