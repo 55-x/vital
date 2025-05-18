@@ -113,6 +113,11 @@ class Antinuke(Cog, name="Antinuke"):
                 "SELECT * FROM antinuke WHERE guild_id = $1",
                 ctx.guild.id
             )
+            logging.info(f"Database row for guild {ctx.guild.id}: {row}") # CRITICAL LOGGING
+            if row is None:
+                if ctx.author.id == ctx.guild.owner_id:
+                    return True
+                raise AntiNukeCheckFailure("Anti-Nuke module is not yet configured.")
         except Exception as e:
             logging.error(f"Database error in AntiNuke cog_check: {e}")
             await ctx.send("An error occurred while accessing the database. Please try again later or contact support.")
@@ -177,9 +182,7 @@ class Antinuke(Cog, name="Antinuke"):
         """
         Antinuke to protect your server
         """
-        return await ctx.warn(
-            "Vital Antinuke is currently globally disabled."
-        )
+        return await ctx.send_help()
 
     def _parse_flags(self, flags: str) -> dict:
         if not flags:
