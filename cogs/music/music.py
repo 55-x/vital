@@ -142,7 +142,7 @@ class Music(Cog):
                 identifier="vital",
                 host="lavalinkv4-id.serenetia.com",
                 password="https://dsc.gg/ajidevserver",
-                port=443,
+                port=80,
                 secure=False
             )
 
