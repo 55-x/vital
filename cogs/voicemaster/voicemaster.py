@@ -295,11 +295,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
             overwrite=discord.PermissionOverwrite(send_messages=False, add_reactions=False),
         )
 
-        await channel.set_permissions(
-            member,
-            overwrite=discord.PermissionOverwrite(view_channel=True, connect=True, speak=True, send_messages=True)
-        )
-
         embed = Embed(
             color=config.Color.default,
             title="VoiceMaster Interface",
