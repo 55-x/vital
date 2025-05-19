@@ -55,8 +55,8 @@ class Authorization:
         LastFM API credentials
         """
         
-        api_key: str = "4935b4f13b981e0ee7bf8887a093d262"
-        client_secret: str = "552324aea6278ab4292ffb9ef819bb9d"
+        api_key: str = "8685c791d97878f8c67311a171f6bf22"
+        client_secret: str = "ae3cadfcf30428ce5342ec1ec90d8ef2"
 
 class Database:
     """
