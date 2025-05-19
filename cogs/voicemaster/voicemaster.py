@@ -366,6 +366,8 @@ class VoiceMaster(Cog, name="Voicemaster"):
         """
         if member.bot:
             return
+        
+        return
 
         try:
             get_in_vc_role = await self.bot.db.fetchval(
