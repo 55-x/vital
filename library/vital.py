@@ -62,7 +62,7 @@ class VitalSuper(AutoShardedBot):
             ),
             help_command=None,
             owner_ids=config.owner_ids,
-            shard_count=config.shard_count,
+            shard_count=5,
             chunk_guilds_at_startup=True,
             heartbeat_timeout=120,
         )
