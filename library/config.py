@@ -6,10 +6,10 @@ Full license: https://www.eclipse.org/legal/epl-2.0/
 """
 
 # Enable alpha token when in development mode.
-alpha: str = "MTM2NzI2MTgzOTQ3NzU3MTc5NA.GiFIQ7.M8s3GPijASR1IMvj_A9pufgwTnMo9b-J3Img3Q"
-token: str = "MTM3MjE1OTkwODEyODEwMDM2Mg.GAGo6m.ddrSWClxaC0txDVFkxuJRrf2PqLrMPfKNvQmP0"
-v2: str = "MTM3MDM5MzE0NDk4NTc4MDI0NA.GoONA5.20cwUhUyFxwIae9H1BbXe_8PfvAXO1T3GoUvpU"
-owner_ids = [110267825616084992, 1365002561937084588] # network's id
+alpha: str = "MTM2NzI2MTgzOTQ3NzU3MTc5NA.GiFIQ7.M8s3GPijASR1IMvj_A9pufgwTnMo9b-J3Img3Q" # Vital Alpha
+token: str = "MTM3MjE1OTkwODEyODEwMDM2Mg.GAGo6m.ddrSWClxaC0txDVFkxuJRrf2PqLrMPfKNvQmP0" # Vital
+v2: str = "MTM3MDM5MzE0NDk4NTc4MDI0NA.GoONA5.20cwUhUyFxwIae9H1BbXe_8PfvAXO1T3GoUvpU" # Vital V2
+owner_ids = [110267825616084992, 1365002561937084588] # ozu's id, dar's id
 admin_ids = [
     315600386230714368, # Ian
     286229269779185666, # Dar - Old account
@@ -18,11 +18,11 @@ admin_ids = [
     1367866498676428800, # Suge
     1336311564185108511, # Suge other account
     ]
-shard_count = 1
+shard_count = 2
 
-prefix: str = "," # Default Prefix
-support_server: str = "https://discord.gg/Tyfck9kG83"
-support_server_id: int = 1367177146845630618
+prefix: str = "," # Changeable Prefix
+support_server: str = "https://discord.gg/vitalbot"
+support_server_id: int = 1367177146845630618 # Change this
 vital_id: int = 1365339553392623658
 
 annoying_users: list = [
@@ -55,7 +55,7 @@ class Authorization:
         LastFM API credentials
         """
         
-        api_key: str = "8685c791d97878f8c67311a171f6bf22"
+        api_key: str = "8685c791d97878f8c67311a171f6bf22" # Changed to Vital API
         client_secret: str = "ae3cadfcf30428ce5342ec1ec90d8ef2"
 
 class Database:
@@ -66,7 +66,7 @@ class Database:
     user: str = "postgres"
     password: str = "xv-!vxfear?"
     database: str = "vital"
-    host: str = "localhost"
+    host: str = "localhost" # Use when localhosting or on VPS.
     port: int = 5432
 
 class Color:
