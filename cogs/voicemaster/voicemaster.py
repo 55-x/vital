@@ -281,10 +281,16 @@ class VoiceMaster(Cog, name="Voicemaster"):
     async def _handle_channel_creation(self, member: discord.Member, after: VoiceState):
         # --- Fetch Configuration ---
         guild = member.guild
-        configuration = await self.bot.db.fetchrow(
-            "SELECT * FROM voicemaster.configuration WHERE guild_id = $1",
-            guild.id,
-        )
+        configuration = None # Initialize configuration to None
+
+        try:
+            configuration = await self.bot.db.fetchrow(
+                "SELECT * FROM voicemaster.configuration WHERE guild_id = $1",
+                guild.id,
+            )
+        except Exception as e:
+            print(f"Error fetching configuration: {e}")
+            return
 
         if not configuration or configuration.get("channel_id") != after.channel.id:
             return  # Exit if config is missing or if the channel ID doesn't match
@@ -293,8 +299,8 @@ class VoiceMaster(Cog, name="Voicemaster"):
         if retry_after := await self.ratelimit(guild.id, rate=1, per=2):
             try:
                 await member.move_to(member.voice.channel)
-            except HTTPException:
-                pass
+            except HTTPException as e:
+                print(f"Error moving member (rate limit fallback): {e}")
             return
 
         # --- Congestion Handling ---
@@ -306,6 +312,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
         region = configuration.get("region") or "us-central"
 
         # --- Create Channel ---
+        channel = None # Initialize channel to None
         try:
             channel = await guild.create_voice_channel(
                 name=f"{member.display_name}'s channel",
@@ -314,8 +321,15 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 bitrate=int(bitrate),
                 rtc_region=region
             )
+        except discord.HTTPException as e:
+            print(f"Error creating voice channel: {e}")
+            return  # Important: Exit if channel creation fails!
+        except Exception as e:
+            print(f"Unexpected error during channel creation: {e}")
+            return
 
-            # --- Permissions ---
+        # --- Permissions ---
+        try:
             await channel.set_permissions(
                 guild.default_role,
                 overwrite=discord.PermissionOverwrite(send_messages=False, add_reactions=False),
@@ -326,49 +340,62 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 connect=True,
                 reason=f"Vital Voicemaster: Channel ownership granted to {member.name} ({member.id})",
             )
-
-            # --- Send Interface ---
-            await self.send_interface(channel, member)
-
-            # --- Move Member ---
-            try:
-                await member.move_to(channel, reason="Vital Voicemaster: Created personal voice channel.")
-            except HTTPException:
-                await channel.delete(reason=f"Vital Voicemaster: Unable to move {member.name} ({member.id})")
-                return
-
-            # --- Database Update ---
-            connection = None # Important: Initialize connection to None
-
-            try:
-                connection = await self.bot.db.acquire()
-                async with connection.transaction():
-                    await connection.execute(
-                        """
-                        INSERT INTO voicemaster.channels (guild_id, channel_id, owner_id)
-                        VALUES ($1, $2, $3)
-                        ON CONFLICT (channel_id) DO NOTHING  -- Avoid errors if the channel already exists
-                        """,
-                        guild.id,
-                        channel.id,
-                        member.id,
-                    )
-            except Exception as db_error:
-                print(f"Database error: {db_error}")
-            finally:
-                if connection:
-                    await self.bot.db.release(connection)
-
-
-            # --- Role Management ---
-            await self.manage_role(member, configuration.get("role_id"))
-
         except discord.HTTPException as e:
-            print(f"Error creating channel: {e}")
-            # Handle specific exceptions like missing permissions, etc.
+            print(f"Error setting channel permissions: {e}")
+            # Decide: Should we still continue if permissions fail?  Probably not.
+            try:
+                await channel.delete(reason="Failed to set permissions; deleting channel.")
+            except:
+                pass # log
+            return # exit
+
+        # --- Send Interface ---
+        try:
+            await self.send_interface(channel, member)
         except Exception as e:
-            print(f"Unexpected error during channel creation: {e}")
-            
+            print(f"Error sending interface: {e}")
+
+        # --- Move Member ---
+        try:
+            await member.move_to(channel, reason="Vital Voicemaster: Created personal voice channel.")
+        except HTTPException as e:
+            print(f"Error moving member to the channel: {e}")
+            try:
+                await channel.delete(reason=f"Unable to move {member.name} ({member.id})")
+            except:
+                pass
+            return
+
+        # --- Database Update ---
+        connection = None  # Important: Initialize connection to None
+
+        try:
+            connection = await self.bot.db.acquire()
+            async with connection.transaction():
+                await connection.execute(
+                    """
+                    INSERT INTO voicemaster.channels (guild_id, channel_id, owner_id)
+                    VALUES ($1, $2, $3)
+                    ON CONFLICT (channel_id) DO NOTHING  -- Avoid errors if the channel already exists
+                    """,
+                    guild.id,
+                    channel.id,
+                    member.id,
+                )
+        except Exception as db_error:
+            print(f"Database error: {db_error}")
+        finally:
+            if connection:
+                await self.bot.db.release(connection)
+
+
+        # --- Role Management ---
+        try:
+            await self.manage_role(member, configuration.get("role_id"))
+        except Exception as e:
+            print(f"Error managing role: {e}")
+
+
     async def handle_congestion(self, member: discord.Member, after: VoiceState):
         sorted_members = sorted(after.channel.members, key=lambda m: m.joined_at or m.id)
         position = sorted_members.index(member) + 1
@@ -381,8 +408,8 @@ class VoiceMaster(Cog, name="Voicemaster"):
                     text=f"Please wait around {'10'} seconds"
                 )
             )
-        except discord.HTTPException:
-            pass
+        except discord.HTTPException as e:
+            print(f"Error sending congestion message: {e}")
 
 
     async def send_interface(self, channel: discord.VoiceChannel, member: discord.Member):
@@ -414,8 +441,8 @@ class VoiceMaster(Cog, name="Voicemaster"):
 
         try:
             await channel.send(content=member.mention, embed=embed, view=Interface(self.bot))
-        except discord.HTTPException:
-            pass # Handle if bot cannot send messages to the channel
+        except discord.HTTPException as e:
+            print(f"Error sending interface message: {e}") # Handle if bot cannot send messages to the channel
 
 
     async def manage_role(self, member: discord.Member, role_id: int):
@@ -426,8 +453,8 @@ class VoiceMaster(Cog, name="Voicemaster"):
         if role and role not in member.roles:
             try:
                 await member.add_roles(role, reason=f"Vital Voicemaster: Given owner role to {member.name} ({member.id})")
-            except discord.HTTPException:
-                pass # Handle if the bot cannot add roles to the member
+            except discord.HTTPException as e:
+                print(f"Error adding role to member: {e}") # Handle if the bot cannot add roles to the member
 
     # Automatic VC roles
     @Cog.listener("on_voice_state_update")
