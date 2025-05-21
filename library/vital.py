@@ -94,6 +94,7 @@ class VitalSuper(AutoShardedBot):
             root_logger=logging.Logger(name="vital")
         )
 
+# MOEW
     async def on_ready(self) -> None:
         """Handles the on_ready event when the bot has successfully logged in."""
         if self.ready:
