@@ -334,17 +334,15 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 overwrites=overwrites
             )
         except discord.HTTPException as e:
-            print(f"Error creating voice channel: {e}")
+            print(f"Error creating voice channel or setting permissions: {e}")
+            if channel:
+                try:
+                    await channel.delete(reason="Failed to set permissions; deleting channel.")
+                except:
+                    pass
             return
         except Exception as e:
             print(f"Unexpected error during channel creation: {e}")
-            return
-        except discord.HTTPException as e:
-            print(f"Error setting channel permissions: {e}")
-            try:
-                await channel.delete(reason="Failed to set permissions; deleting channel.")
-            except:
-                pass
             return
 
         try:
