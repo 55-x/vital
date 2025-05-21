@@ -329,7 +329,7 @@ class Music(Cog):
             name=ctx.author.display_name,
             icon_url=ctx.author.display_avatar
         ).set_footer(
-            text="Track starting times may vary depending on provider."
+            text="Youtube may be slower due to API restictions..."
         )
 
         await ctx.send(embed=embed)
