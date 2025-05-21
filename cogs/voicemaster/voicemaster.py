@@ -1,12 +1,3 @@
-"""
-Vital
-© 2025–present 440c
-Licensed under the Eclipse Public License v2.0.
-Distributed on an "AS IS" basis, without warranties or conditions of any kind.
-Full license: https://www.eclipse.org/legal/epl-2.0/
-"""
-
-
 import discord
 import asyncio
 import logging
@@ -43,11 +34,13 @@ class VoiceMaster(Cog, name="Voicemaster"):
     def __init__(self, bot: VitalSuper) -> None:
         self.bot: VitalSuper = bot
         self.queue = asyncio.Queue()
-        self.locks: dict[int, asyncio.Lock] = {}
-        self.bot.loop.create_task(self.channel_creation_worker())
+        self.locks: dict[int, asyncio.Lock] = {}  # Guild-specific locks
+        self.channel_creation_worker.start()  # Start task on cog load
         self.bot.add_view(Interface(bot))
-        self.ratelimit_buckets = {}
+        self.ratelimit_buckets = {} # guild: [last called]
         self.moving_members = {}
+
+        self.automatic_role_bucket = {} # member.id: [last applied]
 
     async def cog_load(self) -> None:
         self.leaderboard_sync.start()
@@ -67,10 +60,11 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 schedule_deletion.append(channel_id)
 
         if schedule_deletion:
-            await self.bot.db.executemany(
-                "DELETE FROM voicemaster.channels WHERE channel_id = $1",
-                [(cid,) for cid in schedule_deletion]
-            )
+            async with self.bot.db.transaction():
+                await self.bot.db.executemany(
+                    "DELETE FROM voicemaster.channels WHERE channel_id = $1",
+                    [(cid,) for cid in schedule_deletion]
+                )
 
     async def get_vc_role_id(self, guild_id: int) -> int | None:
         try:
@@ -146,10 +140,11 @@ class VoiceMaster(Cog, name="Voicemaster"):
                         pass
 
         if schedule_deletion:
-            await self.bot.db.executemany(
-                "DELETE FROM voicemaster.channels WHERE channel_id = $1",
-                [(cid,) for cid in schedule_deletion]
-            )
+            async with self.bot.db.transaction():
+                await self.bot.db.executemany(
+                    "DELETE FROM voicemaster.channels WHERE channel_id = $1",
+                    [(cid,) for cid in schedule_deletion]
+                )
 
     @tasks.loop(seconds=30)
     async def leaderboard_sync(self):
@@ -193,12 +188,13 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 for index, row in enumerate(rows, start=1):
                     member = guild.get_member(row["user_id"])
                     if member not in guild.members:
-                        await self.bot.db.execute(
-                            """
-                            DELETE FROM voicemaster.leaderboard WHERE user_id = $1
-                            """,
-                            row["user_id"]
-                        )
+                        async with self.bot.db.transaction():
+                            await self.bot.db.execute(
+                                """
+                                DELETE FROM voicemaster.leaderboard WHERE user_id = $1
+                                """,
+                                row["user_id"]
+                            )
                         continue
 
                     row_id += 1
@@ -217,21 +213,21 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 
                 description = "\n".join(lines)
 
-            if not rows:
-                bucket = f"voicemaster:leaderboard:no_rows"
-            else:
-                bucket = f"voicemaster:leaderboard"
+            #if not rows: # bucket issue - should not be here
+            #    bucket = f"voicemaster:leaderboard:no_rows"
+            #else:
+            #    bucket = f"voicemaster:leaderboard"
             
-            if retry_after := ratelimiter(bucket=bucket, key=guild, rate=2, per=5):
-                try:
-                    return
-                except HTTPException:
-                    pass
-                return
+            #if retry_after := ratelimiter(bucket=bucket, key=guild, rate=2, per=5):
+            #    try:
+            #        return
+            #    except HTTPException:
+            #        pass
+            #    return
 
-            if retry_after:
-                print(f"Ratelimited leaderboard update for guild {guild.id}. Retrying in {retry_after:.2f} seconds.")
-                return
+            #if retry_after:
+            #    print(f"Ratelimited leaderboard update for guild {guild.id}. Retrying in {retry_after:.2f} seconds.")
+            #    return
 
             embed = discord.Embed(
                 title="Voice Leaderboard - Top 10",
@@ -262,6 +258,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
             if configuration and configuration.get("channel_id") == after.channel.id and after.channel.id != configuration.get("unmute_channel_id"):
                 await self.queue.put((member, after))
 
+        await self.update_voice_activity(member, before, after)
 
     @tasks.loop()
     async def channel_creation_worker(self):
@@ -296,7 +293,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
             return # Exit if config is missing or if the channel ID doesn't match
 
         # --- Rate Limiting ---
-        if self.ratelimiter.call():  # Check rate limit first
+        if retry_after := await self.ratelimit(guild.id, rate=1, per=2):
             try:
                 await member.move_to(member.voice.channel)
             except HTTPException:
@@ -344,16 +341,17 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 return
 
             # --- Database Update ---
-            await self.bot.db.execute(
-                """
-                INSERT INTO voicemaster.channels (guild_id, channel_id, owner_id)
-                VALUES ($1, $2, $3)
-                ON CONFLICT (channel_id) DO NOTHING  -- Avoid errors if the channel already exists
-                """,
-                guild.id,
-                channel.id,
-                member.id,
-            )
+            async with self.bot.db.transaction():
+                await self.bot.db.execute(
+                    """
+                    INSERT INTO voicemaster.channels (guild_id, channel_id, owner_id)
+                    VALUES ($1, $2, $3)
+                    ON CONFLICT (channel_id) DO NOTHING  -- Avoid errors if the channel already exists
+                    """,
+                    guild.id,
+                    channel.id,
+                    member.id,
+                )
 
             # --- Role Management ---
             await self.manage_role(member, configuration.get("role_id"))
@@ -432,10 +430,14 @@ class VoiceMaster(Cog, name="Voicemaster"):
             return
 
         guild_id = member.guild.id
+        user_id = member.id
 
-        retry_after = await self.ratelimit(guild_id, rate=2, per=5)
-        if retry_after:
-            logger.warning(f"Ratelimited automatic_role for guild {guild_id}. Retrying in {retry_after:.2f} seconds.")
+        now = asyncio.get_event_loop().time()
+
+        # Check for existing rate limit entry for this member
+        last_applied = self.automatic_role_bucket.get(user_id)
+        if last_applied and now - last_applied < 2:  # 2 second cooldown
+            #logger.warning(f"Ratelimited automatic_role for user {user_id} in guild {guild_id}.")
             return
 
         vc_role_id = await self.get_vc_role_id(guild_id)
@@ -454,11 +456,15 @@ class VoiceMaster(Cog, name="Voicemaster"):
             logger.exception(f"Error fetching VC role {vc_role_id} for guild {guild_id}: {e}")
             return
 
-        if after.channel and not before.channel:
-            await self.apply_vc_role(member, vc_role, add=True)
+        try:
+            if after.channel and not before.channel:
+                await self.apply_vc_role(member, vc_role, add=True)
 
-        elif before.channel and not after.channel:
-            await self.apply_vc_role(member, vc_role, add=False)
+            elif before.channel and not after.channel:
+                await self.apply_vc_role(member, vc_role, add=False)
+        finally:
+            # Update rate limit entry AFTER applying the role
+            self.automatic_role_bucket[user_id] = now
 
     @Cog.listener("on_voice_state_update")
     async def automatic_unmute(self, member: discord.Member, before: VoiceState, after: VoiceState):

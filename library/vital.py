@@ -1,10 +1,3 @@
-"""
-Vital © 2025–present 440c
-Licensed under the Eclipse Public License v2.0.
-Distributed on an "AS IS" basis, without warranties or conditions of any kind.
-Full license: https://www.eclipse.org/legal/epl-2.0/
-"""
-
 import discord
 import asyncio
 import aiohttp
@@ -45,7 +38,7 @@ os.environ['JISHAKU_NO_UNDERSCORE'] = 'True'
 class VitalSuper(AutoShardedBot):
     def __init__(self):
         super().__init__(
-            command_prefix=self.get_prefix,
+            command_prefix=self.get_prefix,  # Use a wrapper for get_prefix
             intents=Intents(
                 guilds=True,
                 members=True,
@@ -78,7 +71,7 @@ class VitalSuper(AutoShardedBot):
         )
         self.ready: bool = False
         self.uptime: datetime.datetime = utcnow()
-        self.db: asyncpg.Pool
+        self.db: typing.Optional[asyncpg.Pool] = None  # Initialize db to None
         self.node: Node
         self.cache: VitalCache = VitalCache(self)
         self.session: ClientSession
@@ -86,11 +79,11 @@ class VitalSuper(AutoShardedBot):
         self.annoying_users: list = config.annoying_users
         self.admins: list = config.admin_ids
         self.voice_join_times = {}
-        
+
         # Add a cooldown dictionary to store command usage timestamps
         self.command_cooldowns = {}  # {user_id: {command_name: datetime.datetime}}
         self.cooldown_message_sent = {}  # {user_id: {command_name: bool}}
-        
+
         self.run()
 
     def run(self):
@@ -166,23 +159,32 @@ class VitalSuper(AutoShardedBot):
         with open("library/schema/tables.sql", "r") as f:
             await self.db.execute(f.read())
 
+
     async def get_prefix(self, message: Message) -> typing.Any:
         """Gets the prefix for commands in a guild."""
         if not message.guild:
             return when_mentioned(self, message)
-        
+
         if self.user.id == 1367261839477571794:
             prefix = ";"
             return when_mentioned_or(prefix)(self, message)
 
-        prefix = await self.db.fetchval(
-            """
-            SELECT prefix 
-            FROM config 
-            WHERE guild_id = $1
-            """,
-            message.guild.id,
-            ) or config.prefix
+        # Check if the database connection is available
+        if self.db:
+            try:
+                prefix = await self.db.fetchval(
+                    """
+                    SELECT prefix
+                    FROM config
+                    WHERE guild_id = $1
+                    """,
+                    message.guild.id,
+                ) or config.prefix
+            except Exception as e:  # Catch any database errors
+                print(f"Error fetching prefix: {e}")
+                prefix = config.prefix # Fallback to default prefix
+        else:
+            prefix = config.prefix  # Fallback to default prefix
 
         if prefix == "disabled":
             return when_mentioned(self, message)
