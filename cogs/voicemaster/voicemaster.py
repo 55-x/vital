@@ -60,11 +60,10 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 schedule_deletion.append(channel_id)
 
         if schedule_deletion:
-            async with self.bot.db.transaction():
-                await self.bot.db.executemany(
-                    "DELETE FROM voicemaster.channels WHERE channel_id = $1",
-                    [(cid,) for cid in schedule_deletion]
-                )
+            await self.bot.db.executemany(
+                "DELETE FROM voicemaster.channels WHERE channel_id = $1",
+                [(cid,) for cid in schedule_deletion]
+            )
 
     async def get_vc_role_id(self, guild_id: int) -> int | None:
         try:
@@ -140,11 +139,10 @@ class VoiceMaster(Cog, name="Voicemaster"):
                         pass
 
         if schedule_deletion:
-            async with self.bot.db.transaction():
-                await self.bot.db.executemany(
-                    "DELETE FROM voicemaster.channels WHERE channel_id = $1",
-                    [(cid,) for cid in schedule_deletion]
-                )
+            await self.bot.db.executemany(
+                "DELETE FROM voicemaster.channels WHERE channel_id = $1",
+                [(cid,) for cid in schedule_deletion]
+            )
 
     @tasks.loop(seconds=30)
     async def leaderboard_sync(self):
@@ -188,13 +186,12 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 for index, row in enumerate(rows, start=1):
                     member = guild.get_member(row["user_id"])
                     if member not in guild.members:
-                        async with self.bot.db.transaction():
-                            await self.bot.db.execute(
-                                """
-                                DELETE FROM voicemaster.leaderboard WHERE user_id = $1
-                                """,
-                                row["user_id"]
-                            )
+                        await self.bot.db.execute(
+                            """
+                            DELETE FROM voicemaster.leaderboard WHERE user_id = $1
+                            """,
+                            row["user_id"]
+                        )
                         continue
 
                     row_id += 1
@@ -341,17 +338,16 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 return
 
             # --- Database Update ---
-            async with self.bot.db.transaction():
-                await self.bot.db.execute(
-                    """
-                    INSERT INTO voicemaster.channels (guild_id, channel_id, owner_id)
-                    VALUES ($1, $2, $3)
-                    ON CONFLICT (channel_id) DO NOTHING  -- Avoid errors if the channel already exists
-                    """,
-                    guild.id,
-                    channel.id,
-                    member.id,
-                )
+            await self.bot.db.execute(
+                """
+                INSERT INTO voicemaster.channels (guild_id, channel_id, owner_id)
+                VALUES ($1, $2, $3)
+                ON CONFLICT (channel_id) DO NOTHING  -- Avoid errors if the channel already exists
+                """,
+                guild.id,
+                channel.id,
+                member.id,
+            )
 
             # --- Role Management ---
             await self.manage_role(member, configuration.get("role_id"))
