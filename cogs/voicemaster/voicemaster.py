@@ -287,7 +287,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
         )
 
         if not configuration or configuration.get("channel_id") != after.channel.id:
-            return # Exit if config is missing or if the channel ID doesn't match
+            return  # Exit if config is missing or if the channel ID doesn't match
 
         # --- Rate Limiting ---
         if retry_after := await self.ratelimit(guild.id, rate=1, per=2):
@@ -299,7 +299,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
 
         # --- Congestion Handling ---
         if len(after.channel.members) > 25:
-            await self.handle_congestion(member, after) # function to handle congestion
+            await self.handle_congestion(member, after)  # function to handle congestion
 
         # --- Channel Settings ---
         bitrate = configuration.get("bitrate") or guild.bitrate_limit
@@ -338,16 +338,27 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 return
 
             # --- Database Update ---
-            await self.bot.db.execute(
-                """
-                INSERT INTO voicemaster.channels (guild_id, channel_id, owner_id)
-                VALUES ($1, $2, $3)
-                ON CONFLICT (channel_id) DO NOTHING  -- Avoid errors if the channel already exists
-                """,
-                guild.id,
-                channel.id,
-                member.id,
-            )
+            connection = None # Important: Initialize connection to None
+
+            try:
+                connection = await self.bot.db.acquire()
+                async with connection.transaction():
+                    await connection.execute(
+                        """
+                        INSERT INTO voicemaster.channels (guild_id, channel_id, owner_id)
+                        VALUES ($1, $2, $3)
+                        ON CONFLICT (channel_id) DO NOTHING  -- Avoid errors if the channel already exists
+                        """,
+                        guild.id,
+                        channel.id,
+                        member.id,
+                    )
+            except Exception as db_error:
+                print(f"Database error: {db_error}")
+            finally:
+                if connection:
+                    await self.bot.db.release(connection)
+
 
             # --- Role Management ---
             await self.manage_role(member, configuration.get("role_id"))
@@ -357,8 +368,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
             # Handle specific exceptions like missing permissions, etc.
         except Exception as e:
             print(f"Unexpected error during channel creation: {e}")
-
-
+            
     async def handle_congestion(self, member: discord.Member, after: VoiceState):
         sorted_members = sorted(after.channel.members, key=lambda m: m.joined_at or m.id)
         position = sorted_members.index(member) + 1
