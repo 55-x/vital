@@ -433,7 +433,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
 
         guild_id = member.guild.id
 
-        retry_after = await self.ratelimit(guild_id, rate=1, per=2)
+        retry_after = await self.ratelimit(guild_id, rate=2, per=5)
         if retry_after:
             logger.warning(f"Ratelimited automatic_role for guild {guild_id}. Retrying in {retry_after:.2f} seconds.")
             return
