@@ -365,7 +365,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 """
                 INSERT INTO voicemaster.channels (guild_id, channel_id, owner_id)
                 VALUES ($1, $2, $3)
-                ON CONFLICT (channel_id) DO NOTHING  -- Avoid errors if the channel already exists
                 """,
                 guild.id,
                 channel.id,
