@@ -66,7 +66,6 @@ class VitalSuper(AutoShardedBot):
             help_command=None,
             owner_ids=config.owner_ids,
             shard_count=1,
-            chunk_guilds_at_startup=True,
             heartbeat_timeout=120,
         )
         self.ready: bool = False
@@ -104,6 +103,9 @@ class VitalSuper(AutoShardedBot):
         self.session = ClientSession()
         await self.create_pool()
         await self.load_extension("jishaku")
+        for guild in self.guilds:
+            if not guild.chunked:
+                await guild.chunk()
 
         print("""
     ▄   ▄█    ▄▄▄▄▀ ██   █     
