@@ -244,7 +244,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 print(f"Failed to edit message in guild {guild.id}: {e}")
 
     @Cog.listener("on_voice_state_update")
-    async def on_voice_state_update(self, member: discord.Member, before: VoiceState, after: VoiceState):
+    async def on_voice_join_create(self, member: discord.Member, before: VoiceState, after: VoiceState):
         if after.channel and (not before or before.channel != after.channel):
             configuration = await self.bot.db.fetchrow(
                 "SELECT * FROM voicemaster.configuration WHERE guild_id = $1",
