@@ -46,7 +46,17 @@ class VitalSuper(AutoShardedBot):
     def __init__(self):
         super().__init__(
             command_prefix=self.get_prefix,
-            intents=Intents.all(),
+            intents=Intents(
+                guilds=True,
+                members=True,
+                messages=True,
+                message_content=True,
+                presences=False,
+                bans=True,
+                emojis_and_stickers=True,
+                reactions=True,
+                voice_states=True,
+            ),
             case_insensitive=True,
             strip_after_prefix=True,
             max_messages=1000,
@@ -62,7 +72,7 @@ class VitalSuper(AutoShardedBot):
             ),
             help_command=None,
             owner_ids=config.owner_ids,
-            shard_count=5,
+            shard_count=1,
             chunk_guilds_at_startup=True,
             heartbeat_timeout=120,
         )
@@ -76,13 +86,19 @@ class VitalSuper(AutoShardedBot):
         self.annoying_users: list = config.annoying_users
         self.admins: list = config.admin_ids
         self.voice_join_times = {}
+        
+        # Add a cooldown dictionary to store command usage timestamps
+        self.command_cooldowns = {}  # {user_id: {command_name: datetime.datetime}}
+        self.cooldown_message_sent = {}  # {user_id: {command_name: bool}}
+        
         self.run()
 
     def run(self):
         """Start the bot and run it."""
         super().run(
-            token=config.v2,
-            reconnect=True
+            token=config.token,
+            reconnect=True,
+            root_logger=logging.Logger(name="vital")
         )
 
     async def on_ready(self) -> None:
@@ -166,7 +182,7 @@ class VitalSuper(AutoShardedBot):
             WHERE guild_id = $1
             """,
             message.guild.id,
-        ) or config.prefix
+            ) or config.prefix
 
         if prefix == "disabled":
             return when_mentioned(self, message)
@@ -225,16 +241,6 @@ class VitalSuper(AutoShardedBot):
             permissions_list = ", ".join([f"`{perm}`" for perm in error.missing_permissions])
             return await ctx.warn(f"You're missing permissions: {permissions_list}")
 
-        elif isinstance(error, commands.CommandOnCooldown):
-            retry_after = error.retry_after
-            return await ctx.send(
-                embed=Embed(
-                    colour=config.Color.cooldown,
-                    description=f"{config.Emote.cooldown} Please wait **{retry_after:.2f} seconds** before using this command again"
-                ),
-                delete_after=int(retry_after),
-            )
-
         elif isinstance(error, commands.CommandInvokeError):
             if isinstance(error.original, HTTPException):
                 if error.original.code == 50035:
@@ -273,3 +279,52 @@ class VitalSuper(AutoShardedBot):
                 f"Error occurred while performing command **{ctx.command.qualified_name}**. Use this error code `{error_code}` to report to the"
                 f" developers in the [support server]({config.support_server})"
             )
+
+    async def process_commands(self, message: Message) -> None:
+        """Processes commands after checking for cooldowns."""
+        ctx = await self.get_context(message)
+
+        if ctx.command is None:
+            return
+
+        # Check for command cooldown
+        user_id = message.author.id
+        command_name = ctx.command.qualified_name
+        now = datetime.datetime.utcnow()
+
+        if user_id in self.command_cooldowns and command_name in self.command_cooldowns[user_id]:
+            last_used = self.command_cooldowns[user_id][command_name]
+            time_elapsed = (now - last_used).total_seconds()
+
+            if time_elapsed < 2.5:
+                retry_after = 2.5 - time_elapsed
+
+                # Check if a cooldown message has already been sent for this command
+                if user_id in self.cooldown_message_sent and command_name in self.cooldown_message_sent[user_id] and self.cooldown_message_sent[user_id][command_name]:
+                    return  # Don't send the message again
+
+                # Send the cooldown message
+                await ctx.send(
+                    embed=Embed(
+                        colour=config.Color.cooldown,
+                        description=f"{config.Emote.cooldown} Please wait **{retry_after:.2f} seconds** before using this command again"
+                    ),
+                    delete_after=int(retry_after),
+                )
+
+                # Mark that a cooldown message has been sent for this command
+                if user_id not in self.cooldown_message_sent:
+                    self.cooldown_message_sent[user_id] = {}
+                self.cooldown_message_sent[user_id][command_name] = True
+                return
+
+        # Update command cooldown and reset message sent flag
+        if user_id not in self.command_cooldowns:
+            self.command_cooldowns[user_id] = {}
+        self.command_cooldowns[user_id][command_name] = now
+
+        # Reset the cooldown message sent flag
+        if user_id in self.cooldown_message_sent and command_name in self.cooldown_message_sent[user_id]:
+            self.cooldown_message_sent[user_id][command_name] = False
+
+        await self.invoke(ctx)

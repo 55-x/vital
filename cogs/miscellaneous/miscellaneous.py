@@ -1519,6 +1519,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
     @command(
         name="donate"
     )
+    @cooldown(1, 2.5, BucketType.user)
     async def donate(self, ctx: VitalContext):
         """
         Donate to the bot's hosting expenses

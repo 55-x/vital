@@ -7,7 +7,7 @@ Full license: https://www.eclipse.org/legal/epl-2.0/
 
 # Enable alpha token when in development mode.
 alpha: str = "MTM2NzI2MTgzOTQ3NzU3MTc5NA.GiFIQ7.M8s3GPijASR1IMvj_A9pufgwTnMo9b-J3Img3Q"
-token: str = "MTM3MjE1OTkwODEyODEwMDM2Mg.GAGo6m.ddrSWClxaC0txDVFkxuJRrf2PqLrMPfKNvQmP0"
+token: str = "MTM2NTMzOTU1MzM5MjYyMzY1OA.GLHPG7.FNqJhESggsQbwiK1bEG4px5IJvhNDCLVYXsvnk"
 v2: str = "MTM3MDM5MzE0NDk4NTc4MDI0NA.GoONA5.20cwUhUyFxwIae9H1BbXe_8PfvAXO1T3GoUvpU"
 owner_ids = [110267825616084992, 1365002561937084588] # network's id
 admin_ids = [

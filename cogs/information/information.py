@@ -101,7 +101,6 @@ class Information(Cog, name="Information"):
             "pfp"
         ]
     )
-    @cooldown(1, 2.5, BucketType.user)
     async def avatar(self, ctx: VitalContext, *, user: discord.Member | discord.User = None) -> discord.Message:
         """
         View the avatar of a member or yourself.
