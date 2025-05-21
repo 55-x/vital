@@ -291,8 +291,9 @@ class VoiceMaster(Cog, name="Voicemaster"):
 
         if not configuration or configuration.get("channel_id") != after.channel.id:
             return
-        
-        if retry_after := await self.ratelimit(guild.id, rate=1, per=2):
+
+        retry_after = await self.ratelimit(guild.id, rate=1, per=2)
+        if retry_after:
             try:
                 await member.move_to(member.voice.channel)
             except HTTPException as e:
