@@ -254,14 +254,15 @@ class VoiceMaster(Cog, name="Voicemaster"):
             if configuration and configuration.get("channel_id") == after.channel.id and after.channel.id != configuration.get("unmute_channel_id"):
                 await self.queue.put((member, after))
 
-        await self.update_voice_activity(member, before, after)
-
-    @tasks.loop()
+    @tasks.loop(seconds=1)
     async def channel_creation_worker(self):
-        while True:
-            member, after = await self.queue.get()
-            await self.process_channel_creation(member, after)
-            self.queue.task_done()
+        try:
+            if not self.queue.empty():
+                member, after = await self.queue.get()
+                await self.process_channel_creation(member, after)
+                self.queue.task_done()
+        except Exception as e:
+            logger.error(f"Error in channel creation worker: {e}")
 
     @channel_creation_worker.before_loop
     async def before_channel_creation_worker(self):
