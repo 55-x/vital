@@ -35,16 +35,15 @@ class VoiceMaster(Cog, name="Voicemaster"):
         self.bot: VitalSuper = bot
         self.queue = asyncio.Queue()
         self.locks: dict[int, asyncio.Lock] = {}  # Guild-specific locks
-        self.channel_creation_worker.start()  # Start task on cog load
         self.bot.add_view(Interface(bot))
         self.ratelimit_buckets = {} # guild: [last called]
         self.moving_members = {}
-
         self.automatic_role_bucket = {} # member.id: [last applied]
 
     async def cog_load(self) -> None:
         self.leaderboard_sync.start()
         self.voicemaster_empty.start()
+        self.channel_creation_worker.start()  # Start task on cog load
         schedule_deletion: List[int] = []
 
         for row in await self.bot.db.fetch("SELECT channel_id FROM voicemaster.channels"):
