@@ -22,74 +22,79 @@ from library import config
 class Information(Cog, name="Information"):
     def __init__(self: "Information", bot: VitalSuper) -> None:
         self.bot: VitalSuper = bot
+        self.cache: bool = False
 
     @Cog.listener("on_member_join")
     async def membercount_members(self, member: discord.Member):
         """
         Member count counter per day.
         """
-        if not member.bot:
-            check = await self.bot.db.fetchrow(
-                """
-                SELECT * FROM membercount WHERE guild_id = $1
-                """, member.guild.id
-            )
-            if check:
-                await self.bot.db.execute(
+        if not self.cache:
+            if not member.bot:
+                check = await self.bot.db.fetchrow(
                     """
-                    UPDATE membercount 
-                    SET members = members + 1
-                    WHERE guild_id = $1
+                    SELECT * FROM membercount WHERE guild_id = $1
                     """, member.guild.id
                 )
-            else:
-                await self.bot.db.execute(
-                    """
-                    INSERT INTO membercount (guild_id, members)
-                    VALUES ($1, 1)
-                    """, member.guild.id
-                )
+                if check:
+                    await self.bot.db.execute(
+                        """
+                        UPDATE membercount 
+                        SET members = members + 1
+                        WHERE guild_id = $1
+                        """, member.guild.id
+                    )
+                else:
+                    await self.bot.db.execute(
+                        """
+                        INSERT INTO membercount (guild_id, members)
+                        VALUES ($1, 1)
+                        """, member.guild.id
+                    )
 
     @Cog.listener("on_message")
     async def membercount_message(self, message: discord.Message):
         """
         Message count counter per day.
         """
-        if not message.author.bot:
-            check = await self.bot.db.fetchrow(
-                """
-                SELECT * FROM membercount WHERE guild_id = $1
-                """, message.guild.id
-            )
-            if check:
-                await self.bot.db.execute(
+
+        if not self.cache:
+            if not message.author.bot:
+                check = await self.bot.db.fetchrow(
                     """
-                    UPDATE membercount 
-                    SET messages = messages + 1
-                    WHERE guild_id = $1
+                    SELECT * FROM membercount WHERE guild_id = $1
                     """, message.guild.id
                 )
-            else:
-                await self.bot.db.execute(
-                    """
-                    INSERT INTO membercount (guild_id, messages)
-                    VALUES ($1, 1)
-                    """, message.guild.id
-                )
+                if check:
+                    await self.bot.db.execute(
+                        """
+                        UPDATE membercount 
+                        SET messages = messages + 1
+                        WHERE guild_id = $1
+                        """, message.guild.id
+                    )
+                else:
+                    await self.bot.db.execute(
+                        """
+                        INSERT INTO membercount (guild_id, messages)
+                        VALUES ($1, 1)
+                        """, message.guild.id
+                    )
 
     @Cog.listener("on_member_remove")
     async def membercount_leave(self, member: discord.Member):
         """
         Decrement member count when a member leaves.
         """
-        if not member.bot:
-            await self.bot.db.execute(
-                """
-                UPDATE membercount 
-                SET members = members - 1
-                WHERE guild_id = $1
-                """, member.guild.id
-            )
+        if not self.cache:
+            if not member.bot:
+                await self.bot.db.execute(
+                    """
+                    UPDATE membercount 
+                    SET members = members - 1
+                    WHERE guild_id = $1
+                    """, member.guild.id
+                )
 
     @command(
         name="avatar",

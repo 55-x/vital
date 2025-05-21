@@ -1,11 +1,3 @@
-"""
-Vital © 2025–present 440c
-Licensed under the Eclipse Public License v2.0.
-Distributed on an "AS IS" basis, without warranties or conditions of any kind.
-Full license: https://www.eclipse.org/legal/epl-2.0/
-"""
-
-
 from contextlib import suppress
 
 from discord import (
@@ -62,14 +54,14 @@ class DisconnectMembers(Select):
                     failed += 1
                 else:
                     try:
-                        await member.move_to(None)
+                        await member.move_to(None, reason=f"Vital Voicemaster: Disconnect {plural(disconnected, code=True):member} (`{failed}` failed).")
                     except:
                         failed += 1
                     else:
                         disconnected += 1
 
         return await interaction.approve(
-            f"Successfully **disconnected** {plural(disconnected, code=True):member} (`{failed}` failed)"
+            f"Successfully **disconnected** {plural(disconnected, code=True):member} (`{failed}` failed)."
         )
 
 
@@ -100,7 +92,7 @@ class ActivitySelection(Select):
                 max_age=0,
                 target_type=InviteTarget.embedded_application,
                 target_application_id=int(self.values[0]),
-                reason=f"VoiceMaster: {self.member} started an activity",
+                reason=f"VoiceMaster: {self.member} started an activity.",
             )
         except Exception:
             return await interaction.warn(
@@ -122,7 +114,7 @@ class Interface(View):
 
     async def interaction_check(self, interaction: Interaction) -> bool:
         if not interaction.user.voice:
-            await interaction.warn("You're not connected to a **voice channel**")
+            await interaction.warn("You're not connected to a **Voice Channel**.")
             return False
 
         elif not (
@@ -148,7 +140,7 @@ class Interface(View):
                 member.id for member in interaction.user.voice.channel.members
             ):
                 await interaction.warn(
-                    "You can't claim this **voice channel**, the owner is still active here."
+                    "You can't claim this **Voice Channel**, the owner is still active here."
                 )
                 return False
 
@@ -172,11 +164,11 @@ class Interface(View):
         await interaction.user.voice.channel.set_permissions(
             interaction.guild.default_role,
             connect=False,
-            reason=f"VoiceMaster: {interaction.user} locked voice channel",
+            reason=f"Vital VoiceMaster: {interaction.user} locked voice channel.",
         )
 
         return await interaction.warn(
-            "Your **voice channel** has been locked",
+            "Your **Voice Channel** has been locked.",
             emoji=":lock:",
         )
 
@@ -192,11 +184,11 @@ class Interface(View):
         await interaction.user.voice.channel.set_permissions(
             interaction.guild.default_role,
             connect=None,
-            reason=f"VoiceMaster: {interaction.user} unlocked voice channel",
+            reason=f"Vital VoiceMaster: {interaction.user} unlocked voice channel.",
         )
 
         return await interaction.warn(
-            "Your **voice channel** has been unlocked",
+            "Your **Voice Channel** has been unlocked",
             emoji=":unlock:",
         )
 
@@ -216,10 +208,10 @@ class Interface(View):
         await interaction.user.voice.channel.set_permissions(
             interaction.guild.default_role,
             view_channel=False,
-            reason=f"VoiceMaster: {interaction.user} made voice channel hidden",
+            reason=f"Vital VoiceMaster: {interaction.user} made voice channel hidden.",
         )
 
-        return await interaction.approve("Your **voice channel** has been hidden")
+        return await interaction.approve("Your **voice channel** has been hidden.")
 
     @button(
         emoji=config.Emote.Interface.reveal,
@@ -237,10 +229,10 @@ class Interface(View):
         await interaction.user.voice.channel.set_permissions(
             interaction.guild.default_role,
             view_channel=None,
-            reason=f"VoiceMaster: {interaction.user} revealed voice channel",
+            reason=f"Vital VoiceMaster: {interaction.user} revealed voice channel.",
         )
 
-        return await interaction.approve("Your **voice channel** has been revealed")
+        return await interaction.approve("Your **Voice Channel** has been revealed.")
 
     @button(
         emoji=config.Emote.Interface.claim,
@@ -265,7 +257,8 @@ class Interface(View):
         if interaction.user.voice.channel.name.endswith("channel"):
             try:
                 await interaction.user.voice.channel.edit(
-                    name=f"{interaction.user.display_name}'s channel"
+                    name=f"{interaction.user.display_name}'s channel.",
+                    reason=f"Vital Voicemaster: Renamed channel to {interaction.user.display_name}'s channel."
                 )
             except Exception:
                 pass
@@ -408,11 +401,11 @@ class Interface(View):
 
         await interaction.user.voice.channel.edit(
             user_limit=limit + 1,
-            reason=f"VoiceMaster: {interaction.user} increased voice channel user limit",
+            reason=f"Vital VoiceMaster: {interaction.user} increased voice channel user limit.",
         )
 
         return await interaction.approve(
-            f"Your **voice channel**'s limit has been updated to `{limit + 1}`"
+            f"Your **Voice Channel**'s limit has been updated to `{limit + 1}`."
         )
 
     @button(
@@ -435,7 +428,7 @@ class Interface(View):
 
         await interaction.user.voice.channel.edit(
             user_limit=limit - 1,
-            reason=f"VoiceMaster: {interaction.user} decreased voice channel user limit",
+            reason=f"Vital VoiceMaster: {interaction.user} decreased voice channel user limit.",
         )
 
         return await interaction.approve(
