@@ -603,16 +603,14 @@ class VoiceMaster(Cog, name="Voicemaster"):
         if list(filter(lambda m: not m.bot, before.channel.members)):
             return
 
-        elif not (
-            owner_id := await self.bot.db.fetchval(
+        elif not await self.bot.db.fetchval(
                 """
                 DELETE FROM voicemaster.channels
                 WHERE channel_id = $1
                 RETURNING owner_id
                 """,
                 before.channel.id,
-            )
-        ):
+            ):
             return
 
         try:
