@@ -82,10 +82,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 if vc_role not in member.roles:
                     await member.add_roles(vc_role, reason="Vital Voicemaster: Added in vc role.")
                     logger.info(f"Added VC role {vc_role.name} to {member.name} in {member.guild.name}")
-            else:
-                if vc_role in member.roles:
-                    await member.remove_roles(vc_role, reason="Vital Voicemaster: Removed in vc role.")
-                    logger.info(f"Removed VC role {vc_role.name} from {member.name} in {member.guild.name}")
         except discord.HTTPException as e:
             logger.error(f"Error adding/removing role for {member.name} in {member.guild.name}: {e}")
         except Exception as e:
