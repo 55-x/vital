@@ -246,7 +246,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
 
     @Cog.listener("on_voice_state_update")
     async def on_voice_state_update(self, member: discord.Member, before: VoiceState, after: VoiceState):
-        # Only enqueue if joining a configured channel, and only if moving to a different channel
         if after.channel and (not before or before.channel != after.channel):
             configuration = await self.bot.db.fetchrow(
                 "SELECT * FROM voicemaster.configuration WHERE guild_id = $1",
@@ -261,27 +260,25 @@ class VoiceMaster(Cog, name="Voicemaster"):
     async def channel_creation_worker(self):
         while True:
             member, after = await self.queue.get()
-            await self.process_channel_creation(member, after) # Pass member and after state to process function.
-            self.queue.task_done() # signal that a formerly enqueued task is complete
+            await self.process_channel_creation(member, after)
+            self.queue.task_done()
 
     @channel_creation_worker.before_loop
     async def before_channel_creation_worker(self):
-        await self.bot.wait_until_ready()  # Ensure bot is ready
+        await self.bot.wait_until_ready()
 
     async def process_channel_creation(self, member: discord.Member, after: VoiceState):
         guild_id = member.guild.id
         lock = self.locks.setdefault(guild_id, asyncio.Lock())
 
-        async with lock: # Guild-specific Lock
+        async with lock:
             try:
                 await self._handle_channel_creation(member, after)
             except Exception as e:
                 print(f"[VoiceMaster] Channel creation error for {member}: {e}")
 
     async def _handle_channel_creation(self, member: discord.Member, after: VoiceState):
-        # --- Fetch Configuration ---
         guild = member.guild
-        configuration = None # Initialize configuration to None
 
         try:
             configuration = await self.bot.db.fetchrow(
@@ -293,9 +290,8 @@ class VoiceMaster(Cog, name="Voicemaster"):
             return
 
         if not configuration or configuration.get("channel_id") != after.channel.id:
-            return  # Exit if config is missing or if the channel ID doesn't match
-
-        # --- Rate Limiting ---
+            return
+        
         if retry_after := await self.ratelimit(guild.id, rate=1, per=2):
             try:
                 await member.move_to(member.voice.channel)
@@ -303,16 +299,13 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 print(f"Error moving member (rate limit fallback): {e}")
             return
 
-        # --- Congestion Handling ---
         if len(after.channel.members) > 25:
-            await self.handle_congestion(member, after)  # function to handle congestion
+            await self.handle_congestion(member, after)
 
-        # --- Channel Settings ---
         bitrate = configuration.get("bitrate") or guild.bitrate_limit
         region = configuration.get("region") or "us-central"
 
-        # --- Create Channel ---
-        channel = None # Initialize channel to None
+        channel = None
         try:
             channel = await guild.create_voice_channel(
                 name=f"{member.display_name}'s channel",
@@ -323,12 +316,11 @@ class VoiceMaster(Cog, name="Voicemaster"):
             )
         except discord.HTTPException as e:
             print(f"Error creating voice channel: {e}")
-            return  # Important: Exit if channel creation fails!
+            return
         except Exception as e:
             print(f"Unexpected error during channel creation: {e}")
             return
 
-        # --- Permissions ---
         try:
             await channel.set_permissions(
                 guild.default_role,
@@ -342,20 +334,17 @@ class VoiceMaster(Cog, name="Voicemaster"):
             )
         except discord.HTTPException as e:
             print(f"Error setting channel permissions: {e}")
-            # Decide: Should we still continue if permissions fail?  Probably not.
             try:
                 await channel.delete(reason="Failed to set permissions; deleting channel.")
             except:
-                pass # log
-            return # exit
+                pass
+            return
 
-        # --- Send Interface ---
         try:
             await self.send_interface(channel, member)
         except Exception as e:
             print(f"Error sending interface: {e}")
 
-        # --- Move Member ---
         try:
             await member.move_to(channel, reason="Vital Voicemaster: Created personal voice channel.")
         except HTTPException as e:
@@ -366,30 +355,20 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 pass
             return
 
-        # --- Database Update ---
-        connection = None  # Important: Initialize connection to None
-
         try:
-            connection = await self.bot.db.acquire()
-            async with connection.transaction():
-                await connection.execute(
-                    """
-                    INSERT INTO voicemaster.channels (guild_id, channel_id, owner_id)
-                    VALUES ($1, $2, $3)
-                    ON CONFLICT (channel_id) DO NOTHING  -- Avoid errors if the channel already exists
-                    """,
-                    guild.id,
-                    channel.id,
-                    member.id,
-                )
+            await self.bot.db.execute(
+                """
+                INSERT INTO voicemaster.channels (guild_id, channel_id, owner_id)
+                VALUES ($1, $2, $3)
+                ON CONFLICT (channel_id) DO NOTHING  -- Avoid errors if the channel already exists
+                """,
+                guild.id,
+                channel.id,
+                member.id,
+            )
         except Exception as db_error:
             print(f"Database error: {db_error}")
-        finally:
-            if connection:
-                await self.bot.db.release(connection)
 
-
-        # --- Role Management ---
         try:
             await self.manage_role(member, configuration.get("role_id"))
         except Exception as e:
