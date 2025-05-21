@@ -308,12 +308,30 @@ class VoiceMaster(Cog, name="Voicemaster"):
 
         channel = None
         try:
+            overwrites = {
+                guild.default_role: discord.PermissionOverwrite(
+                    view_channel=True,
+                    connect=True,
+                    speak=True,
+                    stream=True
+                ),
+                member: discord.PermissionOverwrite(
+                    view_channel=True,
+                    connect=True,
+                    speak=True,
+                    stream=True,
+                    move_members=True,
+                    mute_members=True
+                )
+            }
+            
             channel = await guild.create_voice_channel(
                 name=f"{member.display_name}'s channel",
                 category=guild.get_channel(configuration.get("category_id")) or after.channel.category,
                 reason=f"Vital Voicemaster: Created a voice channel for {member}",
                 bitrate=int(bitrate),
-                rtc_region=region
+                rtc_region=region,
+                overwrites=overwrites
             )
         except discord.HTTPException as e:
             print(f"Error creating voice channel: {e}")
@@ -321,18 +339,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
         except Exception as e:
             print(f"Unexpected error during channel creation: {e}")
             return
-
-        try:
-            await channel.set_permissions(
-                guild.default_role,
-                overwrite=discord.PermissionOverwrite(send_messages=False, add_reactions=False),
-            )
-            await channel.set_permissions(
-                member,
-                read_messages=True,
-                connect=True,
-                reason=f"Vital Voicemaster: Channel ownership granted to {member.name} ({member.id})",
-            )
         except discord.HTTPException as e:
             print(f"Error setting channel permissions: {e}")
             try:
