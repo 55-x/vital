@@ -637,17 +637,8 @@ class VoiceMaster(Cog, name="Voicemaster"):
         ):
             return True
         
-        if not ctx.command.qualified_name in [
-            "voicemaster unlockall",
-            "voicemaster leaderboard"
-            "voicemaster leaderboard search",
-            "voicemaster leaderboard top10",
-            "voicemaster leaderboard clear"
-        ]:
-
-            if not ctx.author.voice:
-
-                raise CommandError("You're not connected to a **voice channel**")
+        if not ctx.author.voice:
+            raise CommandError("You're not connected to a **voice channel**")
 
         elif not (
             owner_id := await self.bot.db.fetchval(
