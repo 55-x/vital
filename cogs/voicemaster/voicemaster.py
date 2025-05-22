@@ -631,6 +631,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
             "voicemaster leaderboard",
             "voicemaster leaderboard top10",
             "voicemaster leaderboard clear",
+            "voicemaster leaderboard search",
             "voicemaster unlockall",
             "manuallysort"
         ):
