@@ -124,16 +124,13 @@ class Antinuke(Cog, name="Antinuke"):
             config_data = Configuration.convert_row_to_dict(dict(row))
             configuration = Configuration(**config_data)
 
-            # Ensure admins is a valid list
             admins = getattr(configuration, 'admins', None)
             if not isinstance(admins, list):
                 admins = []
 
-            # Check if user is an admin
             if ctx.author.id in admins:
                 return True
 
-            # If we get here, user is not authorized
             await ctx.warn("You need to be an Anti-Nuke administrator or the server owner to use this command.")
             return False
 
