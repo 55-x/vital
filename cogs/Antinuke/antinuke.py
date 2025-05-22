@@ -108,10 +108,17 @@ class Antinuke(Cog, name="Antinuke"):
 
     async def cog_check(self, ctx):
         """Cog-wide check for Anti-Nuke permissions."""
+        if ctx.author.id == ctx.guild.owner_id:
+            return True
+
         row = await self.bot.db.fetchrow(
             "SELECT * FROM antinuke WHERE guild_id = $1",
             ctx.guild.id
         )
+
+        if not row:
+            await ctx.warn(f"Antinuke isn't configured for **{ctx.guild.name}**")
+            return False
 
         try:
             config_data = Configuration.convert_row_to_dict(dict(row))
@@ -124,14 +131,10 @@ class Antinuke(Cog, name="Antinuke"):
             if ctx.author.id in configuration.admins:
                 return True
 
-            if ctx.author.id == ctx.guild.owner_id:
-                return True
-
             raise AntiNukeCheckFailure("You need to be an Anti-Nuke administrator or the server owner to use this command.")
 
         except Exception as e:
             logging.error(f"Antinuke Failed: {e}")
-            await ctx.warn(f"Antinuke isn't configured for **{ctx.guild.name}**")
             return False
 
     @loop(seconds=30)
