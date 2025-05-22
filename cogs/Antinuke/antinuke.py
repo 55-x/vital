@@ -115,15 +115,17 @@ class Antinuke(Cog, name="Antinuke"):
             return True
 
         try:
+            if ctx.command.name == "config":
+                # Allow viewing config without being admin
+                return True
+                
             row = await self.bot.db.fetchrow(
                 "SELECT admins FROM antinuke WHERE guild_id = $1",
                 ctx.guild.id
             )
 
             if not row:
-                # Only warn for commands other than config
-                if ctx.command and ctx.command.name != "config":
-                    await ctx.warn(f"Antinuke isn't configured for **{ctx.guild.name}**")
+                await ctx.warn(f"Antinuke isn't configured for **{ctx.guild.name}**") 
                 return False
 
             admins = row.get('admins', [])
@@ -133,9 +135,7 @@ class Antinuke(Cog, name="Antinuke"):
             if ctx.author.id in admins:
                 return True
 
-            # Only warn for commands other than config
-            if ctx.command and ctx.command.name != "config":
-                await ctx.warn("You need to be an Anti-Nuke administrator or the server owner to use this command.")
+            await ctx.warn("You need to be an Anti-Nuke administrator or the server owner to use this command.")
             return False
 
         except Exception as e:
