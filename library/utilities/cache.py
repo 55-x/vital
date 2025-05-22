@@ -31,11 +31,11 @@ class Redis(StrictRedis):
         return values
 
 redis_client = Redis(
-    host=config.Authorization.Redis.host,
-    port=config.Authorization.Redis.port,
+    host='redis-11083.c325.us-east-1-4.ec2.redns.redis-cloud.com',
+    port=11083,
     decode_responses=True,
-    username=config.Authorization.Redis.username,
-    password=config.Authorization.Redis.password
+    username="default",
+    password="ypNRx31YzEwwbfPSmTXpkNlbng42f8vg"
 )
 
 def cache(ttl: int = 60):
