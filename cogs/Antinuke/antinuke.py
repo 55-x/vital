@@ -115,9 +115,6 @@ class Antinuke(Cog, name="Antinuke"):
             return True
 
         try:
-            if ctx.command.name == "config":
-                # Allow viewing config without being admin
-                return True
                 
             row = await self.bot.db.fetchrow(
                 "SELECT admins FROM antinuke WHERE guild_id = $1",
