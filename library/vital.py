@@ -70,7 +70,7 @@ class VitalSuper(AutoShardedBot):
         )
         self.ready: bool = False
         self.uptime: datetime.datetime = utcnow()
-        self.db: typing.Optional[asyncpg.Pool] = None  # Initialize db to None
+        self.db: typing.Optional[asyncpg.Pool] = None
         self.node: Node
         self.cache: Redis = redis_client
         self.session: ClientSession
@@ -78,10 +78,8 @@ class VitalSuper(AutoShardedBot):
         self.annoying_users: list = config.annoying_users
         self.admins: list = config.admin_ids
         self.voice_join_times = {}
-
-        # Add a cooldown dictionary to store command usage timestamps
-        self.command_cooldowns = {}  # {user_id: {command_name: datetime.datetime}}
-        self.cooldown_message_sent = {}  # {user_id: {command_name: bool}}
+        self.command_cooldowns = {}
+        self.cooldown_message_sent = {}
 
         self.run()
 

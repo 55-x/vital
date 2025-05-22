@@ -14,7 +14,7 @@ class Redis(StrictRedis):
         super().__init__(*args, **kwargs)
 
     async def add(self, key: str, *values: Any, **kwargs):
-        encoded_values = [ujson.dumps(value) if isinstance(value, (dict, list, tuple)) else value for value in values]
+        encoded_values = [ujson.dumps(value) if isinstance(value, (dict, list, tuple)) else str(value) for value in values]
         result = await super().sadd(key, *encoded_values)
         if "ex" in kwargs:
             await super().expire(key, kwargs["ex"])
