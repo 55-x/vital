@@ -116,7 +116,6 @@ class Moderation(Cog, name="Moderation"):
                     print(f"Ratelimited leaderboard update for guild {role.guild.id}. Retrying in {retry_after:.2f} seconds.")
                     return
                 
-                return
                 await member.add_roles(*roles_to_add, reason="Autorole")
                 
         except Exception as e:
@@ -251,7 +250,7 @@ class Moderation(Cog, name="Moderation"):
     )
     @commands.has_permissions(ban_members=True)
     @commands.cooldown(1, 30, commands.BucketType.guild)
-    async def massunban(self, ctx: VitalContext, *, reason: str = "No reason provided.") -> None:
+    async def massunban(self, ctx: VitalContext, *, reason: str = "No reason provided.") -> discord.Message:
         """
         Unbans everyone currently banned from the server.
         """
@@ -303,7 +302,7 @@ class Moderation(Cog, name="Moderation"):
     )
     @commands.has_permissions(moderate_members=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
-    async def timeout(self, ctx: VitalContext, member: Member = None, duration: str  = None, *, reason: str = "No reason provided") -> None:
+    async def timeout(self, ctx: VitalContext, member: Member = None, duration: str  = None, *, reason: str = "No reason provided") -> discord.Message:
         """
         Timeout a member from the server.
         """
@@ -348,7 +347,7 @@ class Moderation(Cog, name="Moderation"):
     )
     @commands.has_permissions(moderate_members=True)
     @commands.cooldown(1, 5, commands.BucketType.user)
-    async def untimeout(self, ctx: VitalContext, member: Member = None, *, reason: str = "No reason provided.") -> None:
+    async def untimeout(self, ctx: VitalContext, member: Member = None, *, reason: str = "No reason provided.") -> discord.Message:
         """
         Untimeout a member from the server
         """

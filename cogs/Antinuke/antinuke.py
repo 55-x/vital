@@ -108,31 +108,15 @@ class Antinuke(Cog, name="Antinuke"):
 
     async def cog_check(self, ctx):
         """Cog-wide check for Anti-Nuke permissions."""
-        try:
-            row = await self.bot.db.fetchrow(
-                "SELECT * FROM antinuke WHERE guild_id = $1",
-                ctx.guild.id
-            )
-            logging.info(f"Database row for guild {ctx.guild.id}: {row}") # CRITICAL LOGGING
-            if row is None:
-                if ctx.author.id == ctx.guild.owner_id:
-                    return True
-                raise AntiNukeCheckFailure("Anti-Nuke module is not yet configured.")
-        except Exception as e:
-            logging.error(f"Database error in AntiNuke cog_check: {e}")
-            await ctx.send("An error occurred while accessing the database. Please try again later or contact support.")
-            return False
-
-        if row is None:
-            if ctx.author.id == ctx.guild.owner_id:
-                return True
-            raise AntiNukeCheckFailure("Anti-Nuke module is not yet configured.")
+        row = await self.bot.db.fetchrow(
+            "SELECT * FROM antinuke WHERE guild_id = $1",
+            ctx.guild.id
+        )
 
         try:
             config_data = Configuration.convert_row_to_dict(dict(row))
             configuration = Configuration(**config_data)
 
-            # Use configuration.admins directly.
             if configuration.admins is None or not isinstance(configuration.admins, list):
                 logging.warning(f"Invalid admins list for guild {ctx.guild.id}. Treating as empty.")
                 configuration.admins = []
@@ -146,8 +130,8 @@ class Antinuke(Cog, name="Antinuke"):
             raise AntiNukeCheckFailure("You need to be an Anti-Nuke administrator or the server owner to use this command.")
 
         except Exception as e:
-            logging.error(f"Error processing AntiNuke configuration: {e}")
-            await ctx.send("An error occurred while processing the Anti-Nuke configuration. Please try again later or contact support.")
+            logging.error(f"Antinuke Failed: {e}")
+            await ctx.warn(f"Antinuke isn't configured for **{ctx.guild.name}**")
             return False
 
     @loop(seconds=30)
