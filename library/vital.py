@@ -24,7 +24,7 @@ from pomice import Node
 from library import config
 from library.utilities.context import VitalContext
 from library.tools import plural, human_join, tuuid
-from library.utilities.cache import VitalCache
+from library.utilities.cache import Redis, redis_client
 from library import load_patches
 from library.utilities.functions.permissions import has_permissions, CustomMissingPermissions
 from library.tools.network import ClientSession
@@ -72,7 +72,7 @@ class VitalSuper(AutoShardedBot):
         self.uptime: datetime.datetime = utcnow()
         self.db: typing.Optional[asyncpg.Pool] = None  # Initialize db to None
         self.node: Node
-        self.cache: VitalCache = VitalCache(self)
+        self.cache: Redis = redis_client
         self.session: ClientSession
         self.support_server: str = config.support_server
         self.annoying_users: list = config.annoying_users
