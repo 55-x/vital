@@ -1,45 +1,53 @@
-"""
-Vital
-© 2025–present 440c
-Licensed under the Eclipse Public License v2.0.
-Distributed on an "AS IS" basis, without warranties or conditions of any kind.
-Full license: https://www.eclipse.org/legal/epl-2.0/
-"""
+from redis.asyncio import StrictRedis          
+from functools import wraps
+import ujson
+from typing import Callable, TypeVar, ParamSpec, Any
+import hashlib
 
-from discord.ext import commands
-from collections import defaultdict
+T = TypeVar('T')
+P = ParamSpec('P')
 
+from library import config
 
-class VitalCache:
-    def __init__(self, bot):
-        self.bot = bot
-        self.fakepermissions = defaultdict(lambda: defaultdict(set))
+class Redis(StrictRedis):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
 
-    def __repr__(self):
-        """
-        Custom string representation for the VitalCache class that displays the number of items in its 
-        dictionaries and lists. Excludes non-relevant attributes.
-        """
-        item_count = sum(
-            len(getattr(self, attr)) 
-            for attr in dir(self) 
-            if isinstance(getattr(self, attr), (dict, list))
-        )
-        return f'<{self.__class__.__name__} items={item_count}>'
+    async def add(self, key: str, *values: Any, **kwargs):
+        encoded_values = [ujson.dumps(value) if isinstance(value, (dict, list, tuple)) else value for value in values]
+        result = await super().sadd(key, *encoded_values)
+        if "ex" in kwargs:
+            await super().expire(key, kwargs["ex"])
+        return result
 
-    async def _load_fake_permissions(self) -> None:
-        """
-        Loads fake permissions from the database into the cache.
-        """
-        self.fakepermissions.clear()
+    async def get(self, key: str):
+        _values = await super().smembers(key)
+        values = []
+        for value in _values:
+            try:
+                values.append(ujson.loads(value))
+            except (ujson.JSONDecodeError, TypeError):
+                values.append(value)
+        return values
 
-        query = 'SELECT guild_id, role_id, permission FROM fake_permissions'
-        async with self.bot.db.execute(query) as cursor:
-            async for guild_id, role_id, permission in cursor:
-                self.fakepermissions[guild_id][role_id].add(permission)
+redis_client = Redis(
+    host=config.Authorization.Redis.host,
+    port=config.Authorization.Redis.port,
+    decode_responses=True,
+    username=config.Authorization.Redis.username,
+    password=config.Authorization.Redis.password
+)
 
-    async def initialize_settings_cache(self) -> None:
-        """
-        Initializes the settings cache by loading the fake permissions.
-        """
-        await self._load_fake_permissions()
+def cache(ttl: int = 60):
+    def decorator(func: Callable[P, T]) -> Callable[P, T]:
+        @wraps(func)
+        async def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
+            key = hashlib.md5(f"{func.__name__}{str(args)}{str(kwargs)}".encode()).hexdigest()
+            cached = await redis_client.get(key)
+            if cached:
+                return cached[0]
+            result = await func(*args, **kwargs)
+            await redis_client.add(key, result, ex=ttl)
+            return result
+        return wrapper
+    return decorator

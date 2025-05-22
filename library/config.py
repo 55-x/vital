@@ -40,6 +40,15 @@ class Authorization:
     """
     Vital's API authorization
     """
+    
+    class Redis:
+
+        host='redis-11083.c325.us-east-1-4.ec2.redns.redis-cloud.com',
+        port=11083,
+        decode_responses=True,
+        username="default",
+        password="ypNRx31YzEwwbfPSmTXpkNlbng42f8vg"
+
     coinbasemarket: str = "11925c03-4b56-495c-96b0-d0c8d3a44c67"
 
     class Spotify:

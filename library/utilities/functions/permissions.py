@@ -1,16 +1,14 @@
-"""
-Vital
-© 2025–present 440c
-Licensed under the Eclipse Public License v2.0.
-Distributed on an "AS IS" basis, without warranties or conditions of any kind.
-Full license: https://www.eclipse.org/legal/epl-2.0/
-"""
-
 import discord
-import typing
-from discord import Forbidden
 from discord.ext import commands
 from discord.ext.commands import Context
+from discord.ext import commands
+from discord.ext.commands import Context
+from typing import Union
+import hashlib
+
+from library.utilities.cache import redis_client
+
+fake_perm_map = {}
 
 class CustomMissingPermissions(commands.CheckFailure):
     def __init__(self, missing_permissions):
@@ -28,11 +26,32 @@ def has_permissions(**perms: bool) -> commands.check:
         raise TypeError(f"Invalid permission(s): {', '.join(invalid)}")
 
     async def predicate(ctx: Context) -> bool:
-        author_roles = [r.id for r in ctx.author.roles]
-        actual_permissions = ctx.author.guild_permissions
+        if hasattr(ctx, 'original_author_id'):
+            member = ctx.guild.get_member(ctx.original_author_id)
+            if not member:
+                return False
+            author = member
+        else:
+            author = ctx.author
+
+        cache_key = hashlib.md5(
+            f"perms:{author.id}:{ctx.guild.id}:{str(perms)}".encode()
+        ).hexdigest()
+
+        cached = await redis_client.get(cache_key)
+        if cached:
+            cached_result = cached[0]
+            if isinstance(cached_result, bool):
+                if not cached_result:
+                    missing = await redis_client.get(f"{cache_key}:missing")
+                    if missing and missing[0]:
+                        raise CustomMissingPermissions(missing[0])
+                return cached_result
+
+        author_roles = [r.id for r in author.roles]
+        actual_permissions = author.guild_permissions
 
         fake_permissions = set()
-        fake_perm_map = ctx.bot.cache.fakepermissions.get(ctx.guild.id, {})
         for role_id in author_roles:
             perms_for_role = fake_perm_map.get(role_id, [])
             fake_permissions.update(perms_for_role)
@@ -52,11 +71,14 @@ def has_permissions(**perms: bool) -> commands.check:
 
         if missing:
             formatted_perms = [perm.replace('_', ' ').replace('guild', 'server').title() for perm in missing]
+            await redis_client.add(cache_key, False, ex=60)
+            await redis_client.add(f"{cache_key}:missing", formatted_perms, ex=60)
             raise CustomMissingPermissions(formatted_perms)
         if forbidden:
             formatted_perms = [perm.replace('_', ' ').replace('guild', 'server').title() for perm in forbidden]
             raise commands.ForbiddenError(f"You are not allowed to have: {', '.join(formatted_perms)}")
 
+        await redis_client.add(cache_key, True, ex=60)
         return True
 
     return commands.check(predicate)
