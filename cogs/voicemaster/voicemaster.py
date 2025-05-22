@@ -637,7 +637,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
         ):
             return True
         
-        if not ctx.command in [
+        if not ctx.command.qualified_name in [
             "voicemaster unlockall",
             "voicemaster leaderboard"
             "voicemaster leaderboard search",
