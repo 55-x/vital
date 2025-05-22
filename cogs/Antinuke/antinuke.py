@@ -106,39 +106,31 @@ class Antinuke(Cog, name="Antinuke"):
     async def cog_unload(self) -> None:
         self.revalidate_config.cancel()
 
-    async def cog_check(self, ctx):
-        """Cog-wide check for Anti-Nuke permissions."""
-        if not ctx.guild:
-            return False
-            
-        if ctx.author.id == ctx.guild.owner_id:
+    async def cog_check(self, ctx: VitalContext) -> bool:
+        if ctx.command.name == "admin":
+            if not ctx.author.id == ctx.guild.owner_id:
+                raise CommandError(
+                    "You must be the **server owner** to run this command."
+                )
+
             return True
 
-        try:
-                
-            row = await self.bot.db.fetchrow(
-                "SELECT admins FROM antinuke WHERE guild_id = $1",
-                ctx.guild.id
+        admins = set(
+            await self.bot.db.fetchval(
+                """
+                SELECT admins FROM antinuke
+                WHERE guild_id = $1
+                """,
+                ctx.guild.id,
             )
+            or []
+        )
+        admins.add(ctx.guild.owner_id)
 
-            if not row:
-                await ctx.warn(f"Antinuke isn't configured for **{ctx.guild.name}**") 
-                return False
+        if not ctx.author.id in admins:
+            raise CommandError("You must be an **antinuke admin** to run this command.")
 
-            admins = row.get('admins', [])
-            if not isinstance(admins, list):
-                admins = []
-
-            if ctx.author.id in admins:
-                return True
-
-            await ctx.warn("You need to be an Anti-Nuke administrator or the server owner to use this command.")
-            return False
-
-        except Exception as e:
-            self.logger.error(f"Antinuke Check Failed: {e}")
-            await ctx.warn("An error occurred while checking permissions.")
-            return False
+        return True
 
     @loop(seconds=30)
     async def revalidate_config(self):
