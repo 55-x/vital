@@ -34,16 +34,16 @@ class VoiceMaster(Cog, name="Voicemaster"):
     def __init__(self, bot: VitalSuper) -> None:
         self.bot: VitalSuper = bot
         self.queue = asyncio.Queue()
-        self.locks: dict[int, asyncio.Lock] = {}  # Guild-specific locks
+        self.locks: dict[int, asyncio.Lock] = {}
         self.bot.add_view(Interface(bot))
-        self.ratelimit_buckets = {} # guild: [last called]
+        self.ratelimit_buckets = {}
         self.moving_members = {}
-        self.automatic_role_bucket = {} # member.id: [last applied]
+        self.automatic_role_bucket = {}
 
     async def cog_load(self) -> None:
         self.leaderboard_sync.start()
         self.voicemaster_empty.start()
-        self.channel_creation_worker.start()  # Start task on cog load
+        self.channel_creation_worker.start()
         schedule_deletion: List[int] = []
 
         for row in await self.bot.db.fetch("SELECT channel_id FROM voicemaster.channels"):
@@ -205,22 +205,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 
                 description = "\n".join(lines)
 
-            #if not rows: # bucket issue - should not be here
-            #    bucket = f"voicemaster:leaderboard:no_rows"
-            #else:
-            #    bucket = f"voicemaster:leaderboard"
-            
-            #if retry_after := ratelimiter(bucket=bucket, key=guild, rate=2, per=5):
-            #    try:
-            #        return
-            #    except HTTPException:
-            #        pass
-            #    return
-
-            #if retry_after:
-            #    print(f"Ratelimited leaderboard update for guild {guild.id}. Retrying in {retry_after:.2f} seconds.")
-            #    return
-
             embed = discord.Embed(
                 title="Voice Leaderboard - Top 10",
                 description=description,
@@ -239,7 +223,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
             except discord.HTTPException as e:
                 print(f"Failed to edit message in guild {guild.id}: {e}")
 
-                
+
     @Cog.listener("on_voice_state_update")
     async def on_voice_join_create(self, member: discord.Member, before: VoiceState, after: VoiceState):
         if after.channel and (not before or before.channel != after.channel):
@@ -275,28 +259,24 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 print(f"[VoiceMaster] Channel creation error for {member}: {e}")
 
     async def get_or_create_category(self, guild: discord.Guild, original_category: discord.CategoryChannel) -> discord.CategoryChannel:
-        # Find all categories that start with the original name
         voice_categories = [c for c in guild.categories 
                             if c.name.startswith(original_category.name)]
         
-        # Check each category's capacity
         for category in voice_categories:
-            if len(category.channels) < 50:  # Discord's limit is 50 channels per category
+            if len(category.channels) < 50:
                 return category
                 
-        # If all categories are full, create a new one
         try:
             new_category_name = f"{original_category.name} {len(voice_categories) + 1}"
             new_category = await guild.create_category(
                 name=new_category_name,
                 position=original_category.position + len(voice_categories)
             )
-            # Copy permissions from original category
             await new_category.edit(overwrites=original_category.overwrites)
             return new_category
         except Exception as e:
             print(f"Error creating new category: {e}")
-            return original_category  # Fallback to original category
+            return original_category
 
     async def _handle_channel_creation(self, member: discord.Member, after: VoiceState):
         guild = member.guild
@@ -327,7 +307,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
         bitrate = configuration.get("bitrate") or guild.bitrate_limit
         region = configuration.get("region") or "us-central"
 
-        # Get category or create new one if full
         original_category = guild.get_channel(configuration.get("category_id")) or after.channel.category
         target_category = await self.get_or_create_category(guild, original_category)
 
@@ -461,7 +440,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
             except discord.HTTPException as e:
                 print(f"Error adding role to member: {e}")
 
-    # Automatic VC roles
     @Cog.listener("on_voice_state_update")
     async def automatic_role(self, member: discord.Member, before: discord.VoiceState, after: discord.VoiceState):
         if member.bot:
@@ -472,10 +450,8 @@ class VoiceMaster(Cog, name="Voicemaster"):
 
         now = asyncio.get_event_loop().time()
 
-        # Check for existing rate limit entry for this member
         last_applied = self.automatic_role_bucket.get(user_id)
-        if last_applied and now - last_applied < 2:  # 2 second cooldown
-            #logger.warning(f"Ratelimited automatic_role for user {user_id} in guild {guild_id}.")
+        if last_applied and now - last_applied < 2:
             return
 
         vc_role_id = await self.get_vc_role_id(guild_id)
@@ -501,7 +477,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
             elif before.channel and not after.channel:
                 await self.apply_vc_role(member, vc_role, add=False)
         finally:
-            # Update rate limit entry AFTER applying the role
             self.automatic_role_bucket[user_id] = now
 
     @Cog.listener("on_voice_state_update")
@@ -1490,7 +1465,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
     @cooldown(1, 30, BucketType.user)
     @has_permissions(administrator=True)
     async def voicemaster_unlockall(self, ctx: VitalContext) -> discord.Message:
-        # First get the category_id from configuration
         config = await self.bot.db.fetchrow(
             """
             SELECT category_id FROM voicemaster.configuration WHERE guild_id = $1
@@ -1506,7 +1480,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
             return await ctx.send("Could not find the voice master category.")
         
         unlocked_count = 0
-        # Get all voice channels in the category
         for voice_channel in category.voice_channels:
             try:
                 overwrites = {
@@ -1606,7 +1579,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
         failed = 0
         total_members_to_move = 0
 
-        # Iterate through voice channels and stage channels
         for vc in ctx.guild.voice_channels:
             for member in vc.members:
                 if member.voice and member.voice.channel != destination_channel:
@@ -1625,7 +1597,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
         self.moving_members[guild_id] = 0
 
         try:
-            # Move members from voice channels
             for vc in ctx.guild.voice_channels:
                 for member in vc.members:
                     if member.voice and member.voice.channel == destination_channel:
@@ -1658,15 +1629,14 @@ class VoiceMaster(Cog, name="Voicemaster"):
                     except discord.HTTPException as e:
                         await ctx.warn(f"Failed to move {member.mention} due to a network error: {e}")
                         failed += 1
-                    await asyncio.sleep(0.1)  # Ratelimit (adjust as needed)
+                    await asyncio.sleep(0.1)
         finally:
             end_time = monotonic()
             elapsed_time = end_time - start_time
             moves_per_second = moved / elapsed_time if elapsed_time > 0 else 0
-            remaining_members = total_members_to_move - moved - failed # subtracting failed moved as well
+            remaining_members = total_members_to_move - moved - failed
             estimated_time_remaining = remaining_members / moves_per_second if moves_per_second > 0 else float('inf')
 
-            # Clean up the moving_members entry
             if guild_id in self.moving_members:
                 del self.moving_members[guild_id]
 
