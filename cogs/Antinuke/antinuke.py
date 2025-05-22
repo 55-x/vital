@@ -108,30 +108,34 @@ class Antinuke(Cog, name="Antinuke"):
 
     async def cog_check(self, ctx):
         """Cog-wide check for Anti-Nuke permissions."""
+        if not ctx.guild:
+            return False
+            
         if ctx.author.id == ctx.guild.owner_id:
             return True
 
         try:
             row = await self.bot.db.fetchrow(
-                "SELECT * FROM antinuke WHERE guild_id = $1",
+                "SELECT admins FROM antinuke WHERE guild_id = $1",
                 ctx.guild.id
             )
 
             if not row:
-                await ctx.warn(f"Antinuke isn't configured for **{ctx.guild.name}**")
+                # Only warn for commands other than config
+                if ctx.command and ctx.command.name != "config":
+                    await ctx.warn(f"Antinuke isn't configured for **{ctx.guild.name}**")
                 return False
 
-            config_data = Configuration.convert_row_to_dict(dict(row))
-            configuration = Configuration(**config_data)
-
-            admins = getattr(configuration, 'admins', None)
+            admins = row.get('admins', [])
             if not isinstance(admins, list):
                 admins = []
 
             if ctx.author.id in admins:
                 return True
 
-            await ctx.warn("You need to be an Anti-Nuke administrator or the server owner to use this command.")
+            # Only warn for commands other than config
+            if ctx.command and ctx.command.name != "config":
+                await ctx.warn("You need to be an Anti-Nuke administrator or the server owner to use this command.")
             return False
 
         except Exception as e:
