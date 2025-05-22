@@ -1835,6 +1835,57 @@ class VoiceMaster(Cog, name="Voicemaster"):
         )
 
     @leaderboard.command(
+        name="search",
+        usage="<member>",
+        example="@user"
+    )
+    async def leaderboard_search(self, ctx: VitalContext, member: discord.Member = None):
+        """
+        Search for a specific member in the voice leaderboard.
+        """
+        member = member or ctx.author
+
+        data = await self.bot.db.fetchrow(
+            """
+            SELECT user_id, total_voice_time
+            FROM voicemaster.leaderboard
+            WHERE guild_id = $1 AND user_id = $2
+            """,
+            ctx.guild.id, member.id
+        )
+
+        if not data:
+            return await ctx.send(f"No voice activity found for {member.mention}.")
+
+        time_str = str(timedelta(seconds=data['total_voice_time']))
+        
+        # Get member's rank
+        rank = await self.bot.db.fetchval(
+            """
+            SELECT COUNT(*) + 1 
+            FROM voicemaster.leaderboard 
+            WHERE guild_id = $1 
+            AND total_voice_time > (
+                SELECT total_voice_time 
+                FROM voicemaster.leaderboard 
+                WHERE guild_id = $1 AND user_id = $2
+            )
+            """,
+            ctx.guild.id, member.id
+        )
+
+        embed = discord.Embed(
+            title="Voice Stats",
+            description=f"Stats for {member.mention}",
+            color=config.Color.default
+        )
+        embed.add_field(name="Rank", value=f"#{rank}")
+        embed.add_field(name="Total Time", value=time_str)
+        embed.set_thumbnail(url=member.display_avatar)
+        
+        return await ctx.send(embed=embed)
+
+    @leaderboard.command(
         name="top10",
     )
     async def leaderboard_top10(self, ctx: VitalContext):
