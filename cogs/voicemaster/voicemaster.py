@@ -239,6 +239,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
             except discord.HTTPException as e:
                 print(f"Failed to edit message in guild {guild.id}: {e}")
 
+                
     @Cog.listener("on_voice_state_update")
     async def on_voice_join_create(self, member: discord.Member, before: VoiceState, after: VoiceState):
         if after.channel and (not before or before.channel != after.channel):
@@ -273,6 +274,30 @@ class VoiceMaster(Cog, name="Voicemaster"):
             except Exception as e:
                 print(f"[VoiceMaster] Channel creation error for {member}: {e}")
 
+    async def get_or_create_category(self, guild: discord.Guild, original_category: discord.CategoryChannel) -> discord.CategoryChannel:
+        # Find all categories that start with the original name
+        voice_categories = [c for c in guild.categories 
+                            if c.name.startswith(original_category.name)]
+        
+        # Check each category's capacity
+        for category in voice_categories:
+            if len(category.channels) < 50:  # Discord's limit is 50 channels per category
+                return category
+                
+        # If all categories are full, create a new one
+        try:
+            new_category_name = f"{original_category.name} {len(voice_categories) + 1}"
+            new_category = await guild.create_category(
+                name=new_category_name,
+                position=original_category.position + len(voice_categories)
+            )
+            # Copy permissions from original category
+            await new_category.edit(overwrites=original_category.overwrites)
+            return new_category
+        except Exception as e:
+            print(f"Error creating new category: {e}")
+            return original_category  # Fallback to original category
+
     async def _handle_channel_creation(self, member: discord.Member, after: VoiceState):
         guild = member.guild
 
@@ -302,6 +327,10 @@ class VoiceMaster(Cog, name="Voicemaster"):
         bitrate = configuration.get("bitrate") or guild.bitrate_limit
         region = configuration.get("region") or "us-central"
 
+        # Get category or create new one if full
+        original_category = guild.get_channel(configuration.get("category_id")) or after.channel.category
+        target_category = await self.get_or_create_category(guild, original_category)
+
         channel = None
         try:
             overwrites = {
@@ -323,7 +352,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
             
             channel = await guild.create_voice_channel(
                 name=f"{member.display_name}'s channel",
-                category=guild.get_channel(configuration.get("category_id")) or after.channel.category,
+                category=target_category,
                 reason=f"Vital Voicemaster: Created a voice channel for {member}",
                 bitrate=int(bitrate),
                 rtc_region=region,
@@ -374,7 +403,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
         except Exception as e:
             print(f"Error managing role: {e}")
 
-
     async def handle_congestion(self, member: discord.Member, after: VoiceState):
         sorted_members = sorted(after.channel.members, key=lambda m: m.joined_at or m.id)
         position = sorted_members.index(member) + 1
@@ -389,7 +417,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
             )
         except discord.HTTPException as e:
             print(f"Error sending congestion message: {e}")
-
 
     async def send_interface(self, channel: discord.VoiceChannel, member: discord.Member):
         embed = Embed(
@@ -421,8 +448,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
         try:
             await channel.send(content=member.mention, embed=embed, view=Interface(self.bot))
         except discord.HTTPException as e:
-            print(f"Error sending interface message: {e}") # Handle if bot cannot send messages to the channel
-
+            print(f"Error sending interface message: {e}")
 
     async def manage_role(self, member: discord.Member, role_id: int):
         if not role_id:
@@ -433,7 +459,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
             try:
                 await member.add_roles(role, reason=f"Vital Voicemaster: Given owner role to {member.name} ({member.id})")
             except discord.HTTPException as e:
-                print(f"Error adding role to member: {e}") # Handle if the bot cannot add roles to the member
+                print(f"Error adding role to member: {e}")
 
     # Automatic VC roles
     @Cog.listener("on_voice_state_update")
