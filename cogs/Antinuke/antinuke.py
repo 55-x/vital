@@ -111,30 +111,35 @@ class Antinuke(Cog, name="Antinuke"):
         if ctx.author.id == ctx.guild.owner_id:
             return True
 
-        row = await self.bot.db.fetchrow(
-            "SELECT * FROM antinuke WHERE guild_id = $1",
-            ctx.guild.id
-        )
-
-        if not row:
-            await ctx.warn(f"Antinuke isn't configured for **{ctx.guild.name}**")
-            return False
-
         try:
+            row = await self.bot.db.fetchrow(
+                "SELECT * FROM antinuke WHERE guild_id = $1",
+                ctx.guild.id
+            )
+
+            if not row:
+                await ctx.warn(f"Antinuke isn't configured for **{ctx.guild.name}**")
+                return False
+
             config_data = Configuration.convert_row_to_dict(dict(row))
             configuration = Configuration(**config_data)
 
-            if configuration.admins is None or not isinstance(configuration.admins, list):
-                logging.warning(f"Invalid admins list for guild {ctx.guild.id}. Treating as empty.")
-                configuration.admins = []
+            # Ensure admins is a valid list
+            admins = getattr(configuration, 'admins', None)
+            if not isinstance(admins, list):
+                admins = []
 
-            if ctx.author.id in configuration.admins:
+            # Check if user is an admin
+            if ctx.author.id in admins:
                 return True
 
-            raise AntiNukeCheckFailure("You need to be an Anti-Nuke administrator or the server owner to use this command.")
+            # If we get here, user is not authorized
+            await ctx.warn("You need to be an Anti-Nuke administrator or the server owner to use this command.")
+            return False
 
         except Exception as e:
-            logging.error(f"Antinuke Failed: {e}")
+            self.logger.error(f"Antinuke Check Failed: {e}")
+            await ctx.warn("An error occurred while checking permissions.")
             return False
 
     @loop(seconds=30)
