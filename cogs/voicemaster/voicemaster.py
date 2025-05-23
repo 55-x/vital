@@ -47,6 +47,15 @@ class VoiceMaster(Cog, name="Voicemaster"):
         schedule_deletion: List[int] = []
 
         try:
+            # Get all configured categories from database
+            categories = await self.bot.db.fetch(
+                """
+                SELECT DISTINCT category_id, guild_id 
+                FROM voicemaster.configuration
+                """
+            )
+
+            # First handle database cleanup
             rows = await self.bot.db.fetch(
                 """
                 SELECT channel_id, guild_id 
@@ -74,6 +83,28 @@ class VoiceMaster(Cog, name="Voicemaster"):
                     except Exception as e:
                         logger.error(f"Unexpected error deleting channel {channel_id}: {e}")
                     schedule_deletion.append(channel_id)
+
+            # Then check all categories for empty channels
+            for cat_row in categories:
+                guild = self.bot.get_guild(cat_row["guild_id"])
+                if not guild:
+                    continue
+
+                category = guild.get_channel(cat_row["category_id"])
+                if not category:
+                    continue
+
+                # Check all voice channels in this category
+                for channel in category.voice_channels:
+                    if not channel.members:
+                        try:
+                            await channel.delete(reason="Vital Voicemaster: Flushing empty voice channels")
+                            schedule_deletion.append(channel.id)
+                            logger.info(f"Deleted empty voice channel {channel.id} in category {category.name}")
+                        except discord.HTTPException as e:
+                            logger.error(f"Failed to delete channel {channel.id}: {e}")
+                        except Exception as e:
+                            logger.error(f"Unexpected error deleting channel {channel.id}: {e}")
 
             if schedule_deletion:
                 try:
