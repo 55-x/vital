@@ -116,6 +116,8 @@ class Moderation(Cog, name="Moderation"):
                     print(f"Ratelimited leaderboard update for guild {role.guild.id}. Retrying in {retry_after:.2f} seconds.")
                     return
                 
+                return 
+                
                 await member.add_roles(*roles_to_add, reason="Autorole")
                 
         except Exception as e:
