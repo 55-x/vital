@@ -101,6 +101,9 @@ class VitalSuper(AutoShardedBot):
         self.session = ClientSession()
         await self.create_pool()
         await self.load_extension("jishaku")
+        for guild in self.guilds:
+            if not guild.chunked:
+                await guild.chunk()
 
         print("""
     ▄   ▄█    ▄▄▄▄▀ ██   █     
