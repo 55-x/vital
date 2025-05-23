@@ -147,12 +147,17 @@ class VoiceMaster(Cog, name="Voicemaster"):
             if not guild:
                 continue
 
-            category = guild.get_channel(category_id)
-            if not category:
+            original_category = guild.get_channel(category_id) 
+            if not original_category:
                 continue
 
-            for channel in guild.voice_channels:
-                if channel.category and channel.category.name.startswith(category.name):
+            # Get all categories that start with the same name as the original category
+            voice_categories = [c for c in guild.categories 
+                              if c.name.startswith(original_category.name)]
+
+            # Check all voice channels in matching categories
+            for category in voice_categories:
+                for channel in category.voice_channels:
                     if not channel.members:
                         is_voicemaster = await self.bot.db.fetchrow(
                             "SELECT channel_id FROM voicemaster.channels WHERE channel_id = $1 AND guild_id = $2",
