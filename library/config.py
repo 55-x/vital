@@ -8,7 +8,7 @@ Full license: https://www.eclipse.org/legal/epl-2.0/
 # Enable alpha token when in development mode.
 alpha: str = "MTM2NzI2MTgzOTQ3NzU3MTc5NA.GiFIQ7.M8s3GPijASR1IMvj_A9pufgwTnMo9b-J3Img3Q" # Vital Alpha
 token: str = "MTM3MjE1OTkwODEyODEwMDM2Mg.GAGo6m.ddrSWClxaC0txDVFkxuJRrf2PqLrMPfKNvQmP0" # Vital
-v2: str = "MTM3MDM5MzE0NDk4NTc4MDI0NA.GoONA5.20cwUhUyFxwIae9H1BbXe_8PfvAXO1T3GoUvpU" # Vital V2
+v2: str = "MTM3NDE4Njc3Nzc2NTc0NDY1MQ.GOVm65.U8ulLEPLaqoUJbDn4o_HMbzlOpneq7xnrdP73U" # Vital V2
 owner_ids = [110267825616084992, 1365002561937084588] # ozu's id, dar's id
 admin_ids = [
     315600386230714368, # Ian
