@@ -47,74 +47,56 @@ class VoiceMaster(Cog, name="Voicemaster"):
         schedule_deletion: List[int] = []
 
         try:
-            # Get all configured categories from database
-            categories = await self.bot.db.fetch(
+            # Get base categories from configuration
+            configured_categories = await self.bot.db.fetch(
                 """
-                SELECT DISTINCT category_id, guild_id 
+                SELECT category_id, guild_id 
                 FROM voicemaster.configuration
                 """
             )
 
-            # First handle database cleanup
-            rows = await self.bot.db.fetch(
-                """
-                SELECT channel_id, guild_id 
-                FROM voicemaster.channels
-                """
-            )
-            
-            for row in rows:
-                channel_id: int = row.get("channel_id")
-                guild_id: int = row.get("guild_id")
-                
-                if not guild_id:
-                    schedule_deletion.append(channel_id)
-                    continue
-                    
-                channel = self.bot.get_channel(channel_id)
-                guild = self.bot.get_guild(guild_id)
-                
-                if not guild or not channel or not channel.members:
-                    try:
-                        if channel:
-                            await channel.delete(reason="Vital Voicemaster: Flushing empty voice channels")
-                    except discord.HTTPException as e:
-                        logger.error(f"Failed to delete channel {channel_id}: {e}")
-                    except Exception as e:
-                        logger.error(f"Unexpected error deleting channel {channel_id}: {e}")
-                    schedule_deletion.append(channel_id)
-
-            # Then check all categories for empty channels 
-            for cat_row in categories:
-                guild = self.bot.get_guild(cat_row["guild_id"])
+            # Process each guild's configuration
+            for config in configured_categories:
+                guild = self.bot.get_guild(config["guild_id"])
                 if not guild:
                     continue
 
-                base_category = guild.get_channel(cat_row["category_id"]) 
+                # Get the base category
+                base_category = guild.get_channel(config["category_id"])
                 if not base_category:
                     continue
 
-                # Extract base name without numbers and emojis
-                base_name = base_category.name.split('・')[0].strip() if '・' in base_category.name else base_category.name.split(' ')[0]
+                # Get base category name without any numbers or separators
+                base_name = base_category.name.split()[0]
 
-                # Find all categories starting with same base name
+                # Find all categories that start with the base name
                 voice_categories = [c for c in guild.categories 
-                          if c.name.startswith(base_name)]
+                        if c.name.lower().startswith(base_name.lower())]
 
-                # Check all matching categories
+                # Check each matching category
                 for category in voice_categories:
-                    # Check all voice channels in this category
+                    # Check each voice channel in the category
                     for channel in category.voice_channels:
                         if not channel.members:
-                            try:
-                                await channel.delete(reason="Vital Voicemaster: Flushing empty voice channels")
-                                schedule_deletion.append(channel.id)
-                                logger.info(f"Deleted empty voice channel {channel.id} in category {category.name}")
-                            except discord.HTTPException as e:
-                                logger.error(f"Failed to delete channel {channel.id}: {e}")
-                            except Exception as e:
-                                logger.error(f"Unexpected error deleting channel {channel.id}: {e}")
+                            is_voicemaster = await self.bot.db.fetchval(
+                                """
+                                SELECT channel_id FROM voicemaster.channels 
+                                WHERE channel_id = $1 AND guild_id = $2
+                                """, 
+                                channel.id, guild.id
+                            )
 
+                            if is_voicemaster:
+                                try:
+                                    await channel.delete(reason="Vital Voicemaster: Removing empty voice channel")
+                                    schedule_deletion.append(channel.id)
+                                    logger.info(f"Deleted empty channel {channel.id} in category {category.name}")
+                                except discord.HTTPException as e:
+                                    logger.error(f"Failed to delete channel {channel.id}: {e}")
+                                except Exception as e:
+                                    logger.error(f"Unexpected error deleting channel {channel.id}: {e}")
+
+            # Clean up deleted channels from database
             if schedule_deletion:
                 try:
                     await self.bot.db.executemany(
@@ -124,10 +106,10 @@ class VoiceMaster(Cog, name="Voicemaster"):
                         """,
                         [(cid,) for cid in schedule_deletion]
                     )
-                    logger.info(f"Cleaned up {len(schedule_deletion)} invalid voice channels")
+                    logger.info(f"Cleaned up {len(schedule_deletion)} channels from database")
                 except Exception as e:
-                    logger.error(f"Failed to clean up voice channels from database: {e}")
-                
+                    logger.error(f"Failed to clean up channels from database: {e}")
+
         except Exception as e:
             logger.error(f"Error during voice channel cleanup: {e}")
 
