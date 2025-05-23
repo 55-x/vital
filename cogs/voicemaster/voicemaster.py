@@ -1074,8 +1074,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
                     unmute_channel_id_1,
                     unmute_channel_id_2,
                     bypass_role,
-                    in_vc_role,
-                    role_id
+                    in_vc_role
                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
                 """,
                 ctx.guild.id,
@@ -1085,6 +1084,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 leaderboard.id,
                 leaderboard_message.id,
                 unmute_1.id,
+                unmute_2.id,
                 bypass_role.id,
                 in_vc_role.id,
                 None
