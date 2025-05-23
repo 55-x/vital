@@ -53,6 +53,7 @@ class VitalSuper(AutoShardedBot):
             case_insensitive=True,
             strip_after_prefix=True,
             max_messages=1000,
+            command_attrs=dict(hidden=True),
             allowed_mentions=AllowedMentions(
                 everyone=False,
                 roles=False,
@@ -66,7 +67,6 @@ class VitalSuper(AutoShardedBot):
             help_command=None,
             owner_ids=config.owner_ids,
             shard_count=1,
-            heartbeat_timeout=120,
         )
         self.ready: bool = False
         self.uptime: datetime.datetime = utcnow()
@@ -282,6 +282,10 @@ class VitalSuper(AutoShardedBot):
                 f"Error occurred while performing command **{ctx.command.qualified_name}**. Use this error code `{error_code}` to report to the"
                 f" developers in the [support server]({config.support_server})"
             )
+        
+    async def on_guild_join(self, guild: discord.Guild):
+        if not guild.chunked:
+            await guild.chunk(cache=True)
 
     async def process_commands(self, message: Message) -> None:
         """Processes commands after checking for cooldowns."""
