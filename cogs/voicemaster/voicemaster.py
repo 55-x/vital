@@ -1086,7 +1086,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 unmute_1.id,
                 unmute_2.id,
                 bypass_role.id,
-                in_vc_role.id
+                in_vc_role.id if in_vc_role else None
             )
 
             return await ctx.approve(
