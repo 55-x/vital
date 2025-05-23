@@ -1080,7 +1080,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 interface.id,
                 unmute_2.id,
                 leaderboard.id,
-                leaderboard_message,
+                leaderboard_message.id,
                 unmute_1.id,
                 unmute_2.id,
                 bypass_role.id,
