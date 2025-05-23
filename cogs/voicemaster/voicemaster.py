@@ -898,35 +898,59 @@ class VoiceMaster(Cog, name="Voicemaster"):
             if retry_after:
                 return await ctx.warn(f"Rate limited. Please try again in {retry_after:.0f} seconds.")
 
-            category = await ctx.guild.create_category("Voice Calls")
-            await asyncio.sleep(1) # Add delay between channel creations
+            progress_msg = await ctx.send("Setting up VoiceMaster channels... (0/6)")
             
-            leaderboard = await category.create_text_channel("Leaderboard")
-            await asyncio.sleep(1)
-            
-            interface = await category.create_text_channel("Voice-Controls")
-            await asyncio.sleep(1)
-            
-            unmute_1 = await category.create_voice_channel("Unmute Yourself")
-            await asyncio.sleep(1)
-            
-            unmute_2 = await category.create_voice_channel("Unmute Yourself")
-            await asyncio.sleep(1)
-            
-            channel = await category.create_voice_channel("Join To Create")
-            await asyncio.sleep(1)
-            
-            bypass_role = await ctx.guild.create_role(
-                name='vc bypass',
-                reason="Vital Voicemaster: Created voice bypass role.",
-                permissions=discord.Permissions.none()
-            )
+            # Create channels
+            try:
+                category = await ctx.guild.create_category("Voice Calls")
+                await asyncio.sleep(2)
+                await progress_msg.edit(content="Setting up VoiceMaster channels... (1/6)")
+                
+                leaderboard = await category.create_text_channel("Leaderboard")
+                await asyncio.sleep(2)
+                await progress_msg.edit(content="Setting up VoiceMaster channels... (2/6)")
+                
+                interface = await category.create_text_channel("Voice-Controls")
+                await asyncio.sleep(2)
+                await progress_msg.edit(content="Setting up VoiceMaster channels... (3/6)")
+                
+                unmute_1 = await category.create_voice_channel("Unmute Yourself")
+                await asyncio.sleep(2)
+                await progress_msg.edit(content="Setting up VoiceMaster channels... (4/6)")
+                
+                unmute_2 = await category.create_voice_channel("Join to Create")
+                await asyncio.sleep(2)
+                await progress_msg.edit(content="Setting up VoiceMaster channels... (5/6)")
+                
+            except discord.Forbidden:
+                await ctx.warn("I don't have permission to create channels.")
+                return
+            except discord.HTTPException as e:
+                await ctx.warn(f"Failed to create channels: {str(e)}")
+                return
 
-            in_vc_role = await ctx.guild.create_role(
-                name="vc",
-                reason="Vital Voicemaster: Created in-vc role.", 
-                permissions=discord.Permissions.none()
-            )
+            # Create roles
+            try:
+                await progress_msg.edit(content="Creating roles...")
+                bypass_role = await ctx.guild.create_role(
+                    name='vc bypass',
+                    reason="Vital Voicemaster: Created voice bypass role.",
+                    permissions=discord.Permissions.none()
+                )
+                await asyncio.sleep(2)
+
+                in_vc_role = await ctx.guild.create_role(
+                    name="vc",
+                    reason="Vital Voicemaster: Created in-vc role.", 
+                    permissions=discord.Permissions.none()
+                )
+                await asyncio.sleep(2)
+            except discord.Forbidden:
+                await ctx.warn("I don't have permission to create roles.")
+                return
+            except discord.HTTPException as e:
+                await ctx.warn(f"Failed to create roles: {str(e)}")
+                return
 
             overwrite = discord.PermissionOverwrite(
                 send_messages=False,
@@ -943,41 +967,36 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 view_channel=True
             )
 
-            await leaderboard.set_permissions(ctx.guild.default_role, overwrite=overwrite)
-            await category.set_permissions(bypass_role, overwrite=overwrite2)
-            await interface.set_permissions(ctx.guild.default_role, overwrite=overwrite)
-
-            rows = await self.bot.db.fetch(
-                """
-                SELECT user_id, total_voice_time
-                FROM voicemaster.leaderboard
-                WHERE guild_id = $1
-                ORDER BY total_voice_time DESC
-                LIMIT 10
-                """,
-                ctx.guild.id
-            )
-
-            lines = []
-            for index, row in enumerate(rows, start=1):
-                member = ctx.guild.get_member(row['user_id'])
-                name = member.display_name if member else f"<@{row['user_id']}>"
-                time_str = str(timedelta(seconds=row['total_voice_time'])) 
-                lines.append(f"**{index}. [{name}](https://discord.com/users/{row['user_id']})** — `{time_str}`")
-
-            leaderboard_message = await leaderboard.send(
-                embed=discord.Embed(
-                    title="Voice Leaderboard - Top 10",
-                    description="\n".join(lines),
-                    timestamp=utcnow()                    
-                ).set_author(
-                    name=ctx.guild.name,
-                    icon_url=ctx.guild.icon
-                ).set_footer(
-                    text="Last Updated:"
+            # Set up permissions
+            try:
+                await progress_msg.edit(content="Setting up permissions...")
+                overwrite = discord.PermissionOverwrite(
+                    send_messages=False,
+                    read_message_history=True,
+                    view_channel=True,
+                    create_public_threads=False,
+                    create_private_threads=False,
+                    send_messages_in_threads=False,
                 )
-            )
-        
+
+                overwrite2 = discord.PermissionOverwrite(
+                    connect=True,
+                    speak=True,
+                    view_channel=True
+                )
+
+                await leaderboard.set_permissions(ctx.guild.default_role, overwrite=overwrite)
+                await category.set_permissions(bypass_role, overwrite=overwrite2) 
+                await interface.set_permissions(ctx.guild.default_role, overwrite=overwrite)
+                await unmute_1.set_permissions(ctx.guild.default_role, connect=True)
+                await unmute_2.set_permissions(ctx.guild.default_role, connect=True)
+            except discord.Forbidden:
+                await ctx.warn("I don't have permission to set channel permissions.")
+                return
+            except discord.HTTPException as e:
+                await ctx.warn(f"Failed to set permissions: {str(e)}")
+                return
+            
             embed = Embed(
                 color=config.Color.default,
                 title="Voice Controls", 
@@ -1010,6 +1029,37 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 view=Interface(self.bot),
             )
 
+            rows = await self.bot.db.fetch(
+                """
+                SELECT user_id, total_voice_time
+                FROM voicemaster.leaderboard
+                WHERE guild_id = $1
+                ORDER BY total_voice_time DESC
+                LIMIT 10
+                """,
+                ctx.guild.id
+            )
+
+            lines = []
+            for index, row in enumerate(rows, start=1):
+                member = ctx.guild.get_member(row['user_id'])
+                name = member.display_name if member else f"<@{row['user_id']}>"
+                time_str = str(timedelta(seconds=row['total_voice_time']))
+                lines.append(f"**{index}. [{name}](https://discord.com/users/{row['user_id']})** — `{time_str}`")
+
+            leaderboard_message = await leaderboard.send(
+                embed=discord.Embed(
+                    title="Voice Leaderboard - Top 10",
+                    description="\n".join(lines),
+                    timestamp=utcnow()                    
+                ).set_author(
+                    name=ctx.guild.name,
+                    icon_url=ctx.guild.icon
+                ).set_footer(
+                    text="Last Updated:"
+                )
+            )
+
             await self.bot.db.execute(
                 """
                 INSERT INTO voicemaster.configuration (
@@ -1028,9 +1078,9 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 ctx.guild.id,
                 category.id,
                 interface.id,
-                channel.id,
+                unmute_2.id,
                 leaderboard.id,
-                leaderboard_message.id,
+                leaderboard_message,
                 unmute_1.id,
                 unmute_2.id,
                 bypass_role.id,
@@ -1042,9 +1092,10 @@ class VoiceMaster(Cog, name="Voicemaster"):
             )
             
         except discord.Forbidden:
-            return await ctx.warn("I don't have the required permissions to set up VoiceMaster.")
+            await ctx.warn("I don't have the required permissions to set up VoiceMaster.")
         except Exception as e:
             return await ctx.warn(f"An error occurred while setting up VoiceMaster: {str(e)}")
+        
 
     @voicemaster.command(name="reset", aliases=["resetserver"])
     @cooldown(1, 60, BucketType.guild)
