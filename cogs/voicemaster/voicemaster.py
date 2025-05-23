@@ -46,23 +46,50 @@ class VoiceMaster(Cog, name="Voicemaster"):
         self.channel_creation_worker.start()
         schedule_deletion: List[int] = []
 
-        for row in await self.bot.db.fetch("SELECT channel_id FROM voicemaster.channels"):
-            channel_id: int = row.get("channel_id")
-            channel = self.bot.get_channel(channel_id)
-
-            if not channel or not channel.members:
-                try:
-                    if channel:
-                        await channel.delete(reason="Vital Voicemaster: Flushing empty voice channels")
-                except HTTPException:
-                    pass
-                schedule_deletion.append(channel_id)
-
-        if schedule_deletion:
-            await self.bot.db.executemany(
-                "DELETE FROM voicemaster.channels WHERE channel_id = $1",
-                [(cid,) for cid in schedule_deletion]
+        try:
+            rows = await self.bot.db.fetch(
+                """
+                SELECT channel_id, guild_id 
+                FROM voicemaster.channels
+                """
             )
+            
+            for row in rows:
+                channel_id: int = row.get("channel_id")
+                guild_id: int = row.get("guild_id")
+                
+                if not guild_id:
+                    schedule_deletion.append(channel_id)
+                    continue
+                    
+                channel = self.bot.get_channel(channel_id)
+                guild = self.bot.get_guild(guild_id)
+                
+                if not guild or not channel or not channel.members:
+                    try:
+                        if channel:
+                            await channel.delete(reason="Vital Voicemaster: Flushing empty voice channels")
+                    except HTTPException as e:
+                        logger.error(f"Failed to delete channel {channel_id}: {e}")
+                    except Exception as e:
+                        logger.error(f"Unexpected error deleting channel {channel_id}: {e}")
+                    schedule_deletion.append(channel_id)
+
+            if schedule_deletion:
+                try:
+                    await self.bot.db.executemany(
+                        """
+                        DELETE FROM voicemaster.channels 
+                        WHERE channel_id = $1
+                        """,
+                        [(cid,) for cid in schedule_deletion]
+                    )
+                    logger.info(f"Cleaned up {len(schedule_deletion)} invalid voice channels")
+                except Exception as e:
+                    logger.error(f"Failed to clean up voice channels from database: {e}")
+                    
+        except Exception as e:
+            logger.error(f"Error during voice channel cleanup: {e}")
 
     async def get_vc_role_id(self, guild_id: int) -> int | None:
         try:
@@ -111,33 +138,43 @@ class VoiceMaster(Cog, name="Voicemaster"):
             guild_id = config.get("guild_id")
             category_id = config.get("category_id")
 
-            category = self.bot.get_channel(category_id)
+            guild = self.bot.get_guild(guild_id)
+            if not guild:
+                continue
+
+            category = guild.get_channel(category_id)
             if not category:
                 continue
 
-            guild = self.bot.get_guild(guild_id)
-
             for channel in guild.voice_channels:
-                if channel.members:
-                    continue
-                    
-                is_voicemaster = await self.bot.db.fetchrow(
-                    "SELECT channel_id FROM voicemaster.channels WHERE channel_id = $1 AND guild_id = $2",
-                    channel.id, guild_id
-                )
-                
-                if is_voicemaster:
-                    try:
-                        await channel.delete(reason="Vital Voicemaster: Flushing empty voice channels")
-                        schedule_deletion.append(channel.id)
-                    except HTTPException:
-                        pass
+                if channel.category and channel.category.name.startswith(category.name):
+                    if not channel.members:
+                        is_voicemaster = await self.bot.db.fetchrow(
+                            "SELECT channel_id FROM voicemaster.channels WHERE channel_id = $1 AND guild_id = $2",
+                            channel.id, guild_id
+                        )
+                        
+                        if is_voicemaster:
+                            try:
+                                await channel.delete(reason="Vital Voicemaster: Flushing empty voice channels")
+                                schedule_deletion.append(channel.id)
+                            except discord.HTTPException as e:
+                                print(f"Failed to delete channel {channel.id}: {e}")
+                            except Exception as e:
+                                print(f"Unexpected error deleting channel {channel.id}: {e}")
 
         if schedule_deletion:
-            await self.bot.db.executemany(
-                "DELETE FROM voicemaster.channels WHERE channel_id = $1",
-                [(cid,) for cid in schedule_deletion]
-            )
+            try:
+                await self.bot.db.executemany(
+                    "DELETE FROM voicemaster.channels WHERE channel_id = $1",
+                    [(cid,) for cid in schedule_deletion]
+                )
+            except Exception as e:
+                print(f"Failed to clean up channels from database: {e}")
+
+    @voicemaster_empty.before_loop
+    async def before_voicemaster_empty(self):
+        await self.bot.wait_until_ready()
 
     @tasks.loop(minutes=1)
     async def leaderboard_sync(self):
@@ -597,6 +634,26 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 pass
 
         if list(filter(lambda m: not m.bot, before.channel.members)):
+            return
+
+        # Get original category name to check if this channel is in a VM category
+        original_category = await self.bot.db.fetchval(
+            """
+            SELECT category_id FROM voicemaster.configuration
+            WHERE guild_id = $1
+            """,
+            member.guild.id
+        )
+        
+        if not original_category:
+            return
+            
+        original_category = member.guild.get_channel(original_category)
+        if not original_category:
+            return
+            
+        # Check if channel's category starts with original VM category name
+        if not before.channel.category or not before.channel.category.name.startswith(original_category.name):
             return
 
         elif not await self.bot.db.fetchval(
