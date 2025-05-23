@@ -893,12 +893,28 @@ class VoiceMaster(Cog, name="Voicemaster"):
             )
 
         try:
+            # Add rate limit check before creating channels
+            retry_after = await self.ratelimit(ctx.guild.id, rate=1, per=60)
+            if retry_after:
+                return await ctx.warn(f"Rate limited. Please try again in {retry_after:.0f} seconds.")
+
             category = await ctx.guild.create_category("Voice Calls")
+            await asyncio.sleep(1) # Add delay between channel creations
+            
             leaderboard = await category.create_text_channel("Leaderboard")
+            await asyncio.sleep(1)
+            
             interface = await category.create_text_channel("Voice-Controls")
+            await asyncio.sleep(1)
+            
             unmute_1 = await category.create_voice_channel("Unmute Yourself")
+            await asyncio.sleep(1)
+            
             unmute_2 = await category.create_voice_channel("Unmute Yourself")
+            await asyncio.sleep(1)
+            
             channel = await category.create_voice_channel("Join To Create")
+            await asyncio.sleep(1)
             
             bypass_role = await ctx.guild.create_role(
                 name='vc bypass',
@@ -908,7 +924,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
 
             in_vc_role = await ctx.guild.create_role(
                 name="vc",
-                reason="Vital Voicemaster: Created in-vc role.",
+                reason="Vital Voicemaster: Created in-vc role.", 
                 permissions=discord.Permissions.none()
             )
 
@@ -946,7 +962,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
             for index, row in enumerate(rows, start=1):
                 member = ctx.guild.get_member(row['user_id'])
                 name = member.display_name if member else f"<@{row['user_id']}>"
-                time_str = str(timedelta(seconds=row['total_voice_time']))
+                time_str = str(timedelta(seconds=row['total_voice_time'])) 
                 lines.append(f"**{index}. [{name}](https://discord.com/users/{row['user_id']})** — `{time_str}`")
 
             leaderboard_message = await leaderboard.send(
@@ -963,8 +979,8 @@ class VoiceMaster(Cog, name="Voicemaster"):
             )
         
             embed = Embed(
-                color=config.Color.default, 
-                title="Voice Controls",
+                color=config.Color.default,
+                title="Voice Controls", 
                 description="Click the buttons below to control your voice channel!",
             )
             embed.set_author(
