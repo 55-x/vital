@@ -13,6 +13,7 @@ from library.utilities.context import VitalContext
 from library.tools.ratelimit import ratelimiter
 from library.tools.variables import dangerous_permissions
 
+# Fixed
 
 class VitalFlags(
     FlagConverter,
