@@ -94,9 +94,12 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 if not base_category:
                     continue
 
-                # Find all categories starting with same name
+                # Extract base name without numbers and emojis
+                base_name = base_category.name.split('・')[0].strip() if '・' in base_category.name else base_category.name.split(' ')[0]
+
+                # Find all categories starting with same base name
                 voice_categories = [c for c in guild.categories 
-                          if c.name.startswith(base_category.name)]
+                          if c.name.startswith(base_name)]
 
                 # Check all matching categories
                 for category in voice_categories:
@@ -553,13 +556,13 @@ class VoiceMaster(Cog, name="Voicemaster"):
         finally:
             self.automatic_role_bucket[user_id] = now
 
-    @Cog.listener("on_voice_state_update")
+    @Cog.listener("on_voice_state_update") 
     async def automatic_unmute(self, member: discord.Member, before: VoiceState, after: VoiceState):
         """
         Automatically unmute, undeafen, and move users to the join-to-create channel.
         """
 
-        if before.channel == after.channel:
+        if before.channel == after.channel or not after.channel:
             return
 
         try:
