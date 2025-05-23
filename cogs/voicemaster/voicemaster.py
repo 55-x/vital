@@ -1115,12 +1115,9 @@ class VoiceMaster(Cog, name="Voicemaster"):
             """,
             ctx.guild.id,
         ):
-            for channel in (
-                channel
-                for channel_id in channel_ids
-                if (channel := ctx.guild.get_channel(channel_id))
-            ):
-                await channel.delete()
+            for channel_id in channel_ids.values():
+                if (channel := ctx.guild.get_channel(channel_id)):
+                    await channel.delete()
 
             return await ctx.approve("Reset the **VoiceMaster** configuration")
         else:
