@@ -275,14 +275,16 @@ class VoiceMaster(Cog, name="Voicemaster"):
     async def on_voice_join_create(self, member: discord.Member, before: VoiceState, after: VoiceState):
         if not after.channel:
             return
+
+        if before.channel == after.channel:
+            return
             
-        if not before or before.channel != after.channel:
-            configuration = await self.bot.db.fetchrow(
-                "SELECT * FROM voicemaster.configuration WHERE guild_id = $1",
+        configuration = await self.bot.db.fetchrow(
+            "SELECT * FROM voicemaster.configuration WHERE guild_id = $1",
                 member.guild.id,
             )
-            if configuration and configuration.get("channel_id") == after.channel.id and after.channel.id != configuration.get("unmute_channel_id"):
-                await self.queue.put((member, after))
+        if configuration and configuration.get("channel_id") == after.channel.id and after.channel.id != configuration.get("unmute_channel_id"):
+            await self.queue.put((member, after))
 
     @tasks.loop(seconds=1)
     async def channel_creation_worker(self):
