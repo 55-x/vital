@@ -40,6 +40,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
         self.ratelimit_buckets = {}
         self.moving_members = {}
         self.automatic_role_bucket = {}
+        self.unmute_moves = set()  # Track members being moved from unmute channels
 
     async def cog_load(self) -> None:
         try:
@@ -307,7 +308,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 await message.edit(embed=embed)
             except discord.HTTPException as e:
                 print(f"Failed to edit message in guild {guild.id}: {e}")
-
     @Cog.listener("on_voice_state_update")
     async def on_voice_join_create(self, member: discord.Member, before: VoiceState, after: VoiceState):
         # Skip if no channel change or member is a bot
@@ -338,6 +338,12 @@ class VoiceMaster(Cog, name="Voicemaster"):
             # Only proceed if joining the join-to-create channel
             if after.channel.id != configuration["channel_id"]:
                 return
+
+            # Skip if member was just moved from unmute channel
+            if member.id in self.unmute_moves:
+                self.unmute_moves.discard(member.id)
+                # Wait a moment then create channel
+                await asyncio.sleep(1)
                 
             logger.info(f"Member {member.name} joined join-to-create channel {after.channel.id}")
             
@@ -348,12 +354,12 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 if retry_after:
                     logger.warning(f"Rate limited for guild {guild_id}, retry after {retry_after}")
                     return
-                        
+                
+                # Create the channel
                 await self._handle_channel_creation(member, after)
-
+                        
         except Exception as e:
             logger.error(f"Error in on_voice_join_create: {e}")
-            return
 
     async def _handle_unmute_channel(self, member: discord.Member, configuration: dict):
         """Handle unmuting and moving member from unmute channels"""
@@ -365,6 +371,8 @@ class VoiceMaster(Cog, name="Voicemaster"):
             # Get the join-to-create channel
             join_to_create_channel = member.guild.get_channel(configuration["channel_id"])
             if join_to_create_channel:
+                # Mark member as being moved from unmute channel
+                self.unmute_moves.add(member.id)
                 # Move member to join-to-create channel
                 await member.move_to(join_to_create_channel, reason="Vital Voicemaster: Moved from unmute channel")
                 logger.info(f"Moved {member.name} from unmute channel to join-to-create")
@@ -373,8 +381,12 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 
         except discord.HTTPException as e:
             logger.error(f"Error handling unmute channel for {member.name}: {e}")
+            # Remove from tracking set if move failed
+            self.unmute_moves.discard(member.id)
         except Exception as e:
             logger.error(f"Unexpected error in unmute channel handler: {e}")
+            # Remove from tracking set if move failed
+            self.unmute_moves.discard(member.id)
 
     async def _handle_channel_creation(self, member: discord.Member, after: VoiceState):
         guild = member.guild
