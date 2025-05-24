@@ -282,13 +282,11 @@ class VoiceMaster(Cog, name="Voicemaster"):
             "SELECT channel_id, unmute_channel_id_1, unmute_channel_id_2 FROM voicemaster.configuration WHERE guild_id = $1",
             member.guild.id,
         )
-        if configuration and after.channel.id == configuration.get("channel_id") and after.channel.id not in (configuration.get("unmute_channel_id_1"), configuration.get("unmute_channel_id_2")):
-            self.queue.put_nowait((member, after))
 
-    async def process_channel_creation_queue(self):
-        member, after = await self.queue.get()
-        await self.process_channel_creation(member, after)
-        self.queue.task_done()
+        if configuration and after.channel.id == configuration.get("channel_id"):
+            unmute_channel_ids = {configuration.get("unmute_channel_id_1"), configuration.get("unmute_channel_id_2")}
+            if after.channel.id not in (id for id in unmute_channel_ids if id is not None):
+                asyncio.create_task(self.process_channel_creation(member, after))
 
     async def process_channel_creation(self, member: discord.Member, after: VoiceState):
         guild_id = member.guild.id
