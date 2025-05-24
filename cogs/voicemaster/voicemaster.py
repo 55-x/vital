@@ -39,6 +39,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
         self.ratelimit_buckets = {}
         self.moving_members = {}
         self.automatic_role_bucket = {}
+        self.channel_creation_worker = tasks.loop(seconds=5)(self.process_channel_creation_queue)
 
     async def cog_load(self) -> None:
         self.leaderboard_sync.start()
@@ -281,9 +282,13 @@ class VoiceMaster(Cog, name="Voicemaster"):
             "SELECT channel_id, unmute_channel_id_1, unmute_channel_id_2 FROM voicemaster.configuration WHERE guild_id = $1",
             member.guild.id,
         )
-
         if configuration and after.channel.id == configuration.get("channel_id") and after.channel.id not in (configuration.get("unmute_channel_id_1"), configuration.get("unmute_channel_id_2")):
-            asyncio.create_task(self.process_channel_creation(member, after))
+            self.queue.put_nowait((member, after))
+
+    async def process_channel_creation_queue(self):
+        member, after = await self.queue.get()
+        await self.process_channel_creation(member, after)
+        self.queue.task_done()
 
     async def process_channel_creation(self, member: discord.Member, after: VoiceState):
         guild_id = member.guild.id
@@ -297,12 +302,12 @@ class VoiceMaster(Cog, name="Voicemaster"):
 
     async def get_or_create_category(self, guild: discord.Guild, original_category: discord.CategoryChannel) -> discord.CategoryChannel:
         voice_categories = [c for c in guild.categories if c.name.startswith(original_category.name)]
-        
+
         # Check existing categories first
         for category in voice_categories:
             if len(category.channels) < 50:
                 return category
-        
+
         # If no suitable category is found, create a new one
         try:
             new_category_name = f"{original_category.name} {len(voice_categories) + 1}"
