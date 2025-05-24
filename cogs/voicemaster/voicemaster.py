@@ -41,6 +41,9 @@ class VoiceMaster(Cog, name="Voicemaster"):
         self.automatic_role_bucket = {}
         self.channel_creation_worker = tasks.loop(seconds=5)(self.process_channel_creation_queue)
 
+    async def process_channel_creation_queue(self):
+        pass
+
     async def cog_load(self) -> None:
         self.leaderboard_sync.start()
         self.voicemaster_empty.start()
