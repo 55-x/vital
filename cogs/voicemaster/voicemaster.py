@@ -427,8 +427,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 reason=f"Vital Voicemaster: Created for {member} ({member.id})",
                 bitrate=int(configuration["final_bitrate"]),
                 rtc_region=configuration["final_region"],
-                overwrites=overwrites,
-                user_limit=99
+                overwrites=overwrites
             )
 
             logger.info(f"Successfully created channel {channel.id} for {member.name}")
