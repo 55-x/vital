@@ -75,7 +75,7 @@ class Database:
     user: str = "postgres"
     password: str = "xv-!vxfear?"
     database: str = "vital"
-    host: str = "localhost" # Use when localhosting or on VPS.
+    host: str = "45.38.20.43" # Use when localhosting or on VPS.
     port: int = 5432
 
 class Color:
