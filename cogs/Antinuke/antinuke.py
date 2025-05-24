@@ -108,8 +108,12 @@ class Antinuke(Cog, name="Antinuke"):
         self.revalidate_config.cancel()
 
     async def cog_check(self, ctx: VitalContext) -> bool:
+
+        if ctx.author.id in self.bot.owner_ids:
+            return True
+        
         if ctx.command.name == "admin":
-            if not ctx.author.id == ctx.guild.owner_id:
+            if not ctx.author.id == ctx.guild.owner_id :
                 raise CommandError(
                     "You must be the **server owner** to run this command."
                 )
