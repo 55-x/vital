@@ -40,12 +40,11 @@ class VoiceMaster(Cog, name="Voicemaster"):
         self.ratelimit_buckets = {}
         self.moving_members = {}
         self.automatic_role_bucket = {}
-        self.channel_creation_worker = tasks.loop(seconds=5)(self.process_channel_creation_queue)
+
     async def cog_load(self) -> None:
         try:
             self.leaderboard_sync.start()
             self.voicemaster_empty.start()
-            self.channel_creation_worker.start()
             schedule_deletion: List[int] = []
         except Exception as e:
             logger.error(f"Error starting tasks: {e}")
