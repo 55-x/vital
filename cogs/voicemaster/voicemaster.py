@@ -1,6 +1,7 @@
 import discord
 import asyncio
 import logging
+import contextlib
 from discord import Embed, HTTPException, Message, RateLimited, VoiceState
 from discord.ext.commands import (
     Greedy,
@@ -40,14 +41,15 @@ class VoiceMaster(Cog, name="Voicemaster"):
         self.moving_members = {}
         self.automatic_role_bucket = {}
         self.channel_creation_worker = tasks.loop(seconds=5)(self.process_channel_creation_queue)
-
-    async def process_channel_creation_queue(self):
-        pass
-
     async def cog_load(self) -> None:
-        self.leaderboard_sync.start()
-        self.voicemaster_empty.start()
-        self.channel_creation_worker.start()
+        try:
+            self.leaderboard_sync.start()
+            self.voicemaster_empty.start()
+            self.channel_creation_worker.start()
+            schedule_deletion: List[int] = []
+        except Exception as e:
+            logger.error(f"Error starting tasks: {e}")
+            raise
         schedule_deletion: List[int] = []
 
         try:
@@ -289,17 +291,14 @@ class VoiceMaster(Cog, name="Voicemaster"):
         if configuration and after.channel.id == configuration.get("channel_id"):
             unmute_channel_ids = {configuration.get("unmute_channel_id_1"), configuration.get("unmute_channel_id_2")}
             if after.channel.id not in (id for id in unmute_channel_ids if id is not None):
-                asyncio.create_task(self.process_channel_creation(member, after))
+                guild_id = member.guild.id
+                lock = self.locks.setdefault(guild_id, asyncio.Lock())
 
-    async def process_channel_creation(self, member: discord.Member, after: VoiceState):
-        guild_id = member.guild.id
-        lock = self.locks.setdefault(guild_id, asyncio.Lock())
-
-        async with lock:
-            try:
-                await self._handle_channel_creation(member, after)
-            except Exception as e:
-                logger.error(f"[VoiceMaster] Channel creation error for {member}: {e}")
+                async with lock:
+                    try:
+                        await self._handle_channel_creation(member, after)
+                    except Exception as e:
+                        logger.error(f"[VoiceMaster] Channel creation error for {member}: {e}")
 
     async def get_or_create_category(self, guild: discord.Guild, original_category: discord.CategoryChannel) -> discord.CategoryChannel:
         voice_categories = [c for c in guild.categories if c.name.startswith(original_category.name)]
@@ -396,11 +395,14 @@ class VoiceMaster(Cog, name="Voicemaster"):
             await member.move_to(channel, reason="Vital Voicemaster: Created personal voice channel.")
         except HTTPException as e:
             print(f"Error moving member to the channel: {e}")
-            try:
-                await channel.delete(reason=f"Unable to move {member.name} ({member.id})")
-            except:
-                pass
-            return
+        try:
+            await channel.delete(reason=f"Unable to move {member.name} ({member.id})")
+        except:
+            print(f"Error moving member to the channel: {e}")
+        try:
+            await channel.delete(reason=f"Unable to move {member.name} ({member.id})")
+        except:
+            pass
 
         try:
             await self.bot.db.execute(
@@ -632,13 +634,8 @@ class VoiceMaster(Cog, name="Voicemaster"):
         if not deleted_owner_id:
             return
 
-        try:
-            await before.channel.delete()
-        except HTTPException:
-            pass
-
     async def cog_check(self, ctx: VitalContext) -> bool:
-        if ctx.command.qualified_name in (
+        allowed_commands = {
             "voicemaster",
             "voicemaster fixinterface",
             "voicemaster setup",
@@ -657,8 +654,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
             "voicemaster leaderboard search",
             "voicemaster unlockall",
             "manuallysort"
-        ):
-            return True
+        }
         
         if not ctx.author.voice:
             raise CommandError("You're not connected to a **voice channel**")
