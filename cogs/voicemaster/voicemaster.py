@@ -614,6 +614,12 @@ class VoiceMaster(Cog, name="Voicemaster"):
         if not deleted_owner_id:
             return
 
+        # Delete the channel if it's empty
+        try:
+            await before.channel.delete(reason="Vital Voicemaster: Channel empty, removing")
+        except discord.HTTPException:
+            pass
+
     async def cog_check(self, ctx: VitalContext) -> bool:
         allowed_commands = {
             "voicemaster",
