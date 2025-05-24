@@ -308,6 +308,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 await message.edit(embed=embed)
             except discord.HTTPException as e:
                 print(f"Failed to edit message in guild {guild.id}: {e}")
+                
     @Cog.listener("on_voice_state_update")
     async def on_voice_join_create(self, member: discord.Member, before: VoiceState, after: VoiceState):
         # Skip if no channel change or member is a bot
@@ -344,6 +345,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 self.unmute_moves.discard(member.id)
                 # Wait a moment then create channel
                 await asyncio.sleep(1)
+                # Continue to create channel after unmute move
                 
             logger.info(f"Member {member.name} joined join-to-create channel {after.channel.id}")
             
