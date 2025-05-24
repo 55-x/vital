@@ -319,7 +319,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
             guild_id = member.guild.id
             configuration = await self.bot.db.fetchrow(
                 """
-                SELECT channel_id 
+                SELECT channel_id, unmute_channel_id_1, unmute_channel_id_2
                 FROM voicemaster.configuration 
                 WHERE guild_id = $1 AND channel_id IS NOT NULL
                 """,
@@ -328,6 +328,11 @@ class VoiceMaster(Cog, name="Voicemaster"):
             
             if not configuration:
                 logger.debug(f"No voicemaster configuration found for guild {guild_id}")
+                return
+
+            # Check if user joined an unmute channel
+            if after.channel.id in (configuration["unmute_channel_id_1"], configuration["unmute_channel_id_2"]):
+                await self._handle_unmute_channel(member, configuration)
                 return
 
             # Only proceed if joining the join-to-create channel
@@ -349,6 +354,27 @@ class VoiceMaster(Cog, name="Voicemaster"):
         except Exception as e:
             logger.error(f"Error in on_voice_join_create: {e}")
             return
+
+    async def _handle_unmute_channel(self, member: discord.Member, configuration: dict):
+        """Handle unmuting and moving member from unmute channels"""
+        try:
+            # Unmute and undeafen the user
+            await member.edit(mute=False, deafen=False, reason="Vital Voicemaster: Unmuted in unmute channel")
+            logger.info(f"Unmuted and undeafened {member.name}")
+            
+            # Get the join-to-create channel
+            join_to_create_channel = member.guild.get_channel(configuration["channel_id"])
+            if join_to_create_channel:
+                # Move member to join-to-create channel
+                await member.move_to(join_to_create_channel, reason="Vital Voicemaster: Moved from unmute channel")
+                logger.info(f"Moved {member.name} from unmute channel to join-to-create")
+            else:
+                logger.error(f"Join-to-create channel {configuration['channel_id']} not found")
+                
+        except discord.HTTPException as e:
+            logger.error(f"Error handling unmute channel for {member.name}: {e}")
+        except Exception as e:
+            logger.error(f"Unexpected error in unmute channel handler: {e}")
 
     async def _handle_channel_creation(self, member: discord.Member, after: VoiceState):
         guild = member.guild
