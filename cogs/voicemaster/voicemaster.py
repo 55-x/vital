@@ -278,11 +278,11 @@ class VoiceMaster(Cog, name="Voicemaster"):
             return
 
         configuration = await self.bot.db.fetchrow(
-            "SELECT channel_id, unmute_channel_id FROM voicemaster.configuration WHERE guild_id = $1",
+            "SELECT channel_id, unmute_channel_id_1, unmute_channel_id_2 FROM voicemaster.configuration WHERE guild_id = $1",
             member.guild.id,
         )
 
-        if configuration and after.channel.id == configuration.get("channel_id") and after.channel.id != configuration.get("unmute_channel_id"):
+        if configuration and after.channel.id == configuration.get("channel_id") and after.channel.id not in (configuration.get("unmute_channel_id_1"), configuration.get("unmute_channel_id_2")):
             asyncio.create_task(self.process_channel_creation(member, after))
 
     async def process_channel_creation(self, member: discord.Member, after: VoiceState):
