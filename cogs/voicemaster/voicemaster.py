@@ -361,7 +361,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
 
             target_category = await self.get_or_create_category(guild, original_category)
             if not target_category:
-                return
+                target_category = original_category
 
             # Pre-define permission overwrites
             overwrites = {
@@ -392,6 +392,9 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 user_limit=99  # Set a reasonable limit
             )
 
+            # Move member first to ensure channel isn't deleted
+            await member.move_to(channel, reason="Vital Voicemaster: Created personal channel")
+
             # Start tasks concurrently
             tasks = [
                 self.send_interface(channel, member),
@@ -407,10 +410,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
             if configuration["role_id"]:
                 tasks.append(self.manage_role(member, configuration["role_id"]))
 
-            # Move member first to ensure channel isn't deleted
-            await member.move_to(channel, reason="Vital Voicemaster: Created personal channel")
-            
-            # Then execute other tasks
+            # Execute other tasks
             await asyncio.gather(*tasks, return_exceptions=True)
 
         except Exception as e:
@@ -420,81 +420,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
                     await channel.delete()
                 except:
                     pass
-
-        if len(after.channel.members) > 25:
-            await self.handle_congestion(member, after)
-
-        bitrate = configuration.get("bitrate") or guild.bitrate_limit
-        region = configuration.get("region") or "us-central"
-
-        original_category = guild.get_channel(configuration.get("category_id")) or after.channel.category
-        target_category = await self.get_or_create_category(guild, original_category)
-
-        try:
-            overwrites = {
-                guild.default_role: discord.PermissionOverwrite(
-                    view_channel=True,
-                    connect=True,
-                    speak=True,
-                    stream=True
-                ),
-                member: discord.PermissionOverwrite(
-                    view_channel=True,
-                    connect=True,
-                    speak=True,
-                    stream=True,
-                    move_members=True,
-                    mute_members=True
-                )
-            }
-            
-            channel = await guild.create_voice_channel(
-                name=f"{member.display_name}'s channel",
-                category=target_category,
-                reason=f"Vital Voicemaster: Created a voice channel for {member}",
-                bitrate=int(bitrate),
-                rtc_region=region,
-                overwrites=overwrites
-            )
-        except discord.HTTPException as e:
-            print(f"Error creating voice channel or setting permissions: {e}")
-            return
-        except Exception as e:
-            print(f"Unexpected error during channel creation: {e}")
-            return
-
-        try:
-            asyncio.create_task(self.send_interface(channel, member))
-        except Exception as e:
-            print(f"Error sending interface: {e}")
-
-        try:
-            await member.move_to(channel, reason="Vital Voicemaster: Created personal voice channel.")
-        except HTTPException as e:
-            print(f"Error moving member to the channel: {e}")
-            try:
-                await channel.delete(reason=f"Unable to move {member.name} ({member.id})")
-            except Exception as del_error:
-                print(f"Error deleting channel after failed move: {del_error}")
-            return
-
-        try:
-            await self.bot.db.execute(
-                """
-                INSERT INTO voicemaster.channels (guild_id, channel_id, owner_id)
-                VALUES ($1, $2, $3)
-                """,
-                guild.id,
-                channel.id,
-                member.id,
-            )
-        except Exception as db_error:
-            print(f"Database error: {db_error}")
-
-        try:
-            asyncio.create_task(self.manage_role(member, configuration.get("role_id")))
-        except Exception as e:
-            print(f"Error managing role: {e}")
 
     async def handle_congestion(self, member: discord.Member, after: VoiceState):
         sorted_members = sorted(after.channel.members, key=lambda m: m.joined_at or m.id)
