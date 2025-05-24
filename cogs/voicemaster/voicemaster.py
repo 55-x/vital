@@ -308,7 +308,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 await message.edit(embed=embed)
             except discord.HTTPException as e:
                 print(f"Failed to edit message in guild {guild.id}: {e}")
-                
+
     @Cog.listener("on_voice_state_update")
     async def on_voice_join_create(self, member: discord.Member, before: VoiceState, after: VoiceState):
         # Skip if no channel change or member is a bot
@@ -331,13 +331,11 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 logger.debug(f"No voicemaster configuration found for guild {guild_id}")
                 return
 
-            # Check if user joined an unmute channel
-            if after.channel.id in (configuration["unmute_channel_id_1"], configuration["unmute_channel_id_2"]):
-                await self._handle_unmute_channel(member, configuration)
-                return
-
             # Only proceed if joining the join-to-create channel
             if after.channel.id != configuration["channel_id"]:
+                # Check if user joined an unmute channel (but not the join-to-create channel)
+                if after.channel.id in (configuration["unmute_channel_id_1"], configuration["unmute_channel_id_2"]):
+                    await self._handle_unmute_channel(member, configuration)
                 return
 
             # Skip if member was just moved from unmute channel
