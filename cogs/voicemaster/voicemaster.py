@@ -279,69 +279,147 @@ class VoiceMaster(Cog, name="Voicemaster"):
 
     @Cog.listener("on_voice_state_update")
     async def on_voice_join_create(self, member: discord.Member, before: VoiceState, after: VoiceState):
-        if not after.channel or before.channel == after.channel:
+        # Skip if no channel change or member is a bot
+        if not after.channel or before.channel == after.channel or member.bot:
             return
-
-        configuration = await self.bot.db.fetchrow(
-            "SELECT channel_id, unmute_channel_id_1, unmute_channel_id_2 FROM voicemaster.configuration WHERE guild_id = $1",
-            member.guild.id,
-        )
-
-        if configuration and after.channel.id == configuration.get("channel_id"):
-            unmute_channel_ids = {configuration.get("unmute_channel_id_1"), configuration.get("unmute_channel_id_2")}
-            if after.channel.id not in (id for id in unmute_channel_ids if id is not None):
-                guild_id = member.guild.id
-                lock = self.locks.setdefault(guild_id, asyncio.Lock())
-
-                async with lock:
-                    try:
-                        await self._handle_channel_creation(member, after)
-                    except Exception as e:
-                        logger.error(f"[VoiceMaster] Channel creation error for {member}: {e}")
-
-    async def get_or_create_category(self, guild: discord.Guild, original_category: discord.CategoryChannel) -> discord.CategoryChannel:
-        voice_categories = [c for c in guild.categories if c.name.startswith(original_category.name)]
-
-        # Check existing categories first
-        for category in voice_categories:
-            if len(category.channels) < 50:
-                return category
-
-        # If no suitable category is found, create a new one
+            
         try:
-            new_category_name = f"{original_category.name} {len(voice_categories) + 1}"
-            new_category = await guild.create_category(
-                name=new_category_name,
-                position=original_category.position + len(voice_categories)
+            # Cache configuration to reduce DB calls
+            guild_id = member.guild.id
+            configuration = await self.bot.db.fetchrow(
+                """
+                SELECT channel_id, unmute_channel_id_1, unmute_channel_id_2 
+                FROM voicemaster.configuration 
+                WHERE guild_id = $1 AND channel_id IS NOT NULL
+                """,
+                guild_id,
             )
-            await new_category.edit(overwrites=original_category.overwrites)
-            return new_category
-        except Exception as e:
-            print(f"Error creating new category: {e}")
-            return original_category
+            
+            if not configuration:
+                return
+
+            # Only proceed if joining the join-to-create channel
+            if after.channel.id != configuration["channel_id"]:
+                return
+                
+            # Skip if joining unmute channels
+            unmute_channel_ids = {configuration["unmute_channel_id_1"], configuration["unmute_channel_id_2"]} 
+            if after.channel.id in (id for id in unmute_channel_ids if id):
+                return
+            
+            # Use lock to prevent race conditions
+            lock = self.locks.setdefault(guild_id, asyncio.Lock())
+            async with lock:
+                retry_after = await self.ratelimit(guild_id, rate=1, per=2)
+                if retry_after:
+                    try:
+                        await member.move_to(after.channel)
+                        return
+                    except discord.HTTPException:
+                        return
+                        
+                await self._handle_channel_creation(member, after)
+
+        except:
+            return
 
     async def _handle_channel_creation(self, member: discord.Member, after: VoiceState):
         guild = member.guild
+        guild_id = guild.id
 
         try:
+            # Get all needed configuration in one query
             configuration = await self.bot.db.fetchrow(
-                "SELECT bitrate, region, category_id, role_id, channel_id FROM voicemaster.configuration WHERE guild_id = $1",
-                guild.id,
+                """
+                SELECT 
+                    bitrate, region, category_id, role_id, channel_id,
+                    COALESCE(bitrate, $2) as final_bitrate,
+                    COALESCE(region, 'us-central') as final_region
+                FROM voicemaster.configuration 
+                WHERE guild_id = $1
+                """,
+                guild_id,
+                guild.bitrate_limit
             )
+            
+            if not configuration:
+                return
+                
+            # Check for congestion early
+            member_count = len(after.channel.members)
+            if member_count > 25:
+                asyncio.create_task(self.handle_congestion(member, after))
+                if member_count > 50:  # Hard limit
+                    return
+
+            # Get category more efficiently
+            original_category = guild.get_channel(configuration["category_id"])
+            if not original_category:
+                original_category = after.channel.category
+                if not original_category:
+                    return
+
+            target_category = await self.get_or_create_category(guild, original_category)
+            if not target_category:
+                return
+
+            # Pre-define permission overwrites
+            overwrites = {
+                guild.default_role: discord.PermissionOverwrite(
+                    view_channel=True,
+                    connect=True,
+                    speak=True,
+                    stream=True
+                ),
+                member: discord.PermissionOverwrite(
+                    view_channel=True,
+                    connect=True,
+                    speak=True,
+                    stream=True,
+                    move_members=True,
+                    manage_channels=True
+                )
+            }
+
+            # Create channel with optimized settings
+            channel = await guild.create_voice_channel(
+                name=f"{member.display_name}'s channel",
+                category=target_category,
+                reason=f"Vital Voicemaster: Created for {member} ({member.id})",
+                bitrate=int(configuration["final_bitrate"]),
+                rtc_region=configuration["final_region"],
+                overwrites=overwrites,
+                user_limit=99  # Set a reasonable limit
+            )
+
+            # Start tasks concurrently
+            tasks = [
+                self.send_interface(channel, member),
+                self.bot.db.execute(
+                    """
+                    INSERT INTO voicemaster.channels (guild_id, channel_id, owner_id)
+                    VALUES ($1, $2, $3)
+                    """,
+                    guild_id, channel.id, member.id
+                )
+            ]
+
+            if configuration["role_id"]:
+                tasks.append(self.manage_role(member, configuration["role_id"]))
+
+            # Move member first to ensure channel isn't deleted
+            await member.move_to(channel, reason="Vital Voicemaster: Created personal channel")
+            
+            # Then execute other tasks
+            await asyncio.gather(*tasks, return_exceptions=True)
+
         except Exception as e:
-            print(f"Error fetching configuration: {e}")
-            return
-
-        if not configuration or configuration["channel_id"] != after.channel.id:
-            return
-
-        retry_after = await self.ratelimit(guild.id, rate=1, per=2)
-        if retry_after:
-            try:
-                await member.move_to(member.voice.channel)
-            except HTTPException as e:
-                print(f"Error moving member (rate limit fallback): {e}")
-            return
+            logger.error(f"Error in channel creation: {e}")
+            if 'channel' in locals():
+                try:
+                    await channel.delete()
+                except:
+                    pass
 
         if len(after.channel.members) > 25:
             await self.handle_congestion(member, after)
@@ -394,14 +472,11 @@ class VoiceMaster(Cog, name="Voicemaster"):
             await member.move_to(channel, reason="Vital Voicemaster: Created personal voice channel.")
         except HTTPException as e:
             print(f"Error moving member to the channel: {e}")
-        try:
-            await channel.delete(reason=f"Unable to move {member.name} ({member.id})")
-        except:
-            print(f"Error moving member to the channel: {e}")
-        try:
-            await channel.delete(reason=f"Unable to move {member.name} ({member.id})")
-        except:
-            pass
+            try:
+                await channel.delete(reason=f"Unable to move {member.name} ({member.id})")
+            except Exception as del_error:
+                print(f"Error deleting channel after failed move: {del_error}")
+            return
 
         try:
             await self.bot.db.execute(
