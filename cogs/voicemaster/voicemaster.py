@@ -155,23 +155,24 @@ class VoiceMaster(Cog, name="Voicemaster"):
             voice_categories = [c for c in guild.categories 
                               if c.name.startswith(original_category.name)]
 
+            # Fetch all voicemaster channels for the guild at once
+            voicemaster_channels = await self.bot.db.fetch(
+                "SELECT channel_id FROM voicemaster.channels WHERE guild_id = $1",
+                guild_id
+            )
+            voicemaster_channel_ids = {record["channel_id"] for record in voicemaster_channels}
+
             # Check all voice channels in matching categories
             for category in voice_categories:
                 for channel in category.voice_channels:
-                    if not channel.members:
-                        is_voicemaster = await self.bot.db.fetchrow(
-                            "SELECT channel_id FROM voicemaster.channels WHERE channel_id = $1 AND guild_id = $2",
-                            channel.id, guild_id
-                        )
-                        
-                        if is_voicemaster:
-                            try:
-                                await channel.delete(reason="Vital Voicemaster: Flushing empty voice channels")
-                                schedule_deletion.append(channel.id)
-                            except discord.HTTPException as e:
-                                print(f"Failed to delete channel {channel.id}: {e}")
-                            except Exception as e:
-                                print(f"Unexpected error deleting channel {channel.id}: {e}")
+                    if not channel.members and channel.id in voicemaster_channel_ids:
+                        try:
+                            await channel.delete(reason="Vital Voicemaster: Flushing empty voice channels")
+                            schedule_deletion.append(channel.id)
+                        except discord.HTTPException as e:
+                            print(f"Failed to delete channel {channel.id}: {e}")
+                        except Exception as e:
+                            print(f"Unexpected error deleting channel {channel.id}: {e}")
 
         if schedule_deletion:
             try:
@@ -273,32 +274,16 @@ class VoiceMaster(Cog, name="Voicemaster"):
 
     @Cog.listener("on_voice_state_update")
     async def on_voice_join_create(self, member: discord.Member, before: VoiceState, after: VoiceState):
-        if not after.channel:
+        if not after.channel or before.channel == after.channel:
             return
 
-        if before.channel == after.channel:
-            return
-            
         configuration = await self.bot.db.fetchrow(
-            "SELECT * FROM voicemaster.configuration WHERE guild_id = $1",
-                member.guild.id,
-            )
-        if configuration and configuration.get("channel_id") == after.channel.id and after.channel.id != configuration.get("unmute_channel_id"):
-            await self.queue.put((member, after))
+            "SELECT channel_id, unmute_channel_id FROM voicemaster.configuration WHERE guild_id = $1",
+            member.guild.id,
+        )
 
-    @tasks.loop(seconds=1)
-    async def channel_creation_worker(self):
-        try:
-            if not self.queue.empty():
-                member, after = await self.queue.get()
-                await self.process_channel_creation(member, after)
-                self.queue.task_done()
-        except Exception as e:
-            logger.error(f"Error in channel creation worker: {e}")
-
-    @channel_creation_worker.before_loop
-    async def before_channel_creation_worker(self):
-        await self.bot.wait_until_ready()
+        if configuration and after.channel.id == configuration.get("channel_id") and after.channel.id != configuration.get("unmute_channel_id"):
+            asyncio.create_task(self.process_channel_creation(member, after))
 
     async def process_channel_creation(self, member: discord.Member, after: VoiceState):
         guild_id = member.guild.id
@@ -308,16 +293,17 @@ class VoiceMaster(Cog, name="Voicemaster"):
             try:
                 await self._handle_channel_creation(member, after)
             except Exception as e:
-                print(f"[VoiceMaster] Channel creation error for {member}: {e}")
+                logger.error(f"[VoiceMaster] Channel creation error for {member}: {e}")
 
     async def get_or_create_category(self, guild: discord.Guild, original_category: discord.CategoryChannel) -> discord.CategoryChannel:
-        voice_categories = [c for c in guild.categories 
-                            if c.name.startswith(original_category.name)]
+        voice_categories = [c for c in guild.categories if c.name.startswith(original_category.name)]
         
+        # Check existing categories first
         for category in voice_categories:
             if len(category.channels) < 50:
                 return category
-                
+        
+        # If no suitable category is found, create a new one
         try:
             new_category_name = f"{original_category.name} {len(voice_categories) + 1}"
             new_category = await guild.create_category(
@@ -335,14 +321,14 @@ class VoiceMaster(Cog, name="Voicemaster"):
 
         try:
             configuration = await self.bot.db.fetchrow(
-                "SELECT * FROM voicemaster.configuration WHERE guild_id = $1",
+                "SELECT bitrate, region, category_id, role_id, channel_id FROM voicemaster.configuration WHERE guild_id = $1",
                 guild.id,
             )
         except Exception as e:
             print(f"Error fetching configuration: {e}")
             return
 
-        if not configuration or configuration.get("channel_id") != after.channel.id:
+        if not configuration or configuration["channel_id"] != after.channel.id:
             return
 
         retry_after = await self.ratelimit(guild.id, rate=1, per=2)
@@ -362,7 +348,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
         original_category = guild.get_channel(configuration.get("category_id")) or after.channel.category
         target_category = await self.get_or_create_category(guild, original_category)
 
-        channel = None
         try:
             overwrites = {
                 guild.default_role: discord.PermissionOverwrite(
@@ -391,18 +376,13 @@ class VoiceMaster(Cog, name="Voicemaster"):
             )
         except discord.HTTPException as e:
             print(f"Error creating voice channel or setting permissions: {e}")
-            if channel:
-                try:
-                    await channel.delete(reason="Failed to set permissions; deleting channel.")
-                except:
-                    pass
             return
         except Exception as e:
             print(f"Unexpected error during channel creation: {e}")
             return
 
         try:
-            await self.send_interface(channel, member)
+            asyncio.create_task(self.send_interface(channel, member))
         except Exception as e:
             print(f"Error sending interface: {e}")
 
@@ -430,7 +410,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
             print(f"Database error: {db_error}")
 
         try:
-            await self.manage_role(member, configuration.get("role_id"))
+            asyncio.create_task(self.manage_role(member, configuration.get("role_id")))
         except Exception as e:
             print(f"Error managing role: {e}")
 
@@ -499,46 +479,55 @@ class VoiceMaster(Cog, name="Voicemaster"):
 
         guild_id = member.guild.id
         user_id = member.id
-
         now = asyncio.get_event_loop().time()
-
-        last_applied = self.automatic_role_bucket.get(user_id)
-        if last_applied and now - last_applied < 2:
+        
+        # Quick check to prevent spamming role updates
+        if user_id in self.automatic_role_bucket and now - self.automatic_role_bucket[user_id] < 2:
             return
 
         vc_role_id = await self.get_vc_role_id(guild_id)
         if not vc_role_id:
             return
 
-        try:
-            vc_role = member.guild.get_role(vc_role_id)
-            if vc_role is None:
+        vc_role = member.guild.get_role(vc_role_id)
+        if vc_role is None:
+            try:
                 vc_role = await member.guild.fetch_role(vc_role_id)
                 logger.warning(f"VC Role {vc_role_id} not found in cache, fetching from API.")
-        except discord.NotFound:
-            logger.error(f"VC Role {vc_role_id} not found in guild {guild_id}.")
-            return
-        except Exception as e:
-            logger.exception(f"Error fetching VC role {vc_role_id} for guild {guild_id}: {e}")
-            return
+            except discord.NotFound:
+                logger.error(f"VC Role {vc_role_id} not found in guild {guild_id}.")
+                return
+            except Exception as e:
+                logger.exception(f"Error fetching VC role {vc_role_id} for guild {guild_id}: {e}")
+                return
 
+        add_role = after.channel and not before.channel
+        
         try:
-            if after.channel and not before.channel:
-                await self.apply_vc_role(member, vc_role, add=True)
-
-            elif before.channel and not after.channel:
-                await self.apply_vc_role(member, vc_role, add=False)
+            if add_role:
+                if vc_role not in member.roles:
+                    await member.add_roles(vc_role, reason="Vital Voicemaster: Added in vc role.")
+                    logger.info(f"Added VC role {vc_role.name} to {member.name} in {member.guild.name}")
+            elif before.channel and not after.channel and vc_role in member.roles:
+                await member.remove_roles(vc_role, reason="Vital Voicemaster: Removed in vc role.")
+                logger.info(f"Removed VC role {vc_role.name} from {member.name} in {member.guild.name}")
+        except discord.HTTPException as e:
+            logger.error(f"Error adding/removing role for {member.name} in {member.guild.name}: {e}")
+        except Exception as e:
+            logger.exception(f"Unexpected error adding/removing role for {member.name} in {member.guild.name}: {e}")
         finally:
             self.automatic_role_bucket[user_id] = now
 
-    @Cog.listener("on_voice_state_update") 
+    @Cog.listener("on_voice_state_update")
     async def automatic_unmute(self, member: discord.Member, before: VoiceState, after: VoiceState):
         """
         Automatically unmute, undeafen, and move users to the join-to-create channel.
         """
-
         if before.channel == after.channel or not after.channel:
             return
+
+        guild_id = member.guild.id
+        after_channel_id = after.channel.id
 
         try:
             config = await self.bot.db.fetchrow(
@@ -547,73 +536,38 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 FROM voicemaster.configuration
                 WHERE guild_id = $1
                 """,
-                member.guild.id
+                guild_id
             )
 
             if not config:
                 return
 
-            unmute_channel_id = config['unmute_channel_id_1']
+            unmute_channel_id_1 = config['unmute_channel_id_1']
             unmute_channel_id_2 = config["unmute_channel_id_2"]
             join_channel_id = config['channel_id']
 
-            if after.channel and after.channel.id == unmute_channel_id:
-
+            if after_channel_id in (unmute_channel_id_1, unmute_channel_id_2):
                 try:
                     await member.edit(mute=False, deafen=False)
-
                 except discord.Forbidden:
                     return
 
                 join_channel = member.guild.get_channel(join_channel_id)
-
-                if join_channel:
-                    if retry_after := ratelimiter("voicemaster:autounmute", key=member.id, rate=2, per=2):
-                        print(f"Rate limited for {member.name}.  Trying to move in {retry_after} seconds")
-                        try:
-                            await member.move_to(None)
-                        except HTTPException as e:
-                            pass
-                        return
-
-                    try:
-                        await member.move_to(join_channel)
-                    except HTTPException as e:
-                        pass
-                    except discord.Forbidden:
-                        pass
-
-                else:
+                if not join_channel:
                     return
-            elif after.channel and after.channel.id == unmute_channel_id_2:
+
+                if retry_after := ratelimiter("voicemaster:autounmute", key=member.id, rate=2, per=2):
+                    print(f"Rate limited for {member.name}.  Trying to move in {retry_after} seconds")
+                    try:
+                        await member.move_to(None)
+                    except HTTPException:
+                        pass
+                    return
+
                 try:
-                    await member.edit(mute=False, deafen=False)
-
-                except discord.Forbidden:
-                    return
-
-                join_channel = member.guild.get_channel(join_channel_id)
-
-                if join_channel:
-                    if retry_after := ratelimiter("voicemaster:autounmute", key=member.id, rate=2, per=2):
-                        print(f"Rate limited for {member.name}.  Trying to move in {retry_after} seconds")
-                        try:
-                            await member.move_to(None)
-                        except HTTPException as e:
-                            pass
-                        return
-
-                    try:
-                        await member.move_to(join_channel)
-                    except HTTPException as e:
-                        pass
-                    except discord.Forbidden:
-                        pass
-
-                else:
-                    return
-            else:
-                return
+                    await member.move_to(join_channel)
+                except (HTTPException, discord.Forbidden):
+                    pass
 
         except Exception as e:
             print(f"An error occurred in automatic_unmute: {type(e).__name__} - {e}")
@@ -622,63 +576,54 @@ class VoiceMaster(Cog, name="Voicemaster"):
     async def remove_channel(
         self, member: discord.Member, before: VoiceState, after: VoiceState
     ) -> None:
-        if not before.channel:
+        if not before.channel or (after and before.channel == after.channel):
             return
 
-        elif after and before.channel == after.channel:
+        guild_id = member.guild.id
+        channel_id = before.channel.id
+
+        # Use a single database query to fetch role_id and category_id
+        config = await self.bot.db.fetchrow(
+            """
+            SELECT role_id, category_id FROM voicemaster.configuration
+            WHERE guild_id = $1
+            """,
+            guild_id,
+        )
+
+        if not config:
             return
 
-        if (
-            (
-                role_id := await self.bot.db.fetchval(
-                    """
-                SELECT role_id FROM voicemaster.configuration
-                WHERE guild_id = $1
-                """,
-                    member.guild.id,
-                )
-            )
-            and role_id in (role.id for role in member.roles)
-        ):
+        role_id = config["role_id"]
+        category_id = config["category_id"]
+
+        if role_id and role_id in (role.id for role in member.roles):
             try:
-                await member.remove_roles(
-                    member.guild.get_role(role_id),
-                    reason="Vital Voicemaster: Removed the default role",
-                )
+                role = member.guild.get_role(role_id)
+                if role:
+                    await member.remove_roles(
+                        role, reason="Vital Voicemaster: Removed the default role"
+                    )
             except Exception:
                 pass
 
         if list(filter(lambda m: not m.bot, before.channel.members)):
             return
 
-        # Get original category name to check if this channel is in a VM category
-        original_category = await self.bot.db.fetchval(
-            """
-            SELECT category_id FROM voicemaster.configuration
-            WHERE guild_id = $1
-            """,
-            member.guild.id
-        )
-        
-        if not original_category:
-            return
-            
-        original_category = member.guild.get_channel(original_category)
-        if not original_category:
-            return
-            
-        # Check if channel's category starts with original VM category name
-        if not before.channel.category or not before.channel.category.name.startswith(original_category.name):
+        original_category = member.guild.get_channel(category_id)
+        if not original_category or not before.channel.category or not before.channel.category.name.startswith(original_category.name):
             return
 
-        elif not await self.bot.db.fetchval(
-                """
-                DELETE FROM voicemaster.channels
-                WHERE channel_id = $1
-                RETURNING owner_id
-                """,
-                before.channel.id,
-            ):
+        deleted_owner_id = await self.bot.db.fetchval(
+            """
+            DELETE FROM voicemaster.channels
+            WHERE channel_id = $1
+            RETURNING owner_id
+            """,
+            channel_id,
+        )
+
+        if not deleted_owner_id:
             return
 
         try:
