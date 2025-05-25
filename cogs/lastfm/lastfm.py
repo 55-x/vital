@@ -67,12 +67,6 @@ class LastFM(Cog, name="LastFM"):
 
     @lru_cache(maxsize=128)
     def _cached_lastfm_fetch(self, username: str, include_track: bool, ttl: int = 30) -> typing.Dict[str, typing.Any]:
-        """
-        The real, blocking work. Runs inside a thread.
-        Because of @lru_cache it is automatically cached.
-        ttl is only here to let different calls after X seconds bypass the cache;
-        we include it into the key so the cache entry expires naturally.
-        """
 
         user = self.network.get_user(username)
         if user is None:
@@ -191,7 +185,7 @@ class LastFM(Cog, name="LastFM"):
                         f"Authorize **{self.bot.user.name}** to use your Last.fm account [here]({auth_url}). Your library's data will be indexed to power whoknows commands and others.\n\n"
                         f"If you want to remove your account, run `lastfm logout` and visit your [Last.fm settings](https://last.fm/settings/applications)."
                     ),
-                    colour=0xD51007,
+                    colour=config.Color.info,
                 ).set_author(
                     name=ctx.author.name,
                     icon_url=ctx.author.display_avatar
