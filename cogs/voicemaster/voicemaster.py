@@ -340,8 +340,11 @@ class VoiceMaster(Cog, name="Voicemaster"):
                     asyncio.create_task(self._handle_unmute_channel(member, configuration))
                 return
 
+            # Check if this is from an unmute channel move and handle accordingly
             if member.id in self.unmute_moves:
                 self.unmute_moves.discard(member.id)
+                # Still create channel for users coming from unmute channels
+                asyncio.create_task(self._process_channel_creation(member, after, guild_id))
                 return
                 
             # Use asyncio.create_task to handle channel creation without blocking
