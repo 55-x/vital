@@ -914,14 +914,14 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         start = time()
         message = await ctx.send(
             embed=discord.Embed(
-                description=f"{config.Emote.System.network} Pinging **Vital's** network node..."
+                description=f"Pinging **Vital's** network node..."
             )
         )
         finished = time() - start
 
         return await message.edit(
             embed=discord.Embed(
-                description=f"{config.Emote.System.network} **Vital's** latency: `{int(self.bot.latency * 1000)}ms` (edit: `{finished:.2f}ms`)"
+                description=f"**Vital's** latency: `{int(self.bot.latency * 1000)}ms` (edit: `{finished:.2f}ms`)"
             )
         )
     
