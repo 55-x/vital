@@ -376,7 +376,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
             join_to_create_channel = member.guild.get_channel(configuration["channel_id"])
             if join_to_create_channel:
                 self.unmute_moves.add(member.id)
-                await member.move_to(join_to_create_channel, reason="Vital Voicemaster: Moved from unmute channel")
+                await member.move_to(None, reason="Vital Voicemaster: Moved from unmute channel")
                 logger.info(f"Moved {member.name} from unmute channel to join-to-create")
             else:
                 logger.error(f"Join-to-create channel {configuration['channel_id']} not found")
@@ -580,8 +580,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
 
         if after.channel and not before.channel:
             await self.apply_vc_role(member, vc_role, add=True)
-        elif before.channel and not after.channel:
-            await self.apply_vc_role(member, vc_role, add=False)
 
     @Cog.listener("on_voice_state_update")
     async def remove_channel(
