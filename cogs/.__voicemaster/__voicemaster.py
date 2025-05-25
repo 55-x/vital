@@ -34,7 +34,6 @@ logger = logging.getLogger(__name__)
 
 class VoiceMaster(Cog, name="Voicemaster"):
     def __init__(self, bot: VitalSuper) -> None:
-        return
         self.bot: VitalSuper = bot
         self.queue = asyncio.Queue()
         self.locks: dict[int, asyncio.Lock] = {}
