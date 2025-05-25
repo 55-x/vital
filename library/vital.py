@@ -311,6 +311,9 @@ class VitalSuper(AutoShardedBot):
                     return  # Don't send the message again
 
                 # Send the cooldown message
+                print(
+                    f"Ratelimited for {retry_after:.2f} seconds. User: {ctx.author.name} ({ctx.author.id})"
+                )
                 await ctx.send(
                     embed=Embed(
                         colour=config.Color.cooldown,
