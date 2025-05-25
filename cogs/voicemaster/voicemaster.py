@@ -330,6 +330,10 @@ class VoiceMaster(Cog, name="Voicemaster"):
             if not configuration:
                 return
 
+            # Additional safety check to ensure after.channel still exists
+            if not after.channel:
+                return
+
             if after.channel.id != configuration["channel_id"]:
                 if after.channel.id in (configuration["unmute_channel_id_1"], configuration["unmute_channel_id_2"]):
                     # Handle unmute channel asynchronously to avoid blocking
