@@ -8,6 +8,6 @@ Full license: https://www.eclipse.org/legal/epl-2.0/
 
 
 async def setup(bot) -> None:
-    from .__voicemaster import VoiceMaster
+    from voicemaster import VoiceMaster
 
     await bot.add_cog(VoiceMaster(bot))
