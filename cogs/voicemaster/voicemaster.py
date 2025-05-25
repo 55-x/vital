@@ -304,8 +304,20 @@ class VoiceMaster(Cog, name="Voicemaster"):
         if not after.channel or before.channel == after.channel or member.bot:
             return
             
+        guild_id = member.guild.id
+        
+        # Add per-member rate limiting to prevent spam
+        member_key = f"{guild_id}:{member.id}"
+        now = asyncio.get_event_loop().time()
+        
+        if member_key in self.ratelimit_buckets:
+            last_action = self.ratelimit_buckets[member_key]
+            if now - last_action < 3:  # 3 second cooldown per member
+                return
+        
+        self.ratelimit_buckets[member_key] = now
+        
         try:
-            guild_id = member.guild.id
             configuration = await self.bot.db.fetchrow(
                 """
                 SELECT channel_id, unmute_channel_id_1, unmute_channel_id_2
@@ -316,31 +328,37 @@ class VoiceMaster(Cog, name="Voicemaster"):
             )
             
             if not configuration:
-                logger.debug(f"No voicemaster configuration found for guild {guild_id}")
                 return
 
             if after.channel.id != configuration["channel_id"]:
                 if after.channel.id in (configuration["unmute_channel_id_1"], configuration["unmute_channel_id_2"]):
-                    await self._handle_unmute_channel(member, configuration)
+                    # Handle unmute channel asynchronously to avoid blocking
+                    asyncio.create_task(self._handle_unmute_channel(member, configuration))
                 return
 
             if member.id in self.unmute_moves:
                 self.unmute_moves.discard(member.id)
-                await asyncio.sleep(1)
+                return
                 
-            logger.info(f"Member {member.name} joined join-to-create channel {after.channel.id}")
-            
+            # Use asyncio.create_task to handle channel creation without blocking
+            asyncio.create_task(self._process_channel_creation(member, after, guild_id))
+                        
+        except Exception as e:
+            logger.error(f"Error in on_voice_join_create: {e}")
+    
+    async def _process_channel_creation(self, member: discord.Member, after: VoiceState, guild_id: int):
+        """Process channel creation with proper locking and rate limiting"""
+        try:
             lock = self.locks.setdefault(guild_id, asyncio.Lock())
             async with lock:
-                retry_after = await self.ratelimit(guild_id, rate=1, per=2)
+                retry_after = await self.ratelimit(guild_id, rate=2, per=5)  # Allow 2 channels per 5 seconds
                 if retry_after:
                     logger.warning(f"Rate limited for guild {guild_id}, retry after {retry_after}")
                     return
                 
                 await self._handle_channel_creation(member, after)
-                        
         except Exception as e:
-            logger.error(f"Error in on_voice_join_create: {e}")
+            logger.error(f"Error in _process_channel_creation: {e}")
 
     async def _handle_unmute_channel(self, member: discord.Member, configuration: dict):
         """Handle unmuting and moving member from unmute channels"""
