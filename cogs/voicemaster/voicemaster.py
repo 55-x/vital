@@ -29,8 +29,6 @@ from time import monotonic
 
 from .interface import Interface
 
-logger = logging.getLogger(__name__)
-
 
 class VoiceMaster(Cog, name="Voicemaster"):
     def __init__(self, bot: VitalSuper) -> None:
@@ -48,7 +46,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
             self.leaderboard_sync.start()
             self.voicemaster_empty.start()
         except Exception as e:
-            logger.error(f"Error starting tasks: {e}")
             raise
         
         schedule_deletion: List[int] = []
@@ -76,11 +73,10 @@ class VoiceMaster(Cog, name="Voicemaster"):
                     try:
                         await channel.delete(reason="Vital Voicemaster: Removing empty voice channel")
                         schedule_deletion.append(channel.id)
-                        logger.info(f"Deleted empty channel {channel.id} in guild {guild.name}")
                     except discord.HTTPException as e:
-                        logger.error(f"Failed to delete channel {channel.id}: {e}")
+                        raise
                     except Exception as e:
-                        logger.error(f"Unexpected error deleting channel {channel.id}: {e}")
+                        raise
 
             if schedule_deletion:
                 try:
@@ -91,12 +87,11 @@ class VoiceMaster(Cog, name="Voicemaster"):
                         """,
                         [(cid,) for cid in schedule_deletion]
                     )
-                    logger.info(f"Cleaned up {len(schedule_deletion)} channels from database")
                 except Exception as e:
-                    logger.error(f"Failed to clean up channels from database: {e}")
+                    raise
 
         except Exception as e:
-            logger.error(f"Error during voice channel cleanup: {e}")
+            raise
 
     async def get_vc_role_id(self, guild_id: int) -> int | None:
         try:
@@ -107,7 +102,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 guild_id,
             )
         except Exception as e:
-            logger.exception(f"Error fetching in_vc_role for guild {guild_id}: {e}")
             return None
 
     async def apply_vc_role(self, member: discord.Member, vc_role: discord.Role, add: bool):
@@ -115,11 +109,10 @@ class VoiceMaster(Cog, name="Voicemaster"):
             if add:
                 if vc_role not in member.roles:
                     await member.add_roles(vc_role, reason="Vital Voicemaster: Added in vc role.")
-                    logger.info(f"Added VC role {vc_role.name} to {member.name} in {member.guild.name}")
         except discord.HTTPException as e:
-            logger.error(f"Error adding/removing role for {member.name} in {member.guild.name}: {e}")
+            raise
         except Exception as e:
-            logger.exception(f"Unexpected error adding/removing role for {member.name} in {member.guild.name}: {e}")
+            raise
 
     async def ratelimit(self, guild_id: int, rate: int = 1, per: int = 2) -> float | None:
         now = asyncio.get_event_loop().time()
@@ -161,7 +154,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 return original_category
                 
         except Exception as e:
-            logger.error(f"Error in get_or_create_category: {e}")
             return original_category
 
     @tasks.loop(seconds=10)
@@ -351,7 +343,7 @@ class VoiceMaster(Cog, name="Voicemaster"):
             asyncio.create_task(self._process_channel_creation(member, after, guild_id))
                         
         except Exception as e:
-            logger.error(f"Error in on_voice_join_create: {e}")
+            raise
     
     async def _process_channel_creation(self, member: discord.Member, after: VoiceState, guild_id: int):
         """Process channel creation with proper locking and rate limiting"""
@@ -360,32 +352,27 @@ class VoiceMaster(Cog, name="Voicemaster"):
             async with lock:
                 retry_after = await self.ratelimit(guild_id, rate=2, per=5)  # Allow 2 channels per 5 seconds
                 if retry_after:
-                    logger.warning(f"Rate limited for guild {guild_id}, retry after {retry_after}")
                     return
                 
                 await self._handle_channel_creation(member, after)
         except Exception as e:
-            logger.error(f"Error in _process_channel_creation: {e}")
+            raise
 
     async def _handle_unmute_channel(self, member: discord.Member, configuration: dict):
         """Handle unmuting and moving member from unmute channels"""
         try:
             await member.edit(mute=False, deafen=False, reason="Vital Voicemaster: Unmuted in unmute channel")
-            logger.info(f"Unmuted and undeafened {member.name}")
             
             join_to_create_channel = member.guild.get_channel(configuration["channel_id"])
             if join_to_create_channel:
                 self.unmute_moves.add(member.id)
                 await member.move_to(None, reason="Vital Voicemaster: Moved from unmute channel")
-                logger.info(f"Moved {member.name} from unmute channel to join-to-create")
             else:
-                logger.error(f"Join-to-create channel {configuration['channel_id']} not found")
+                return
                 
         except discord.HTTPException as e:
-            logger.error(f"Error handling unmute channel for {member.name}: {e}")
             self.unmute_moves.discard(member.id)
         except Exception as e:
-            logger.error(f"Unexpected error in unmute channel handler: {e}")
             self.unmute_moves.discard(member.id)
 
     async def _handle_channel_creation(self, member: discord.Member, after: VoiceState):
@@ -407,7 +394,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
             )
             
             if not configuration:
-                logger.error(f"No configuration found for guild {guild_id}")
                 return
                 
             member_count = len(after.channel.members)
@@ -418,10 +404,8 @@ class VoiceMaster(Cog, name="Voicemaster"):
 
             original_category = guild.get_channel(configuration["category_id"])
             if not original_category:
-                logger.error(f"Category {configuration['category_id']} not found in guild {guild_id}")
                 original_category = after.channel.category
                 if not original_category:
-                    logger.error(f"No category found for guild {guild_id}")
                     return
 
             target_category = await self.get_or_create_category(guild, original_category)
@@ -445,8 +429,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 )
             }
 
-            logger.info(f"Creating voice channel for {member.name} in guild {guild.name}")
-
             channel = await guild.create_voice_channel(
                 name=f"{member.display_name}'s channel",
                 category=target_category,
@@ -456,14 +438,10 @@ class VoiceMaster(Cog, name="Voicemaster"):
                 overwrites=overwrites
             )
 
-            logger.info(f"Successfully created channel {channel.id} for {member.name}")
-
-
             try:
                 await member.move_to(channel, reason="Vital Voicemaster: Created personal channel")
-                logger.info(f"Successfully moved {member.name} to new channel {channel.id}")
             except discord.HTTPException as e:
-                logger.error(f"Failed to move member {member.name} to channel {channel.id}: {e}")
+                raise
 
             tasks = [
                 self.send_interface(channel, member),
@@ -483,14 +461,12 @@ class VoiceMaster(Cog, name="Voicemaster"):
             
             for i, result in enumerate(results):
                 if isinstance(result, Exception):
-                    logger.error(f"Task {i} failed in channel creation: {result}")
+                    raise
 
         except Exception as e:
-            logger.error(f"Error in channel creation: {e}")
             if 'channel' in locals():
                 try:
                     await channel.delete()
-                    logger.info(f"Cleaned up failed channel {channel.id}")
                 except:
                     pass
 
@@ -574,7 +550,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
         if vc_role is None:
             try:
                 vc_role = await member.guild.fetch_role(vc_role_id)
-                logger.warning(f"VC Role {vc_role_id} not found in cache, fetching from API.")
             except discord.NotFound:
                 return
 
@@ -1280,8 +1255,6 @@ class VoiceMaster(Cog, name="Voicemaster"):
         """
         Claim an inactive voice channel
         """
-
-        return await ctx.warn("This command is disabled due to abuse.")
 
         await self.bot.db.execute(
             """
