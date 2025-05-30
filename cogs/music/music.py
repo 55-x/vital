@@ -119,7 +119,7 @@ class VitalPlayer(Player):
                         f"{emote} Now playing [**{self.track.title}**]({self.track.uri}) in {self.channel.mention} [{self.track.requester.mention}]"
                     )
                 ).set_footer(
-                    text="Track starting times may vary depending on provider."
+                    text="If you have LastFM connected, Vital will scrobble this song."
                 )
             )
 
