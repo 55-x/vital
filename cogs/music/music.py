@@ -284,7 +284,7 @@ class Music(Cog):
             player := self.bot.node.get_player(ctx.guild.id)
         ):
             if not connect:
-                raise CommandError("I'm not connected to a **voice channel**!")
+                raise CommandError("I'm not connected to a **Voice Channel**!")
             else:
                 try:
                     await ctx.author.voice.channel.connect(
@@ -322,8 +322,8 @@ class Music(Cog):
                 "[Apple Music](https://music.apple.com)\n"
                 "[Deezer (Limited Usage)](https://deezer.com)\n"
                 "[HTTP Streaming](https://en.wikipedia.org/wiki/HTTP_Live_Streaming)\n"
-                "[Audio Attachment (MP4/MP3)](https://support.discord.com/hc/en-us/articles/25444343291031-File-Attachments-FAQ)\n"
-                "Many More!"
+                "[Audio Attachment (MP4/MP3/WAV)](https://support.discord.com/hc/en-us/articles/25444343291031-File-Attachments-FAQ)\n"
+                "Many More..."
             )
         ).set_author(
             name=ctx.author.display_name,
