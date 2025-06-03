@@ -1441,11 +1441,6 @@ class Antinuke(Cog, name="Antinuke"):
 
         if target.id == ctx.guild.owner_id:
             return await ctx.warn("The server owner is automatically whitelisted")
-        
-        return await ctx.approve(
-            f"Added {target.mention} to the whitelist\n"
-            f"They will now bypass all antinuke protections"
-        )
 
         current_whitelist = await self.bot.db.fetchval(
             """
