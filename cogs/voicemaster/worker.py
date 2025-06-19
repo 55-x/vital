@@ -111,8 +111,8 @@ class VoiceMasterWorker:
                 return False
 
             channel = guild.get_channel(channel_id)
-            if not channel:
-                self.logger.error(f"Could not find channel {channel_id} in guild {guild_id}")
+            if not channel or not isinstance(channel, (discord.VoiceChannel, discord.StageChannel)):
+                self.logger.error(f"Could not find valid voice channel {channel_id} in guild {guild_id}")
                 return False
 
             try:
@@ -144,7 +144,12 @@ class VoiceMasterWorker:
             if not member or not member.voice:
                 return False
 
-            target_channel = None if channel_id is None else guild.get_channel(channel_id)
+            target_channel = None
+            if channel_id is not None:
+                channel = guild.get_channel(channel_id)
+                if isinstance(channel, (discord.VoiceChannel, discord.StageChannel)):
+                    target_channel = channel
+
             await member.move_to(target_channel)
             return True
 

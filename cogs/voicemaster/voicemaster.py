@@ -108,7 +108,7 @@ class VoiceMaster(commands.Cog):
             return
 
     @commands.Cog.listener("on_voice_state_update")
-    async def on_voice_join_create(self, member: discord.Member, before: VoiceState, after: VoiceState) -> None:
+    async def handle_voice_join_create(self, member: discord.Member, before: VoiceState, after: VoiceState) -> None:
         if not after.channel:
             return
 
@@ -132,7 +132,7 @@ class VoiceMaster(commands.Cog):
             return
 
     @commands.Cog.listener("on_voice_state_update")
-    async def remove_channel(self, member: discord.Member, before: VoiceState, after: VoiceState) -> None:
+    async def handle_channel_removal(self, member: discord.Member, before: VoiceState, after: VoiceState) -> None:
         if not before.channel:
             return
 
@@ -165,7 +165,7 @@ class VoiceMaster(commands.Cog):
                 )
 
         except Exception as e:
-            print(f"Error in remove_channel: {e}")
+            logger.error(f"Error in remove_channel: {e}")
             return
         
     async def _process_channel_deletion(self, channel: discord.VoiceChannel) -> None:
