@@ -17,18 +17,18 @@ from time import monotonic
 
 from .interface import Interface
 from .worker_manager import WorkerManager
+from discord import (
+    Embed, HTTPException, Message, RateLimited, VoiceState, Member, Role,
+    Guild, VoiceChannel, CategoryChannel, TextChannel
+)
+from discord.ext.commands import (
+    Greedy, BucketType, CommandError, CheckFailure, MissingPermissions,
+    group, command, cooldown, has_permissions
+)
+from discord.utils import format_dt, utcnow
+from asyncpg import Pool, Connection, Record
 
-if TYPE_CHECKING:
-    from discord import (
-        Embed, HTTPException, Message, RateLimited, VoiceState, Member, Role,
-        Guild, VoiceChannel, CategoryChannel, TextChannel
-    )
-    from discord.ext.commands import (
-        Greedy, BucketType, CommandError, CheckFailure, MissingPermissions,
-        group, command, cooldown, has_permissions
-    )
-    from discord.utils import format_dt, utcnow
-    from asyncpg import Pool, Connection, Record
+logger = logging.getLogger(__name__)
 
 class VoiceMaster(commands.Cog):
     """Voice channel management cog"""
@@ -106,57 +106,155 @@ class VoiceMaster(commands.Cog):
 
         except Exception:
             return
+        
+    @command(name="setup")
+    @has_permissions(manage_guild=True)
+    @cooldown(1, 30, BucketType.guild)
+    async def voicemaster_setup(self, ctx: VitalContext) -> Message:
+        """
+        Begin VoiceMaster server configuration setup
+        """
 
-    @commands.Cog.listener("on_voice_state_update")
-    async def on_voice_join_create(self, member: discord.Member, before: VoiceState, after: VoiceState) -> None:
-        if not after.channel:
-            return
+        if await self.bot.db.fetchrow(
+            """
+            SELECT * FROM voicemaster.configuration
+            WHERE guild_id = $1
+            """,
+            ctx.guild.id,
+        ):
+            return await ctx.warn(
+                "Server is already configured for **VoiceMaster**, run `voicemaster reset` to reset the **VoiceMaster** server configuration"
+            )
 
-        try:
-            if not self.bot.db:
-                return
-                
+        category = await ctx.guild.create_category("Voice Channels")
+        interface = await category.create_text_channel("interface")
+        channel = await category.create_voice_channel("Join to Create")
+
+        embed = Embed(
+            color=config.Color.default,
+            title="VoiceMaster Interface",
+            description="Click the buttons below to control your voice channel",
+        )
+        embed.set_author(
+            name=ctx.guild.name,
+            icon_url=ctx.guild.icon,
+        )
+        embed.set_thumbnail(url=self.bot.user.display_avatar)
+
+        embed.add_field(
+            name="**Button Usage**",
+            value=(
+                f"{config.Emote.Interface.lock} — [`Lock`]({config.support_server}) the voice channel\n"
+                f"{config.Emote.Interface.unlock} — [`Unlock`]({config.support_server}) the voice channel\n"
+                f"{config.Emote.Interface.ghost} — [`Ghost`]({config.support_server}) the voice channel\n"
+                f"{config.Emote.Interface.reveal} — [`Reveal`]({config.support_server}) the voice channel\n"
+                f"{config.Emote.Interface.claim} — [`Claim`]({config.support_server}) the voice channel\n"
+                f"{config.Emote.Interface.disconnect} — [`Disconnect`]({config.support_server}) a member\n"
+                f"{config.Emote.Interface.activity} — [`Start`]({config.support_server}) a new voice channel activity\n"
+                f"{config.Emote.Interface.information} — [`View`]({config.support_server}) channel information\n"
+                f"{config.Emote.Interface.increase} — [`Increase`]({config.support_server}) the user limit\n"
+                f"{config.Emote.Interface.decrease} — [`Decrease`]({config.support_server}) the user limit\n"
+            ),
+        )
+
+        await interface.send(
+            embed=embed,
+            view=Interface(self.bot),
+        )
+
+        await self.bot.db.execute(
+            """
+            INSERT INTO voicemaster.configuration (
+                guild_id,
+                category_id,
+                interface_id,
+                channel_id
+            ) VALUES ($1, $2, $3, $4)
+            """,
+            ctx.guild.id,
+            category.id,
+            interface.id,
+            channel.id,
+        )
+
+        return await ctx.approve(
+            "Finished setting up the **VoiceMaster** channels. A category and two channels have been created, you can move the channels or rename them if you want."
+        )
+@commands.Cog.listener("on_voice_state_update")
+async def on_voice_join_create(self, member: discord.Member, before: VoiceState, after: VoiceState) -> None:
+    if not self.bot.db:
+        return
+
+    try:
+        # Handle channel creation when joining
+        if after.channel:
             configuration = await self.bot.db.fetchrow(
                 """
                 SELECT * FROM voicemaster.configuration 
-                WHERE guild_id = $1 AND join_to_create = $2
+                WHERE guild_id = $1 AND channel_id = $2
                 """,
                 member.guild.id,
                 after.channel.id,
             )
 
             if configuration:
-                await self._process_channel_creation(member, after, member.guild.id)
-
-        except Exception:
-            return
-
-    @commands.Cog.listener("on_voice_state_update")
-    async def remove_channel(self, member: discord.Member, before: VoiceState, after: VoiceState) -> None:
-        if not before.channel:
-            return
-
-        try:
-            if not self.bot.db:
-                return
+                new_channel = await self._process_channel_creation(member, after, member.guild.id)
                 
+                if new_channel and hasattr(new_channel, 'id'):
+                    await self.bot.db.execute(
+                        """
+                        INSERT INTO voicemaster.channels (
+                            guild_id,
+                            channel_id,
+                            owner_id
+                        ) VALUES ($1, $2, $3)
+                        """,
+                        member.guild.id,
+                        new_channel.id,
+                        member.id
+                    )
+
+        # Handle channel deletion when leaving
+        if before.channel:
             channel_info = await self.bot.db.fetchrow(
                 """
-                SELECT channel_id FROM voicemaster.channels 
-                WHERE channel_id = $1
+                SELECT * FROM voicemaster.channels
+                WHERE guild_id = $1 AND channel_id = $2
                 """,
-                before.channel.id,
+                member.guild.id,
+                before.channel.id
             )
 
-            if channel_info and before.channel and not before.channel.members:
-                # Queue channel deletion to worker
-                await self.worker_manager.delete_voice_channel(
-                    guild_id=member.guild.id,
-                    channel_id=before.channel.id
-                )
+            if channel_info and len(before.channel.members) == 0:
+                try:
+                    await before.channel.delete(reason="VoiceMaster: Channel empty")
+                    
+                    # Only delete from database if channel deletion succeeded
+                    await self.bot.db.execute(
+                        """
+                        DELETE FROM voicemaster.channels
+                        WHERE channel_id = $1 AND guild_id = $2
+                        """,
+                        before.channel.id,
+                        member.guild.id
+                    )
+                except discord.NotFound:
+                    # Channel already deleted, clean up database
+                    await self.bot.db.execute(
+                        """
+                        DELETE FROM voicemaster.channels
+                        WHERE channel_id = $1 AND guild_id = $2
+                        """,
+                        before.channel.id,
+                        member.guild.id
+                    )
+                except discord.Forbidden:
+                    logger.error(f"Missing permissions to delete channel {before.channel.id}")
+                except discord.HTTPException as e:
+                    logger.error(f"Failed to delete empty channel: {e}")
 
-        except Exception:
-            return
+    except Exception as e:
+        logger.error(f"Error in voice state update handler: {e}", exc_info=True)
 
     @commands.Cog.listener("on_voice_state_update")
     async def automatic_role(self, member: discord.Member, before: VoiceState, after: VoiceState) -> None:
@@ -302,17 +400,18 @@ class VoiceMaster(commands.Cog):
                 join_time = self.bot.voice_join_times.pop(key)
                 duration = int((now - join_time).total_seconds())
 
-                await self.bot.db.execute(
-                    """
-                    INSERT INTO voicemaster.leaderboard (guild_id, user_id, total_voice_time)
-                    VALUES ($1, $2, $3)
-                    ON CONFLICT (guild_id, user_id)
-                    DO UPDATE SET total_voice_time = leaderboard.total_voice_time + $3
-                    """,
-                    guild_id,
-                    user_id,
-                    duration
-                )
+                # await self.bot.db.execute(
+                #    """
+                #    INSERT INTO voicemaster.leaderboard (guild_id, user_id, total_voice_time)
+                #    VALUES ($1, $2, $3)
+                #    ON CONFLICT (guild_id, user_id)
+                #    DO UPDATE SET total_voice_time = leaderboard.total_voice_time + $3
+                #    """,
+                #    guild_id,
+                #    user_id,
+                #    duration
+                #)
+                
 
             if after.channel:
                 self.bot.voice_join_times[key] = now

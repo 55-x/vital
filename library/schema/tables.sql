@@ -115,12 +115,6 @@ CREATE TABLE IF NOT EXISTS voicemaster.configuration (
     category_id BIGINT NOT NULL,
     interface_id BIGINT NOT NULL,
     channel_id BIGINT NOT NULL,
-    leaderboard_channel_id BIGINT NOT NULL,
-    leaderboard_message_id BIGINT NOT NULL,
-    unmute_channel_id_1 BIGINT NOT NULL,
-    unmute_channel_id_2 BIGINT,
-    bypass_role BIGINT NOT NULL,
-    in_vc_role BIGINT NOT NULL,
     role_id BIGINT,
     region TEXT,
     bitrate BIGINT
@@ -130,18 +124,6 @@ CREATE TABLE IF NOT EXISTS voicemaster.channels (
     guild_id BIGINT NOT NULL,
     channel_id BIGINT NOT NULL,
     owner_id BIGINT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS voicemaster.leaderboard (
-    guild_id BIGINT NOT NULL,
-    user_id BIGINT NOT NULL,
-    total_voice_time BIGINT DEFAULT 0,
-    PRIMARY KEY (guild_id, user_id)
-);
-
-CREATE TABLE IF NOT EXISTS voicemaster.sorting (
-    guild_id BIGINT NOT NULL,
-    category_id BIGINT NOT NULL
 );
 
 --- LastFM ---
