@@ -105,11 +105,15 @@ class WorkerManager:
 
     async def delete_voice_channel(self, guild_id: int, channel_id: int):
         """Queue a channel deletion operation"""
-        await self.operation_queue.put({
-            "type": "delete_channel",
-            "guild_id": guild_id,
-            "channel_id": channel_id
-        })
+        try:
+            await self.operation_queue.put({
+                "type": "delete_channel",
+                "guild_id": guild_id,
+                "channel_id": channel_id
+            })
+        except Exception as e:
+            self.logger.error(f"Failed to queue delete operation: {e}")
+            raise
 
     async def move_member(self, guild_id: int, member_id: int, channel_id: Optional[int] = None):
         """Queue a member move operation"""

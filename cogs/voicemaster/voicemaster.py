@@ -97,14 +97,55 @@ class VoiceMaster(commands.Cog):
                 return
 
             # Queue channel creation to worker
-            await self.worker_manager.create_voice_channel(
+            channel_id = await self.worker_manager.create_voice_channel(
                 guild_id=guild_id,
                 member_id=member.id,
                 category_id=configuration["category_id"],
                 name=f"{member.display_name}'s channel"
             )
 
+            # Store channel info in database
+            if channel_id:
+                await self.bot.db.execute(
+                    """
+                    INSERT INTO voicemaster.channels (
+                        channel_id,
+                        guild_id,
+                        owner_id
+                    ) VALUES ($1, $2, $3)
+                    """,
+                    channel_id,
+                    guild_id,
+                    member.id
+                )
+
         except Exception:
+            return
+        
+    async def _process_channel_deletion(self, channel: discord.VoiceChannel) -> None:
+        try:
+            if not self.bot.db:
+                return
+
+            # Delete channel from database
+            deleted = await self.bot.db.fetchval(
+                """
+                DELETE FROM voicemaster.channels
+                WHERE channel_id = $1
+                RETURNING owner_id
+                """,
+                channel.id
+            )
+
+            if deleted:
+                # Queue channel deletion to worker
+                await self.worker_manager.delete_voice_channel(
+                    guild_id=channel.guild.id,
+                    channel_id=channel.id
+                )
+
+        except Exception as e:
+            logger.error(f"Error deleting channel {channel.id}: {e}", exc_info=True)
             return
         
     @command(name="setup")
@@ -180,81 +221,111 @@ class VoiceMaster(commands.Cog):
         return await ctx.approve(
             "Finished setting up the **VoiceMaster** channels. A category and two channels have been created, you can move the channels or rename them if you want."
         )
-@commands.Cog.listener("on_voice_state_update")
-async def on_voice_join_create(self, member: discord.Member, before: VoiceState, after: VoiceState) -> None:
-    if not self.bot.db:
-        return
+    
 
-    try:
-        # Handle channel creation when joining
-        if after.channel:
+    @commands.Cog.listener("on_voice_state_update")
+    async def on_voice_join_create(self, member: discord.Member, before: VoiceState, after: VoiceState) -> None:
+        if not self.bot.db:
+            return
+
+        # Skip if not joining a channel or moving within same channel
+        if not after.channel or (before and before.channel == after.channel):
+            return
+
+        try:
+            # Check configuration
             configuration = await self.bot.db.fetchrow(
                 """
-                SELECT * FROM voicemaster.configuration 
-                WHERE guild_id = $1 AND channel_id = $2
+                SELECT * FROM voicemaster.configuration
+                WHERE guild_id = $1
                 """,
                 member.guild.id,
-                after.channel.id,
             )
 
-            if configuration:
-                new_channel = await self._process_channel_creation(member, after, member.guild.id)
-                
-                if new_channel and hasattr(new_channel, 'id'):
-                    await self.bot.db.execute(
-                        """
-                        INSERT INTO voicemaster.channels (
-                            guild_id,
-                            channel_id,
-                            owner_id
-                        ) VALUES ($1, $2, $3)
-                        """,
-                        member.guild.id,
-                        new_channel.id,
-                        member.id
-                    )
+            if not configuration or configuration.get("channel_id") != after.channel.id:
+                return
 
-        # Handle channel deletion when leaving
-        if before.channel:
-            channel_info = await self.bot.db.fetchrow(
-                """
-                SELECT * FROM voicemaster.channels
-                WHERE guild_id = $1 AND channel_id = $2
-                """,
-                member.guild.id,
-                before.channel.id
-            )
-
-            if channel_info and len(before.channel.members) == 0:
+            # Apply rate limit
+            if retry_after := ratelimiter(
+                "voicemaster:create",
+                key=member,
+                rate=1, 
+                per=10,
+            ):
                 try:
-                    await before.channel.delete(reason="VoiceMaster: Channel empty")
-                    
-                    # Only delete from database if channel deletion succeeded
-                    await self.bot.db.execute(
-                        """
-                        DELETE FROM voicemaster.channels
-                        WHERE channel_id = $1 AND guild_id = $2
-                        """,
-                        before.channel.id,
-                        member.guild.id
-                    )
-                except discord.NotFound:
-                    # Channel already deleted, clean up database
-                    await self.bot.db.execute(
-                        """
-                        DELETE FROM voicemaster.channels
-                        WHERE channel_id = $1 AND guild_id = $2
-                        """,
-                        before.channel.id,
-                        member.guild.id
-                    )
-                except discord.Forbidden:
-                    logger.error(f"Missing permissions to delete channel {before.channel.id}")
-                except discord.HTTPException as e:
-                    logger.error(f"Failed to delete empty channel: {e}")
+                    await member.move_to(None)
+                except discord.HTTPException:
+                    pass
+                return
 
-    except Exception as e:
-        logger.error(f"Error in voice state update handler: {e}", exc_info=True)
+            # Queue channel creation to worker
+            await self._process_channel_creation(member, after, member.guild.id)
+
+            # Handle role assignment if configured
+            if role_id := configuration.get("role_id"):
+                if role := member.guild.get_role(role_id):
+                    if role not in member.roles:
+                        try:
+                            await member.add_roles(
+                                role,
+                                reason="VoiceMaster: Gave the owner the default role"
+                            )
+                        except Exception:
+                            pass
+
+        except Exception as e:
+            logger.error(f"Error in voice join handler: {e}", exc_info=True)
+
+
+    @commands.Cog.listener("on_voice_state_update")
+    async def remove_channel(
+        self, member: discord.Member, before: VoiceState, after: VoiceState
+    ) -> None:
+        if not before.channel:
+            return
+
+        elif after and before.channel == after.channel:
+            return
+
+        if (
+            (
+                role_id := await self.bot.db.fetchval(
+                    """
+                SELECT role_id FROM voicemaster.configuration
+                WHERE guild_id = $1
+                """,
+                    member.guild.id,
+                )
+            )
+            and role_id in (role.id for role in member.roles)
+        ):
+            try:
+                await member.remove_roles(
+                    member.guild.get_role(role_id),
+                    reason="VoiceMaster: Removed the default role",
+                )
+            except Exception:
+                pass
+
+        if list(filter(lambda m: not m.bot, before.channel.members)):
+            return
+
+        elif not (
+            owner_id := await self.bot.db.fetchval(
+                """
+                DELETE FROM voicemaster.channels
+                WHERE channel_id = $1
+                RETURNING owner_id
+                """,
+                before.channel.id,
+            )
+        ):
+            return
+
+        try:
+            await before.channel.delete()
+        except HTTPException:
+            pass
 
     @commands.Cog.listener("on_voice_state_update")
     async def automatic_role(self, member: discord.Member, before: VoiceState, after: VoiceState) -> None:

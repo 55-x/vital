@@ -110,7 +110,7 @@ class VoiceMasterWorker:
                 return False
 
             channel = guild.get_channel(channel_id)
-            if not channel:
+            if not channel or not isinstance(channel, discord.VoiceChannel):
                 return False
 
             await channel.delete(reason="VoiceMaster: Channel deletion requested")
