@@ -65,21 +65,24 @@ class WorkerManager:
                     continue
                 
                 op_type = operation["type"]
+                result = None
                 
                 if op_type == "create_channel":
-                    await worker.create_voice_channel(
+                    channel = await worker.create_voice_channel(
                         operation["guild_id"],
                         operation["member_id"],
                         operation["category_id"],
                         operation["name"]
                     )
+                    if channel:
+                        result = channel.id
                 elif op_type == "delete_channel":
-                    await worker.delete_voice_channel(
+                    result = await worker.delete_voice_channel(
                         operation["guild_id"],
                         operation["channel_id"]
                     )
                 elif op_type == "move_member":
-                    await worker.move_member(
+                    result = await worker.move_member(
                         operation["guild_id"],
                         operation["member_id"],
                         operation.get("channel_id")
@@ -87,39 +90,62 @@ class WorkerManager:
                     
                 self.operation_queue.task_done()
                 
+                # Set the result in the operation's future
+                if "future" in operation:
+                    operation["future"].set_result(result)
+                
             except asyncio.CancelledError:
                 break
             except Exception as e:
                 self.logger.error(f"Error processing operation: {e}")
+                if "future" in operation:
+                    operation["future"].set_exception(e)
                 await asyncio.sleep(1)
 
-    async def create_voice_channel(self, guild_id: int, member_id: int, category_id: int, name: str):
-        """Queue a channel creation operation"""
+    async def create_voice_channel(self, guild_id: int, member_id: int, category_id: int, name: str) -> Optional[int]:
+        """Queue a channel creation operation and return the created channel ID"""
+        future = asyncio.Future()
         await self.operation_queue.put({
             "type": "create_channel",
             "guild_id": guild_id,
             "member_id": member_id,
             "category_id": category_id,
-            "name": name
+            "name": name,
+            "future": future
         })
+        try:
+            return await future
+        except Exception as e:
+            self.logger.error(f"Failed to create channel: {e}")
+            return None
 
-    async def delete_voice_channel(self, guild_id: int, channel_id: int):
-        """Queue a channel deletion operation"""
+    async def delete_voice_channel(self, guild_id: int, channel_id: int) -> bool:
+        """Queue a channel deletion operation and return success status"""
+        future = asyncio.Future()
         try:
             await self.operation_queue.put({
                 "type": "delete_channel",
                 "guild_id": guild_id,
-                "channel_id": channel_id
+                "channel_id": channel_id,
+                "future": future
             })
+            return await future
         except Exception as e:
             self.logger.error(f"Failed to queue delete operation: {e}")
-            raise
+            return False
 
-    async def move_member(self, guild_id: int, member_id: int, channel_id: Optional[int] = None):
-        """Queue a member move operation"""
+    async def move_member(self, guild_id: int, member_id: int, channel_id: Optional[int] = None) -> bool:
+        """Queue a member move operation and return success status"""
+        future = asyncio.Future()
         await self.operation_queue.put({
             "type": "move_member",
             "guild_id": guild_id,
             "member_id": member_id,
-            "channel_id": channel_id
-        }) 
+            "channel_id": channel_id,
+            "future": future
+        })
+        try:
+            return await future
+        except Exception as e:
+            self.logger.error(f"Failed to move member: {e}")
+            return False 

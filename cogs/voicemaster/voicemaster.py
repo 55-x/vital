@@ -104,7 +104,23 @@ class VoiceMaster(commands.Cog):
                 name=f"{member.display_name}'s channel"
             )
 
-        except Exception:
+            # Store channel info in database if creation was successful
+            if channel_id:
+                await self.bot.db.execute(
+                    """
+                    INSERT INTO voicemaster.channels (
+                        channel_id,
+                        guild_id,
+                        owner_id
+                    ) VALUES ($1, $2, $3)
+                    """,
+                    channel_id,
+                    guild_id,
+                    member.id
+                )
+
+        except Exception as e:
+            logger.error(f"Error in _process_channel_creation: {e}")
             return
 
     @commands.Cog.listener("on_voice_state_update")

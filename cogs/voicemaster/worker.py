@@ -56,7 +56,7 @@ class VoiceMasterWorker:
                 channel_id = record['channel_id']
                 channel = guild.get_channel(channel_id)
                 
-                if channel and not channel.members:
+                if channel and isinstance(channel, (discord.VoiceChannel, discord.StageChannel)) and not channel.members:
                     try:
                         await channel.delete(reason="VoiceMaster: Channel cleanup - Empty channel")
                         await self.main_bot.db.execute(
@@ -77,7 +77,7 @@ class VoiceMasterWorker:
                 return None
 
             category = guild.get_channel(category_id)
-            if not category:
+            if not category or not isinstance(category, discord.CategoryChannel):
                 return None
 
             member = guild.get_member(member_id)
