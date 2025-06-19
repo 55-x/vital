@@ -107,17 +107,30 @@ class VoiceMasterWorker:
         try:
             guild = self.client.get_guild(guild_id)
             if not guild:
+                self.logger.error(f"Could not find guild {guild_id} for channel deletion")
                 return False
 
             channel = guild.get_channel(channel_id)
-            if not channel or not isinstance(channel, discord.VoiceChannel):
+            if not channel:
+                self.logger.error(f"Could not find channel {channel_id} in guild {guild_id}")
                 return False
 
-            await channel.delete(reason="VoiceMaster: Channel deletion requested")
-            return True
+            try:
+                await channel.delete(reason="VoiceMaster: Channel deletion requested")
+                self.logger.info(f"Successfully deleted channel {channel_id} in guild {guild_id}")
+                return True
+            except discord.Forbidden:
+                self.logger.error(f"Missing permissions to delete channel {channel_id} in guild {guild_id}")
+                return False
+            except discord.NotFound:
+                self.logger.info(f"Channel {channel_id} in guild {guild_id} was already deleted")
+                return True
+            except Exception as e:
+                self.logger.error(f"Failed to delete channel {channel_id} in guild {guild_id}: {e}")
+                return False
 
         except Exception as e:
-            self.logger.error(f"Error deleting voice channel: {e}")
+            self.logger.error(f"Error in delete_voice_channel for channel {channel_id} in guild {guild_id}: {e}")
             return False
 
     async def move_member(self, guild_id: int, member_id: int, channel_id: Optional[int] = None) -> bool:

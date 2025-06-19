@@ -104,22 +104,68 @@ class VoiceMaster(commands.Cog):
                 name=f"{member.display_name}'s channel"
             )
 
-            # Store channel info in database
-            if channel_id:
-                await self.bot.db.execute(
-                    """
-                    INSERT INTO voicemaster.channels (
-                        channel_id,
-                        guild_id,
-                        owner_id
-                    ) VALUES ($1, $2, $3)
-                    """,
-                    channel_id,
-                    guild_id,
-                    member.id
-                )
+        except Exception:
+            return
+
+    @commands.Cog.listener("on_voice_state_update")
+    async def on_voice_join_create(self, member: discord.Member, before: VoiceState, after: VoiceState) -> None:
+        if not after.channel:
+            return
+
+        try:
+            if not self.bot.db:
+                return
+                
+            configuration = await self.bot.db.fetchrow(
+                """
+                SELECT * FROM voicemaster.configuration 
+                WHERE guild_id = $1 AND join_to_create = $2
+                """,
+                member.guild.id,
+                after.channel.id,
+            )
+
+            if configuration:
+                await self._process_channel_creation(member, after, member.guild.id)
 
         except Exception:
+            return
+
+    @commands.Cog.listener("on_voice_state_update")
+    async def remove_channel(self, member: discord.Member, before: VoiceState, after: VoiceState) -> None:
+        if not before.channel:
+            return
+
+        try:
+            if not self.bot.db:
+                return
+                
+            channel_info = await self.bot.db.fetchrow(
+                """
+                SELECT channel_id FROM voicemaster.channels 
+                WHERE channel_id = $1
+                """,
+                before.channel.id,
+            )
+
+            if channel_info and before.channel and not before.channel.members:
+                # First remove from database to prevent race conditions
+                await self.bot.db.execute(
+                    """
+                    DELETE FROM voicemaster.channels 
+                    WHERE channel_id = $1
+                    """,
+                    before.channel.id
+                )
+                
+                # Then queue channel deletion to worker
+                await self.worker_manager.delete_voice_channel(
+                    guild_id=member.guild.id,
+                    channel_id=before.channel.id
+                )
+
+        except Exception as e:
+            print(f"Error in remove_channel: {e}")
             return
         
     async def _process_channel_deletion(self, channel: discord.VoiceChannel) -> None:
