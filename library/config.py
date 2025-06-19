@@ -36,6 +36,12 @@ vital_skids: list = [
     None # I'll update this once someone tries to skid vital.
 ]
 
+# Worker tokens for voicemaster
+WORKER_TOKENS = [
+    "",
+    "",
+]
+
 class Authorization:
     """
     Vital's API authorization

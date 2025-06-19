@@ -1,0 +1,140 @@
+import discord
+import asyncio
+import logging
+from typing import Optional, Dict, List
+from discord.ext import tasks
+
+class VoiceMasterWorker:
+    def __init__(self, token: str, bot) -> None:
+        self.token = token
+        self.main_bot = bot
+        self.client = discord.Client(intents=discord.Intents.all())
+        self.is_ready = asyncio.Event()
+        self.active_operations: Dict[int, asyncio.Task] = {}
+        self.logger = logging.getLogger("voicemaster.worker")
+        
+        @self.client.event
+        async def on_ready():
+            self.logger.info(f"Worker {self.client.user} is ready")
+            self.is_ready.set()
+            self.check_channels.start()
+
+    async def start(self):
+        """Start the worker client"""
+        try:
+            await self.client.start(self.token)
+        except Exception as e:
+            self.logger.error(f"Failed to start worker: {e}")
+            raise
+
+    async def stop(self):
+        """Stop the worker client"""
+        try:
+            self.check_channels.cancel()
+            await self.client.close()
+        except Exception as e:
+            self.logger.error(f"Error stopping worker: {e}")
+
+    @tasks.loop(seconds=30)
+    async def check_channels(self):
+        """Periodically check and clean up managed channels"""
+        try:
+            for guild in self.client.guilds:
+                await self.cleanup_empty_channels(guild)
+        except Exception as e:
+            self.logger.error(f"Error in channel check: {e}")
+
+    async def cleanup_empty_channels(self, guild: discord.Guild):
+        """Clean up empty voice channels"""
+        try:
+            channels = await self.main_bot.db.fetch(
+                "SELECT channel_id FROM voicemaster.channels WHERE guild_id = $1",
+                guild.id
+            )
+            
+            for record in channels:
+                channel_id = record['channel_id']
+                channel = guild.get_channel(channel_id)
+                
+                if channel and not channel.members:
+                    try:
+                        await channel.delete(reason="VoiceMaster: Channel cleanup - Empty channel")
+                        await self.main_bot.db.execute(
+                            "DELETE FROM voicemaster.channels WHERE channel_id = $1",
+                            channel_id
+                        )
+                    except Exception as e:
+                        self.logger.error(f"Failed to delete channel {channel_id}: {e}")
+
+        except Exception as e:
+            self.logger.error(f"Error in cleanup: {e}")
+
+    async def create_voice_channel(self, guild_id: int, member_id: int, category_id: int, name: str) -> Optional[discord.VoiceChannel]:
+        """Create a voice channel and move member to it"""
+        try:
+            guild = self.client.get_guild(guild_id)
+            if not guild:
+                return None
+
+            category = guild.get_channel(category_id)
+            if not category:
+                return None
+
+            member = guild.get_member(member_id)
+            if not member:
+                return None
+
+            channel = await category.create_voice_channel(
+                name=name,
+                reason=f"VoiceMaster: Created channel for {member}"
+            )
+
+            # Move member to new channel
+            if member.voice:
+                try:
+                    await member.move_to(channel)
+                except Exception as e:
+                    self.logger.error(f"Failed to move member to new channel: {e}")
+
+            return channel
+
+        except Exception as e:
+            self.logger.error(f"Error creating voice channel: {e}")
+            return None
+
+    async def delete_voice_channel(self, guild_id: int, channel_id: int) -> bool:
+        """Delete a voice channel"""
+        try:
+            guild = self.client.get_guild(guild_id)
+            if not guild:
+                return False
+
+            channel = guild.get_channel(channel_id)
+            if not channel:
+                return False
+
+            await channel.delete(reason="VoiceMaster: Channel deletion requested")
+            return True
+
+        except Exception as e:
+            self.logger.error(f"Error deleting voice channel: {e}")
+            return False
+
+    async def move_member(self, guild_id: int, member_id: int, channel_id: Optional[int] = None) -> bool:
+        """Move a member to a channel or disconnect them"""
+        try:
+            guild = self.client.get_guild(guild_id)
+            if not guild:
+                return False
+
+            member = guild.get_member(member_id)
+            if not member or not member.voice:
+                return False
+
+            target_channel = None if channel_id is None else guild.get_channel(channel_id)
+            await member.move_to(target_channel)
+            return True
+
+        except Exception as e:
+            self.logger.error(f"Error moving member: {e}")
+            return False 
