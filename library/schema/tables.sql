@@ -115,6 +115,7 @@ CREATE TABLE IF NOT EXISTS voicemaster.configuration (
     category_id BIGINT NOT NULL,
     interface_id BIGINT NOT NULL,
     channel_id BIGINT NOT NULL,
+    unmute_channel_id BIGINT NOT NULL,
     role_id BIGINT,
     region TEXT,
     bitrate BIGINT

@@ -15,7 +15,7 @@ from library.vital import VitalSuper
 from library.utilities.context import VitalContext
 from time import monotonic
 
-from .interface import Interface
+from .interface2 import VoiceControlsView, BoosterControlsView
 from .worker_manager import WorkerManager
 from discord import (
     Embed, HTTPException, Message, RateLimited, VoiceState, Member, Role,
@@ -37,7 +37,6 @@ class VoiceMaster(commands.Cog):
         self.bot: VitalSuper = bot
         self.queue: asyncio.Queue = asyncio.Queue()
         self.locks: Dict[int, asyncio.Lock] = {}
-        self.bot.add_view(Interface(bot))
         self.ratelimit_buckets: Dict[int, list] = {}
         self.moving_members: Dict[int, int] = {}
         self.automatic_role_bucket: Dict[int, float] = {}
@@ -58,6 +57,53 @@ class VoiceMaster(commands.Cog):
         # Stop worker manager
         await self.worker_manager.stop()
         self.voicemaster_empty.cancel()
+
+    async def cog_check(self, ctx: VitalContext) -> bool:
+        if ctx.command.qualified_name in (
+            "voicemaster",
+            "voicemaster setup",
+            "voicemaster reset",
+            "voicemaster category",
+            "voicemaster defaultrole",
+            "voicemaster defaultregion",
+            "voicemaster defaultbitrate",
+            "drag",
+            "drag all",
+            "drag private"
+        ):
+            return True
+
+        if not ctx.author.voice:
+            raise CommandError("You're not connected to a **voice channel**")
+
+        elif not (
+            owner_id := await ctx.bot.db.fetchval(
+                """
+            SELECT owner_id FROM voicemaster.channels
+            WHERE channel_id = $1
+            """,
+                ctx.author.voice.channel.id,
+            )
+        ):
+            raise CommandError("You're not in a **VoiceMaster** channel!")
+
+        elif ctx.command.qualified_name == "voicemaster claim":
+            if ctx.author.id == owner_id:
+                raise CommandError(
+                    "You already have **ownership** of this voice channel!"
+                )
+
+            elif owner_id in (member.id for member in ctx.author.voice.channel.members):
+                raise CommandError(
+                    "You can't claim this **voice channel**, the owner is still active here."
+                )
+
+            return True
+
+        elif ctx.author.id != owner_id:
+            raise CommandError("You don't own a **voice channel**!")
+
+        return True
 
     @tasks.loop(seconds=10)
     async def voicemaster_empty(self):
@@ -210,9 +256,27 @@ class VoiceMaster(commands.Cog):
             logger.error(f"Error deleting channel {channel.id}: {e}", exc_info=True)
             return
         
-    @command(name="setup")
-    @has_permissions(manage_guild=True)
+    @group(
+        name="voicemaster",
+        usage="(subcommand) <args>",
+        example="setup",
+        aliases=[
+            "voice",
+            "vm",
+            "vc",
+        ],
+        invoke_without_command=True,
+    )
+    async def voicemaster(self, ctx: VitalContext) -> Message:
+        """
+        Make temporary voice channels in your server!
+        """
+
+        return await ctx.send_help()
+
+    @voicemaster.command(name="setup")
     @cooldown(1, 30, BucketType.guild)
+    @commands.has_permissions(manage_guild=True)
     async def voicemaster_setup(self, ctx: VitalContext) -> Message:
         """
         Begin VoiceMaster server configuration setup
@@ -229,40 +293,76 @@ class VoiceMaster(commands.Cog):
                 "Server is already configured for **VoiceMaster**, run `voicemaster reset` to reset the **VoiceMaster** server configuration"
             )
 
-        category = await ctx.guild.create_category("Voice Channels")
-        interface = await category.create_text_channel("interface")
-        channel = await category.create_voice_channel("Join to Create")
+        category = await ctx.guild.create_category("Voice Calls")
+        interface = await category.create_text_channel("Voice-Controls")
+        unmute = await category.create_voice_channel("Self Unmute")
+        channel = await category.create_voice_channel("Join To Create")
 
-        embed = Embed(
-            color=config.Color.default,
-            title="VoiceMaster Interface",
-            description="Click the buttons below to control your voice channel",
+        unmute_permission = discord.PermissionOverwrite(
+            mute_members=True,
+            deafen_members=True,
         )
-        embed.set_author(
-            name=ctx.guild.name,
-            icon_url=ctx.guild.icon,
-        )
-        embed.set_thumbnail(url=self.bot.user.display_avatar)
-
-        embed.add_field(
-            name="**Button Usage**",
-            value=(
-                f"{config.Emote.Interface.lock} — [`Lock`]({config.support_server}) the voice channel\n"
-                f"{config.Emote.Interface.unlock} — [`Unlock`]({config.support_server}) the voice channel\n"
-                f"{config.Emote.Interface.ghost} — [`Ghost`]({config.support_server}) the voice channel\n"
-                f"{config.Emote.Interface.reveal} — [`Reveal`]({config.support_server}) the voice channel\n"
-                f"{config.Emote.Interface.claim} — [`Claim`]({config.support_server}) the voice channel\n"
-                f"{config.Emote.Interface.disconnect} — [`Disconnect`]({config.support_server}) a member\n"
-                f"{config.Emote.Interface.activity} — [`Start`]({config.support_server}) a new voice channel activity\n"
-                f"{config.Emote.Interface.information} — [`View`]({config.support_server}) channel information\n"
-                f"{config.Emote.Interface.increase} — [`Increase`]({config.support_server}) the user limit\n"
-                f"{config.Emote.Interface.decrease} — [`Decrease`]({config.support_server}) the user limit\n"
-            ),
+        overwrite = discord.PermissionOverwrite(
+            send_messages=False,
+            read_message_history=True,
+            view_channel=True,
+            create_public_threads=False,
+            create_private_threads=False,
+            send_messages_in_threads=False,
         )
 
+
+        await unmute.set_permissions(ctx.guild.default_role, overwrite=unmute_permission)
+        await interface.set_permissions(ctx.guild.default_role, overwrite=overwrite)
+
+        # Create and send voice controls embed
+        voice_embed = discord.Embed(
+            title="Voice Controls",
+            description="Click the buttons below to control your voice channel.",
+            color=discord.Color.default()
+        )
+        voice_embed.add_field(
+            name="Button Controls",
+            value=f"{config.Emote.Interface.lock} — `Lock`\n{config.Emote.Interface.unlock} — `Unlock`\n{config.Emote.Interface.permit} — `Permit`\n{config.Emote.Interface.disconnect} — `Reject`",
+            inline=False
+        )
+        voice_embed.add_field(
+            name="Note",
+            value="/late in status for screenshare & camera permissions",
+            inline=False
+        )
+        voice_embed.set_thumbnail(url=ctx.guild.icon)
+        voice_embed.set_author(name=ctx.guild.name, icon_url=ctx.guild.icon)
+        
+        # Send voice controls
         await interface.send(
-            embed=embed,
-            view=Interface(self.bot),
+            embed=voice_embed,
+            view=VoiceControlsView(self.bot)
+        )
+        
+        # Create and send booster controls embed
+        booster_embed = discord.Embed(
+            title="Booster Controls",
+            description="Exclusive controls for server boosters. Use these buttons to manage advanced voice channel settings.",
+            color=discord.Color.default()
+        )
+        booster_embed.add_field(
+            name="Available Controls",
+            value=f"{config.Emote.Interface.limit} — `Limit`\n{config.Emote.Interface.mute} — `Server Mute`",
+            inline=False
+        )
+        booster_embed.add_field(
+            name="Note",
+            value="/late in status for screenshare & camera permissions",
+            inline=False
+        )
+        booster_embed.set_thumbnail(url=ctx.guild.icon)
+        booster_embed.set_author(name=ctx.guild.name, icon_url=ctx.guild.icon)
+        
+        # Send booster controls
+        await interface.send(
+            embed=booster_embed,
+            view=BoosterControlsView(self.bot)
         )
 
         await self.bot.db.execute(
@@ -271,19 +371,654 @@ class VoiceMaster(commands.Cog):
                 guild_id,
                 category_id,
                 interface_id,
+                unmute_channel_id,
                 channel_id
-            ) VALUES ($1, $2, $3, $4)
+            ) VALUES ($1, $2, $3, $4, $5)
             """,
             ctx.guild.id,
             category.id,
             interface.id,
+            unmute.id,
             channel.id,
         )
 
         return await ctx.approve(
             "Finished setting up the **VoiceMaster** channels. A category and two channels have been created, you can move the channels or rename them if you want."
         )
+
+    @voicemaster.command(name="reset", aliases=["resetserver"])
+    @cooldown(1, 60, BucketType.guild)
+    @commands.has_permissions(manage_guild=True)
+    async def voicemaster_reset(self, ctx: VitalContext) -> Message:
+        """
+        Reset server configuration for VoiceMaster
+        """
+
+        if channel_ids := await self.bot.db.fetchrow(
+            """
+            DELETE FROM voicemaster.configuration
+            WHERE guild_id = $1
+            RETURNING category_id, interface_id, unmute_channel_id, channel_id
+            """,
+            ctx.guild.id,
+        ):
+            for channel in (
+                channel
+                for channel_id in channel_ids
+                if (channel := ctx.guild.get_channel(channel_id))
+            ):
+                await channel.delete()
+
+            return await ctx.approve("Reset the **VoiceMaster** configuration")
+        else:
+            return await ctx.warn(
+                "Server is not configured in the **database**, you need to run `voicemaster setup` to be able to run this command"
+            )
+
+    @voicemaster.command(
+        name="category",
+        usage="(channel)",
+        example="Voice Channels",
+    )
+    @commands.has_permissions(manage_guild=True)
+    @cooldown(1, 2.5, BucketType.user)
+    async def voicemaster_category(
+        self, ctx: VitalContext, *, channel: discord.CategoryChannel
+    ) -> Message:
+        """
+        Redirect voice channels to custom category
+        """
+
+        permissions = ctx.author.guild_permissions.manage_guild
+        if not permissions:
+            return await ctx.warn(config.ResponseMessages.no_permissions + "`manage_guild`")
+
+        try:
+            await self.bot.db.execute(
+                """
+                UPDATE voicemaster.configuration
+                SET category_id = $2
+                WHERE guild_id = $1
+                """,
+                ctx.guild.id,
+                channel.id,
+            )
+        except Exception:
+            return await ctx.warn(
+                "Server is not configured in the **database**, you need to run `voicemaster setup` to be able to run this command"
+            )
+
+        return await ctx.approve(
+            f"Set **{channel}** as the default voice channel category"
+        )
+
+    @voicemaster.command(
+        name="defaultrole",
+        usage="(role)",
+        example="@vc",
+    )
+    @commands.has_permissions(manage_guild=True)
+    async def voicemaster_defaultrole(self, ctx: VitalContext, *, role: discord.Role) -> Message:
+        """
+        Set a role that members get for being in a VM channel
+        """
+
+        try:
+            await self.bot.db.execute(
+                """
+                UPDATE voicemaster.configuration
+                SET role_id = $2
+                WHERE guild_id = $1
+                """,
+                ctx.guild.id,
+                role.id,
+            )
+        except Exception:
+            return await ctx.warn(
+                "Server is not configured in the **database**, you need to run `voicemaster setup` to be able to run this command"
+            )
+
+        return await ctx.approve(
+            f"Set {role.mention} as the default role for members in voice channels"
+        )
+
+    @voicemaster.command(
+        name="defaultregion",
+        usage="(region)",
+        example="russia",
+    )
+    @commands.has_permissions(manage_guild=True)
+    async def voicemaster_defaultregion(
+        self, ctx: VitalContext, *, region: Region
+    ) -> Message:
+        """
+        Edit default region for new Voice Channels
+        """
+
+        try:
+            await self.bot.db.execute(
+                """
+                UPDATE voicemaster.configuration
+                SET region = $2
+                WHERE guild_id = $1
+                """,
+                ctx.guild.id,
+                region,
+            )
+        except Exception:
+            return await ctx.warn(
+                "Server is not configured in the **database**, you need to run `voicemaster setup` to be able to run this command"
+            )
+
+        return await ctx.approve(
+            f"Set **{region}** as the default voice channel region"
+        )
+
+    @voicemaster.command(
+        name="defaultbitrate",
+        usage="(bitrate)",
+        example="80kbps",
+    )
+    @commands.has_permissions(manage_guild=True)
+    async def voicemaster_defaultbitrate(
+        self, ctx: VitalContext, *, bitrate: Bitrate
+    ) -> Message:
+        """
+        Edit default bitrate for new Voice Channels
+        """
+
+        try:
+            await self.bot.db.execute(
+                """
+                UPDATE voicemaster.configuration
+                SET bitrate = $2
+                WHERE guild_id = $1
+                """,
+                ctx.guild.id,
+                bitrate * 1000,
+            )
+        except Exception:
+            return await ctx.warn(
+                "Server is not configured in the **database**, you need to run `voicemaster setup` to be able to run this command"
+            )
+
+        return await ctx.approve(
+            f"Set `{bitrate} kbps` as the default voice channel bitrate"
+        )
+
+    @voicemaster.command(
+        name="configuration",
+        aliases=[
+            "config",
+            "show",
+            "view",
+            "info",
+        ],
+    )
+    async def voicemaster_configuration(self, ctx: VitalContext) -> Message:
+        """
+        See current configuration for current voice channel
+        """
+
+        channel = ctx.author.voice.channel
+
+        embed = Embed(
+            color=config.Color.neutral,
+            title=channel.name,
+            description=(
+                f"**Owner:** {ctx.author} (`{ctx.author.id}`)"
+                + f"\n**Locked:** "
+                + (
+                    config.Emoji.approve
+                    if channel.permissions_for(ctx.guild.default_role).connect is False
+                    else config.Emoji.deny
+                )
+                + f"\n**Created:** "
+                + format_dt(
+                    channel.created_at,
+                    style="R",
+                )
+                + f"\n**Bitrate:** {int(channel.bitrate / 1000)}kbps"
+                + f"\n**Connected:** `{len(channel.members)}`"
+                + (f"/`{channel.user_limit}`" if channel.user_limit else "")
+            ),
+        )
+
+        if roles_permitted := (
+            list(
+                target
+                for target, overwrite in channel.overwrites.items()
+                if overwrite.connect is True and isinstance(target, discord.Role)
+            )
+        ):
+            embed.add_field(
+                name="Role Permitted",
+                value=", ".join(role.mention for role in roles_permitted),
+                inline=False,
+            )
+
+        if members_permitted := (
+            list(
+                target
+                for target, overwrite in channel.overwrites.items()
+                if overwrite.connect is True
+                and isinstance(target, discord.Member)
+                and target != ctx.author
+            )
+        ):
+            embed.add_field(
+                name="Member Permitted",
+                value=", ".join(member.mention for member in members_permitted),
+                inline=False,
+            )
+
+        return await ctx.send(embed=embed)
+
+    @voicemaster.command(name="claim")
+    async def voicemaster_claim(self, ctx: VitalContext) -> Message:
+        """
+        Claim an inactive voice channel
+        """
+
+        await self.bot.db.execute(
+            """
+            UPDATE voicemaster.channels
+            SET owner_id = $2
+            WHERE channel_id = $1
+            """,
+            ctx.author.voice.channel.id,
+            ctx.author.id,
+        )
+
+        if ctx.author.voice.channel.name.endswith("channel"):
+            try:
+                await ctx.author.voice.channel.edit(
+                    name=f"{ctx.author.display_name}'s channel"
+                )
+            except Exception:
+                pass
+
+        return await ctx.approve("You are now the owner of this **channel**!")
+
+    @voicemaster.command(
+        name="transfer",
+        usage="(member)",
+        example="ozu",
+    )
+    async def voicemaster_transfer(self, ctx: VitalContext, *, member: discord.Member) -> Message:
+        """
+        Transfer ownership of your channel to another member
+        """
+
+        if member == ctx.author or member.bot:
+            return await ctx.send_help()
+
+        elif not member.voice or member.voice.channel != ctx.author.voice.channel:
+            return await ctx.warn(f"**{member}** is not in your channel!")
+
+        await self.bot.db.execute(
+            """
+            UPDATE voicemaster.channels
+            SET owner_id = $2
+            WHERE channel_id = $1
+            """,
+            ctx.author.voice.channel.id,
+            member.id,
+        )
+
+        if ctx.author.voice.channel.name.endswith("channel"):
+            try:
+                await ctx.author.voice.channel.edit(
+                    name=f"{member.display_name}'s channel"
+                )
+            except Exception:
+                pass
+
+        return await ctx.approve(f"**{member}** now has ownership of this channel")
+
+    @voicemaster.command(
+        name="name",
+        usage="(new name)",
+        example="priv channel",
+        aliases=["rename"],
+    )
+    async def voicemaster_name(self, ctx: VitalContext, *, name: str) -> Message:
+        """
+        Rename your voice channel
+        """
+
+        if len(name) > 100:
+            return await ctx.warn(
+                "Your channel's name cannot be longer than **100 characters**"
+            )
+
+        try:
+            await ctx.author.voice.channel.edit(
+                name=name,
+                reason=f"Vital Vital Voicemaster: {ctx.author} renamed voice channel",
+            )
+        except HTTPException:
+            return await ctx.warn("Voice channel name cannot contain **vulgar words**")
+        except RateLimited:
+            return await ctx.warn(
+                "Voice channel is being **rate limited**, try again later"
+            )
+        else:
+            return await ctx.approve(
+                f"Your **voice channel** has been renamed to `{name}`"
+            )
+
+    @voicemaster.command(
+        name="bitrate",
+        usage="(bitrate)",
+        example="80kbps",
+        aliases=["quality"],
+    )
+    async def voicemaster_bitrate(self, ctx: VitalContext, bitrate: Bitrate) -> Message:
+        """
+        Edit bitrate of your voice channel
+        """
+
+        await ctx.author.voice.channel.edit(
+            bitrate=bitrate * 1000,
+            reason=f"Vital Vital Voicemaster: {ctx.author} edited voice channel bitrate",
+        )
+
+        return await ctx.approve(
+            f"Your **voice channel**'s bitrate has been updated to `{bitrate} kbps`"
+        )
+
+    @voicemaster.command(
+        name="limit",
+        usage="(limit)",
+        example="3",
+        aliases=["userlimit"],
+    )
+    async def voicemaster_limit(self, ctx: VitalContext, limit: int) -> Message:
+        """
+        Edit user limit of your voice channel
+        """
+
+        if limit < 0:
+            return await ctx.warn(
+                "Channel member limit must be greater than **0 members**"
+            )
+
+        elif limit > 99:
+            return await ctx.warn(
+                "Channel member limit cannot be more than **99 members**"
+            )
+
+        await ctx.author.voice.channel.edit(
+            user_limit=limit,
+            reason=f"Vital Vital Voicemaster: {ctx.author} edited voice channel user limit",
+        )
+
+        return await ctx.approve(
+            f"Your **voice channel**'s limit has been updated to `{limit}`"
+        )
+
+    @voicemaster.command(name="lock")
+    async def voicemaster_lock(self, ctx: VitalContext) -> Message:
+        """
+        Lock your voice channel
+        """
+
+        await ctx.author.voice.channel.set_permissions(
+            ctx.guild.default_role,
+            connect=False,
+            reason=f"Vital Vital Voicemaster: {ctx.author} locked voice channel",
+        )
+
+        return await ctx.warn(
+            "Your **voice channel** has been locked",
+            emoji=":lock:",
+        )
+
+    @voicemaster.command(name="unlock")
+    async def voicemaster_unlock(self, ctx: VitalContext) -> Message:
+        """
+        Unlock your voice channel
+        """
+
+        await ctx.author.voice.channel.set_permissions(
+            ctx.guild.default_role,
+            connect=None,
+            reason=f"Vital Vital Voicemaster: {ctx.author} unlocked voice channel",
+        )
+
+        return await ctx.warn(
+            "Your **voice channel** has been unlocked",
+            emoji=":unlock:",
+        )
+
+    @voicemaster.command(name="ghost", aliases=["hide"])
+    async def voicemaster_ghost(self, ctx: VitalContext) -> Message:
+        """
+        Hide your voice channel
+        """
+
+        await ctx.author.voice.channel.set_permissions(
+            ctx.guild.default_role,
+            view_channel=False,
+            reason=f"Vital Vital Voicemaster: {ctx.author} made voice channel hidden",
+        )
+
+        return await ctx.approve("Your **voice channel** has been hidden")
+
+    @voicemaster.command(name="unghost", aliases=["reveal", "unhide"])
+    async def voicemaster_unghost(self, ctx: VitalContext) -> Message:
+        """
+        Reveal your voice channel
+        """
+
+        await ctx.author.voice.channel.set_permissions(
+            ctx.guild.default_role,
+            view_channel=None,
+            reason=f"Vital Vital Voicemaster: {ctx.author} revealed voice channel",
+        )
+
+        return await ctx.approve("Your **voice channel** has been revealed")
+
+    @voicemaster.command(
+        name="permit",
+        usage="(member or role)",
+        example="ozu",
+        aliases=["allow"],
+    )
+    async def voicemaster_permit(
+        self, ctx: VitalContext, *, target: discord.Member | discord.Role
+    ) -> Message:
+        """
+        Permit a member or role to join your VC
+        """
+
+        await ctx.author.voice.channel.set_permissions(
+            target,
+            connect=True,
+            view_channel=True,
+            reason=f"Vital Vital Voicemaster: {ctx.author} permitted {target} to join voice channel",
+        )
+
+        return await ctx.approve(
+            f"Granted **connect permission** to {target.mention} to join"
+        )
+
+    @voicemaster.command(
+        name="reject",
+        usage="(member or role)",
+        example="ozu",
+        aliases=[
+            "remove",
+            "deny",
+            "kick",
+        ],
+    )
+    async def voicemaster_reject(
+        self, ctx: VitalContext, *, target: discord.Member | discord.Role
+    ) -> Message:
+        """
+        Reject a member or role from joining your VC
+        """
+
+        await ctx.author.voice.channel.set_permissions(
+            target,
+            connect=False,
+            view_channel=None,
+            reason=f"Vital Vital Voicemaster: {ctx.author} rejected {target} from joining voice channel",
+        )
+
+        if isinstance(target, discord.Member):
+            if (voice := target.voice) and voice.channel == ctx.author.voice.channel:
+                await target.move_to(None)
+
+        return await ctx.approve(
+            f"Removed **connect permission** from {target.mention} to join"
+        )
     
+    @group(
+        name='drag',
+        usage="<member>",
+        example="ozu",
+        aliases=['d', 'move'],
+        invoke_without_command=True
+    )
+    @commands.has_permissions(move_members=True)
+    @cooldown(1, 2.5, BucketType.guild)
+    async def drag(self, ctx: VitalContext, users: Greedy[discord.Member] = None):
+        """
+        Drag a user(s) from one channel to another
+        """
+        if not ctx.author.voice or not ctx.author.voice.channel:
+            return await ctx.warn("You need to be in a voice channel to use this command.")
+
+        target_channel = ctx.author.voice.channel
+
+        if not users:
+            return await ctx.warn("No users were mentioned.")
+
+        dragged = []
+
+        for user in users:
+            if user.voice and user.voice.channel:
+                try:
+                    await user.move_to(target_channel)
+                    dragged.append(user.name)
+                except Exception as e:
+                    await ctx.warn(f"Could not move {user.name}: {e}")
+            else:
+                await ctx.warn(f"{user.name} is not in a voice channel.")
+
+        if dragged:
+            await ctx.approve(f"Dragged: {', '.join(dragged)} to {target_channel.mention}")
+        elif not dragged:
+            await ctx.warn("No users were mentioned.")
+
+    @drag.command(
+        name='all',
+        aliases=['a']
+    )
+    @commands.has_permissions(move_members=True)
+    @cooldown(2, 5, BucketType.guild)
+    async def drag_all(self, ctx: VitalContext, channel: discord.VoiceChannel = None):
+        """
+        Drag all members in the server to your voice channel or to a specified one.
+        """
+        author = ctx.author
+
+        if not author.voice or not author.voice.channel:
+            return await ctx.warn("You're not in a voice channel.")
+
+        destination_channel = channel or author.voice.channel
+
+        moved = 0
+        for vc in ctx.guild.voice_channels:
+            for member in vc.members:
+                if member.voice and member.voice.channel.id == destination_channel.id:
+                    continue
+                try:
+                    await member.move_to(destination_channel)
+                    moved += 1
+                except discord.Forbidden:
+                    await ctx.warn(f"I don't have permission to move {member.mention}.")
+                except discord.HTTPException:
+                    await ctx.warn(f"Failed to move {member.mention} due to a network error.")
+
+        await ctx.approve(f"Moved {moved} member(s) to {destination_channel.mention}.")
+
+    @drag.command(
+        name="private",
+        usage="<members>",
+        example="ozu darh gio",
+        aliases=['priv', 'p']
+    
+    )
+    @commands.has_permissions(move_members=True)
+    @cooldown(1, 2.5, BucketType.guild)
+    async def drag_private(self, ctx: VitalContext, members: Greedy[discord.Member]):
+        author = ctx.author
+
+        if not author.voice or not author.voice.channel:
+            return await ctx.warn("You're not in a voice channel.")
+
+        parent_channel = author.voice.channel
+        category = parent_channel.category
+
+        overwrites = {
+            ctx.guild.default_role: discord.PermissionOverwrite(connect=False),
+            author: discord.PermissionOverwrite(connect=True)
+        }
+        for member in members:
+            overwrites[member] = discord.PermissionOverwrite(connect=True)
+
+        new_channel = await ctx.guild.create_voice_channel(
+            name=f"{author.name}'s room",
+            category=category,
+            overwrites=overwrites,
+            position=author.voice.channel.position + 1
+        )
+
+        await self.bot.db.execute(
+            """
+            INSERT INTO voicemaster.channels (
+                guild_id,
+                channel_id,
+                owner_id
+            ) VALUES ($1, $2, $3)
+            """,
+            ctx.author.guild.id,
+            new_channel.id,
+            ctx.author.id,
+        )
+
+        message = await ctx.send(
+            embed=Embed(
+                color=config.Color.default,
+                description=f"Moving members to {new_channel.mention}..."
+            )
+        )
+
+        moved_members = []
+        for member in members:
+            if member.voice and member.voice.channel:
+                try:
+                    await member.move_to(new_channel)
+                    moved_members.append(member.display_name)
+                except discord.Forbidden:
+                    await ctx.deny(f"Couldn't move {member.display_name} (missing permissions).")
+                except discord.HTTPException:
+                    await ctx.warn(f"Failed to move {member.display_name}.")
+
+        try:
+            await author.move_to(new_channel)
+        except Exception:
+            await ctx.warn("Couldn't move you into the new channel.")
+
+        if moved_members:
+            await message.edit(embed=Embed(
+                color=config.Color.approve,
+                description=f"Moved: {', '.join(moved_members)} to {new_channel.mention}"
+            ))
 
     @commands.Cog.listener("on_voice_state_update")
     async def on_voice_join_create(self, member: discord.Member, before: VoiceState, after: VoiceState) -> None:
@@ -473,49 +1208,6 @@ class VoiceMaster(commands.Cog):
             )
         except discord.HTTPException as e:
             print(f"Error sending congestion message: {e}")
-
-    async def send_interface(self, channel: discord.VoiceChannel, member: discord.Member):
-        embed = Embed(
-            color=config.Color.default,
-            title="Voice Controls",
-            description="Click the buttons below to control your voice channel.",
-        )
-        embed.set_author(name=member.guild.name, icon_url=member.guild.icon)
-        embed.set_thumbnail(url=self.bot.user.display_avatar)
-        embed.add_field(
-            name="**Button Usage**",
-            value=(
-                f"{config.Emote.Interface.lock} — [`Lock`]({config.support_server})\n"
-                f"{config.Emote.Interface.unlock} — [`Unlock`]({config.support_server})\n"
-                f"{config.Emote.Interface.ghost} — [`Ghost (Disabled)`]({config.support_server})\n"
-                f"{config.Emote.Interface.reveal} — [`Reveal (Disabled)`]({config.support_server})\n"
-                f"{config.Emote.Interface.claim} — [`Claim (Disabled)`]({config.support_server})\n"
-                f"{config.Emote.Interface.disconnect} — [`Disconnect`]({config.support_server})\n"
-                f"{config.Emote.Interface.activity} — [`Start`]({config.support_server})\n"
-                f"{config.Emote.Interface.information} — [`View`]({config.support_server})\n"
-                f"{config.Emote.Interface.increase} — [`Increase`]({config.support_server})\n"
-                f"{config.Emote.Interface.decrease} — [`Decrease`]({config.support_server})"
-            ),
-        )
-        embed.set_footer(
-            text=f"Vital Music, providing High Quality music 24/7."
-        )
-
-        try:
-            await channel.send(content=member.mention, embed=embed, view=Interface(self.bot))
-        except discord.HTTPException as e:
-            print(f"Error sending interface message: {e}")
-
-    async def manage_role(self, member: discord.Member, role_id: int):
-        if not role_id:
-            return
-
-        role = member.guild.get_role(role_id)
-        if role and role not in member.roles:
-            try:
-                await member.add_roles(role, reason=f"Vital Voicemaster: Given owner role to {member.name} ({member.id})")
-            except discord.HTTPException as e:
-                print(f"Error adding role to member: {e}")
 
     @commands.Cog.listener()
     async def on_voice_state_update(self, member: discord.Member, before: VoiceState, after: VoiceState):
