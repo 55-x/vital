@@ -114,9 +114,10 @@ class Information(Cog, name="Information"):
         if not user:
             user = ctx.author
 
+        avatar = user.avatar or user.default_avatar
         embed=discord.Embed(
             title=f"{user.name}'s avatar",
-            url=f"{user.avatar.url}"
+            url=f"{avatar}"
         ).set_image(
             url=user.avatar or user.default_avatar
         )

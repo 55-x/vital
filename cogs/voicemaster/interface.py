@@ -1,438 +1,347 @@
-from contextlib import suppress
+"""UI components for the voice master interface."""
 
-from discord import (
-    Embed,
-    Guild,
-    Interaction,
-    InteractionResponded,
-    InviteTarget,
-    Member,
-    Role,
-    SelectOption,
-    VoiceChannel,
-    WebhookMessage,
-)
-from discord.ui import Button, Select, View, button
-from discord.utils import format_dt
-
-from library import config
+import discord
+from discord import ButtonStyle
+from typing import Optional
+import logging
+from library.config import Emote
 
 from library.vital import VitalSuper
-from library.tools import plural
-from library.tools import activity_types
 
+class InterfaceEmoji:
+    """Emoji constants for the interface."""
+    LOCK = Emote.Interface.lock
+    UNLOCK = Emote.Interface.unlock
+    PERMIT = Emote.Interface.permit
+    REJECT = Emote.Interface.reject
+    DISCONNECT = Emote.Interface.disconnect
+    ACTIVITY = Emote.Interface.activity
+    INFO = Emote.Interface.information
+    USER_LIMIT = Emote.Interface.limit
+    SERVER_MUTE = Emote.Interface.mute
+    HIDE = Emote.Interface.ghost
+    UNHIDE = Emote.Interface.reveal
 
-class DisconnectMembers(Select):
-    def __init__(self, member: Member) -> None:
-        self.member: Member = member
-        self.guild: Guild = member.guild
-        self.channel: VoiceChannel = member.voice.channel
+class VoiceControlsView(discord.ui.View):
+    def __init__(self, bot, channel_id: Optional[int] = None):
+        super().__init__(timeout=None)
+        self.bot = bot
+        self.channel_id = channel_id
+        self.custom_id = f"voice_controls_{channel_id}" if channel_id else "voice_controls"
+        
+        self.add_item(LockButton(self.bot))
+        self.add_item(UnlockButton(self.bot))
+        self.add_item(PermitButton(self.bot))
+        self.add_item(DisconnectButton(self.bot))
+
+class BoosterControlsView(discord.ui.View):
+    def __init__(self, bot, channel_id: Optional[int] = None):
+        super().__init__(timeout=None)
+        self.bot = bot
+        self.channel_id = channel_id
+        self.custom_id = f"booster_controls_{channel_id}" if channel_id else "booster_controls"
+        
+        self.add_item(UserLimitButton(self.bot))
+        self.add_item(ServerMuteButton(self.bot))
+
+class LockButton(discord.ui.Button):
+    def __init__(self, bot):
         super().__init__(
-            placeholder="Choose members...",
-            min_values=1,
-            max_values=len(self.channel.members),
-            options=[
-                SelectOption(
-                    value=member.id,
-                    label=f"{member} ({member.id})",
-                    emoji="👤",
-                )
-                for member in self.channel.members
-            ],
+            style=ButtonStyle.gray,
+            emoji=Emote.Interface.lock,
+            custom_id="lock_button"
         )
+        self.bot = bot
 
-    async def callback(self, interaction: Interaction) -> WebhookMessage:
-        await interaction.response.defer()
-
-        disconnected, failed = 0, 0
-
-        for member_id in self.values:
-            if member := self.guild.get_member(int(member_id)):
-                if member == self.member:
-                    failed += 1
-                elif not member.voice or member.voice.channel != self.channel:
-                    failed += 1
-                else:
-                    try:
-                        await member.move_to(None, reason=f"Vital Voicemaster: Disconnect {plural(disconnected, code=True):member} (`{failed}` failed).")
-                    except:
-                        failed += 1
-                    else:
-                        disconnected += 1
-
-        return await interaction.approve(
-            f"Successfully **disconnected** {plural(disconnected, code=True):member} (`{failed}` failed)."
-        )
-
-
-class ActivitySelection(Select):
-    def __init__(self, member: Member) -> None:
-        self.member: Member = member
-        self.guild: Guild = member.guild
-        self.channel: VoiceChannel = member.voice.channel
-        super().__init__(
-            placeholder="Choose an activity...",
-            min_values=1,
-            max_values=1,
-            options=[
-                SelectOption(
-                    value=activity["id"],
-                    label=activity["name"],
-                    emoji=activity["emoji"],
-                )
-                for activity in activity_types
-            ],
-        )
-
-    async def callback(self, interaction: Interaction) -> WebhookMessage:
-        await interaction.response.defer()
-
+    async def callback(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
         try:
-            invite = await self.channel.create_invite(
-                max_age=0,
-                target_type=InviteTarget.embedded_application,
-                target_application_id=int(self.values[0]),
-                reason=f"VoiceMaster: {self.member} started an activity.",
-            )
-        except Exception:
-            return await interaction.warn(
-                "Failed to create an **invite** for the selected **activity**!"
-            )
-
-        return await interaction.followup.send(
-            f"[Click here to join the activity!]({invite})",
-            ephemeral=True,
-        )
-
-
-class Interface(View):
-    def __init__(self, bot: VitalSuper) -> None:
-        self.bot: VitalSuper = bot
-        super().__init__(
-            timeout=None,
-        )
-
-    async def interaction_check(self, interaction: Interaction) -> bool:
-        if not interaction.user.voice:
-            await interaction.warn("You're not connected to a **Voice Channel**.")
-            return False
-
-        elif not (
-            owner_id := await self.bot.db.fetchval(
+            # Get user's voice channel
+            if not interaction.user.voice:
+                await interaction.followup.send("You must be in a voice channel to use this!", ephemeral=True)
+                return
+                
+            channel = interaction.user.voice.channel
+            
+            # Check if user owns the channel
+            channel_owner = await self.bot.db.fetchval(
                 """
-            SELECT owner_id FROM voicemaster.channels
-            WHERE channel_id = $1
-            """,
+                SELECT owner_id FROM voicemaster.channels
+                WHERE channel_id = $1
+                """,
                 interaction.user.voice.channel.id,
-            )
-        ):
-            await interaction.warn("You're not in a **VoiceMaster** channel!")
-            return False
-
-        elif interaction.data["custom_id"] == "voicemaster:claim":
-            if interaction.user.id == owner_id:
-                await interaction.warn(
-                    "You already have **ownership** of this voice channel!"
                 )
-                return False
+            if channel_owner != interaction.user.id:
+                await interaction.followup.send("You can only lock your own voice channel!", ephemeral=True)
+                return
+                
+            # Lock the channel
+            await channel.set_permissions(interaction.guild.default_role, connect=False)
+            await interaction.followup.send(f"Channel locked! {Emote.Interface.lock}", ephemeral=True)
+            
+        except Exception as e:
+            logging.error(f"Lock button error: {e}")
+            await interaction.followup.send("Failed to lock the channel. Please try again.", ephemeral=True)
 
-            elif owner_id in (
-                member.id for member in interaction.user.voice.channel.members
-            ):
-                await interaction.warn(
-                    "You can't claim this **Voice Channel**, the owner is still active here."
+class UnlockButton(discord.ui.Button):
+    def __init__(self, bot):
+        super().__init__(
+            style=ButtonStyle.gray,
+            emoji=Emote.Interface.unlock,
+            custom_id="unlock_button"
+        )
+        self.bot = bot
+
+    async def callback(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        try:
+            # Get user's voice channel
+            if not interaction.user.voice:
+                await interaction.followup.send("You must be in a voice channel to use this!", ephemeral=True)
+                return
+                
+            channel = interaction.user.voice.channel
+            
+            # Check if user owns the channel
+            channel_owner = await self.bot.db.fetchval(
+                """
+                SELECT owner_id FROM voicemaster.channels
+                WHERE channel_id = $1
+                """,
+                interaction.user.voice.channel.id,
                 )
-                return False
+            if channel_owner != interaction.user.id:
+                await interaction.followup.send("You can only unlock your own voice channel!", ephemeral=True)
+                return
+                
+            # Unlock the channel
+            await channel.set_permissions(interaction.guild.default_role, connect=None)
+            await interaction.followup.send(f"Channel unlocked! {Emote.Interface.unlock}", ephemeral=True)
+            
+        except Exception as e:
+            logging.error(f"Unlock button error: {e}")
+            await interaction.followup.send("Failed to unlock the channel. Please try again.", ephemeral=True)
 
-            return True
-
-        elif interaction.user.id != owner_id:
-            await interaction.warn("You don't own a **voice channel**!")
-            return False
-
-        return True
-
-    @button(
-        emoji=config.Emote.Interface.lock,
-        custom_id="voicemaster:lock",
-    )
-    async def lock(self, interaction: Interaction, button: Button) -> WebhookMessage:
-        """
-        Lock your voice channel
-        """
-
-        await interaction.user.voice.channel.set_permissions(
-            interaction.guild.default_role,
-            connect=False,
-            reason=f"Vital VoiceMaster: {interaction.user} locked voice channel.",
+class PermitButton(discord.ui.Button):
+    def __init__(self, bot):
+        super().__init__(
+            style=ButtonStyle.gray,
+            emoji=Emote.Interface.permit,
+            custom_id="permit_button"
         )
+        self.bot = bot
 
-        return await interaction.warn(
-            "Your **Voice Channel** has been locked.",
-            emoji=":lock:",
-        )
-
-    @button(
-        emoji=config.Emote.Interface.unlock,
-        custom_id="voicemaster:unlock",
-    )
-    async def unlock(self, interaction: Interaction, button: Button) -> WebhookMessage:
-        """
-        Unlock your voice channel
-        """
-
-        await interaction.user.voice.channel.set_permissions(
-            interaction.guild.default_role,
-            connect=None,
-            reason=f"Vital VoiceMaster: {interaction.user} unlocked voice channel.",
-        )
-
-        return await interaction.warn(
-            "Your **Voice Channel** has been unlocked",
-            emoji=":unlock:",
-        )
-
-    @button(
-        emoji=config.Emote.Interface.ghost,
-        custom_id="voicemaster:ghost",
-        disabled=True
-    )
-    async def ghost(self, interaction: Interaction, button: Button) -> WebhookMessage:
-        """
-        Hide your voice channel
-        """
-
-        if interaction.user.id not in config.admin_ids:
-            return await interaction.warn("You aren't allowed to use this.")
-
-        await interaction.user.voice.channel.set_permissions(
-            interaction.guild.default_role,
-            view_channel=False,
-            reason=f"Vital VoiceMaster: {interaction.user} made voice channel hidden.",
-        )
-
-        return await interaction.approve("Your **voice channel** has been hidden.")
-
-    @button(
-        emoji=config.Emote.Interface.reveal,
-        custom_id="voicemaster:reveal",
-        disabled=True
-    )
-    async def reveal(self, interaction: Interaction, button: Button) -> WebhookMessage:
-        """
-        Reveal your voice channel
-        """
-
-        if interaction.user.id not in config.admin_ids:
-            return await interaction.warn("You aren't allowed to use this.")
-
-        await interaction.user.voice.channel.set_permissions(
-            interaction.guild.default_role,
-            view_channel=None,
-            reason=f"Vital VoiceMaster: {interaction.user} revealed voice channel.",
-        )
-
-        return await interaction.approve("Your **Voice Channel** has been revealed.")
-
-    @button(
-        emoji=config.Emote.Interface.claim,
-        custom_id="voicemaster:claim",
-        disabled=True
-    )
-    async def claim(self, interaction: Interaction, button: Button) -> WebhookMessage:
-        """
-        Claim an inactive voice channel
-        """
-
-        await self.bot.db.execute(
-            """
-            UPDATE voicemaster.channels
-            SET owner_id = $2
-            WHERE channel_id = $1
-            """,
-            interaction.user.voice.channel.id,
-            interaction.user.id,
-        )
-
-        if interaction.user.voice.channel.name.endswith("channel"):
-            try:
-                await interaction.user.voice.channel.edit(
-                    name=f"{interaction.user.display_name}'s channel.",
-                    reason=f"Vital Voicemaster: Renamed channel to {interaction.user.display_name}'s channel."
+    async def callback(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        try:
+            # Get user's voice channel
+            if not interaction.user.voice:
+                await interaction.followup.send("You must be in a voice channel to use this!", ephemeral=True)
+                return
+                
+            channel = interaction.user.voice.channel
+            
+            # Check if user owns the channel
+            channel_owner = await self.bot.db.fetchval(
+                """
+                SELECT owner_id FROM voicemaster.channels
+                WHERE channel_id = $1
+                """,
+                interaction.user.voice.channel.id,
                 )
-            except Exception:
-                pass
+            if channel_owner != interaction.user.id:
+                await interaction.followup.send("You can only permit users to your own voice channel!", ephemeral=True)
+                return
+                
+            # Create user select menu
+            select_menu = UserSelect(channel, "permit")
+            await interaction.followup.send("Select a user to permit:", view=discord.ui.View().add_item(select_menu), ephemeral=True)
+            
+        except Exception as e:
+            logging.error(f"Permit button error: {e}")
+            await interaction.followup.send("Failed to show user selection. Please try again.", ephemeral=True)
 
-        return await interaction.approve("You are now the owner of this **channel**!")
-
-    @button(
-        emoji=config.Emote.Interface.disconnect,
-        custom_id="voicemaster:disconnect",
-    )
-    async def disconnect(
-        self, interaction: Interaction, button: Button
-    ) -> WebhookMessage:
-        """
-        Reject a member or role from joining your VC
-        """
-
-        view = View(timeout=None)
-        view.add_item(DisconnectMembers(interaction.user))
-
-        return await interaction.neutral(
-            "Select members from the **dropdown** to disconnect.",
-            emoji="🔨",
-            view=view,
+class DisconnectButton(discord.ui.Button):
+    def __init__(self, bot):
+        super().__init__(
+            style=ButtonStyle.gray,
+            emoji=Emote.Interface.reject,
+            custom_id="disconnect_button"
         )
+        self.bot = bot
 
-    @button(
-        emoji=config.Emote.Interface.activity,
-        custom_id="voicemaster:activity",
-    )
-    async def activity(self, interaction: Interaction, button: Button) -> None:
-        """
-        Start an activity in your voice channel
-        """
-
-        view = View(timeout=None)
-        view.add_item(ActivitySelection(interaction.user))
-
-        return await interaction.neutral(
-            "Select an activity from the **dropdown** to start!",
-            emoji=config.Emote.Interface.activity,
-            view=view,
-        )
-
-    @button(
-        emoji=config.Emote.Interface.information,
-        custom_id="voicemaster:information",
-    )
-    async def information(
-        self, interaction: Interaction, button: Button
-    ) -> WebhookMessage:
-        """
-        See current configuration for current voice channel
-        """
-
-        with suppress(InteractionResponded):
-            await interaction.response.defer(
-                ephemeral=True,
-            )
-
-        channel = interaction.user.voice.channel
-
-        embed = Embed(
-            color=config.Color.default,
-            title=channel.name,
-            description=(
-                f"**Owner:** {interaction.user} (`{interaction.user.id}`)"
-                + f"\n**Locked:** "
-                + (
-                    config.Emote.approve
-                    if channel.permissions_for(interaction.guild.default_role).connect
-                    is False
-                    else config.Emote.deny
+    async def callback(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        try:
+            # Get user's voice channel
+            if not interaction.user.voice:
+                await interaction.followup.send("You must be in a voice channel to use this!", ephemeral=True)
+                return
+                
+            channel = interaction.user.voice.channel
+            
+            # Check if user owns the channel
+            channel_owner = await self.bot.db.fetchval(
+                """
+                SELECT owner_id FROM voicemaster.channels
+                WHERE channel_id = $1
+                """,
+                interaction.user.voice.channel.id,
                 )
-                + f"\n**Created:** "
-                + format_dt(
-                    channel.created_at,
-                    style="R",
+            if channel_owner != interaction.user.id:
+                await interaction.followup.send("You can only disconnect users from your own voice channel!", ephemeral=True)
+                return
+                
+            # Create user select menu
+            select_menu = UserSelect(channel, "disconnect")
+            await interaction.followup.send("Select a user to disconnect:", view=discord.ui.View().add_item(select_menu), ephemeral=True)
+            
+        except Exception as e:
+            logging.error(f"Disconnect button error: {e}")
+            await interaction.followup.send("Failed to show user selection. Please try again.", ephemeral=True)
+
+class UserLimitButton(discord.ui.Button):
+    def __init__(self, bot: VitalSuper):
+        super().__init__(
+            style=ButtonStyle.gray,
+            emoji=Emote.Interface.limit,
+            custom_id="user_limit_button"
+        )
+        self.bot: VitalSuper = bot
+
+    async def callback(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        try:
+            # Check if user is a booster
+            if not interaction.user.premium_since:
+                await interaction.followup.send("This feature is only available for server boosters!", ephemeral=True)
+                return
+                
+            # Get user's voice channel
+            if not interaction.user.voice:
+                await interaction.followup.send("You must be in a voice channel to use this!", ephemeral=True)
+                return
+                
+            channel = interaction.user.voice.channel
+            
+            # Check if user owns the channel
+            channel_owner = await self.bot.db.fetchval(
+                """
+                SELECT owner_id FROM voicemaster.channels
+                WHERE channel_id = $1
+                """,
+                interaction.user.voice.channel.id,
                 )
-                + f"\n**Bitrate:** {int(channel.bitrate / 1000)}kbps"
-                + f"\n**Connected:** `{len(channel.members)}`"
-                + (f"/`{channel.user_limit}`" if channel.user_limit else "")
-            ),
+            if channel_owner != interaction.user.id:
+                await interaction.followup.send("You can only set the user limit for your own voice channel!", ephemeral=True)
+                return
+                
+            # Create modal for user limit input
+            modal = UserLimitModal(channel)
+            await interaction.followup.send("Enter the user limit (0-99):", view=modal, ephemeral=True)
+            
+        except Exception as e:
+            logging.error(f"User limit button error: {e}")
+            await interaction.followup.send("Failed to show user limit input. Please try again.", ephemeral=True)
+
+class ServerMuteButton(discord.ui.Button):
+    def __init__(self, bot):
+        super().__init__(
+            style=ButtonStyle.gray,
+            emoji=Emote.Interface.mute,
+            custom_id="server_mute_button"
         )
-        embed.set_author(
-            name=interaction.user.display_name,
-            icon_url=interaction.user.display_avatar,
+        self.bot = bot
+
+    async def callback(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        try:
+            # Check if user is a booster
+            if not interaction.user.premium_since:
+                await interaction.followup.send("This feature is only available for server boosters!", ephemeral=True)
+                return
+                
+            # Get user's voice channel
+            if not interaction.user.voice:
+                await interaction.followup.send("You must be in a voice channel to use this!", ephemeral=True)
+                return
+                
+            channel = interaction.user.voice.channel
+            
+            # Check if user owns the channel
+            channel_owner = await self.bot.db.fetchval(
+                """
+                SELECT owner_id FROM voicemaster.channels
+                WHERE channel_id = $1
+                """,
+                interaction.user.voice.channel.id,
+                )
+            if channel_owner != interaction.user.id:
+                await interaction.followup.send("You can only server mute users in your own voice channel!", ephemeral=True)
+                return
+                
+            # Create user select menu
+            select_menu = UserSelect(channel, "server_mute")
+            await interaction.followup.send("Select a user to server mute:", view=discord.ui.View().add_item(select_menu), ephemeral=True)
+            
+        except Exception as e:
+            logging.error(f"Server mute button error: {e}")
+            await interaction.followup.send("Failed to show user selection. Please try again.", ephemeral=True)
+
+class UserSelect(discord.ui.UserSelect):
+    def __init__(self, channel, action_type: str):
+        super().__init__(placeholder="Select a user...")
+        self.channel = channel
+        self.action_type = action_type
+        
+    async def callback(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        try:
+            selected_user = self.values[0]
+            
+            if self.action_type == "permit":
+                await self.channel.set_permissions(selected_user, connect=True)
+                await interaction.followup.send(f"Permitted {selected_user.mention} to join the channel!", ephemeral=True)
+                
+            elif self.action_type == "disconnect":
+                if selected_user.voice and selected_user.voice.channel == self.channel:
+                    await selected_user.move_to(None)
+                    await interaction.followup.send(f"Disconnected {selected_user.mention} from the channel!", ephemeral=True)
+                else:
+                    await interaction.followup.send(f"{selected_user.mention} is not in your channel!", ephemeral=True)
+                    
+            elif self.action_type == "server_mute":
+                if selected_user.voice and selected_user.voice.channel == self.channel:
+                    await selected_user.edit(mute=True)
+                    await interaction.followup.send(f"Server muted {selected_user.mention}!", ephemeral=True)
+                else:
+                    await interaction.followup.send(f"{selected_user.mention} is not in your channel!", ephemeral=True)
+                    
+        except Exception as e:
+            logging.error(f"User select error: {e}")
+            await interaction.followup.send("Failed to perform the action. Please try again.", ephemeral=True)
+
+class UserLimitModal(discord.ui.Modal):
+    def __init__(self, channel):
+        super().__init__(title="Set User Limit")
+        self.channel = channel
+        
+        self.limit = discord.ui.TextInput(
+            label="User Limit (0-99)",
+            placeholder="Enter a number between 0 and 99",
+            min_length=1,
+            max_length=2,
+            required=True
         )
-
-        if roles_permitted := (
-            list(
-                target
-                for target, overwrite in channel.overwrites.items()
-                if overwrite.connect is True and isinstance(target, Role)
-            )
-        ):
-            embed.add_field(
-                name="**Role Permitted**",
-                value=", ".join(role.mention for role in roles_permitted),
-                inline=False,
-            )
-
-        if members_permitted := (
-            list(
-                target
-                for target, overwrite in channel.overwrites.items()
-                if overwrite.connect is True
-                and isinstance(target, Member)
-                and target != interaction.user
-            )
-        ):
-            embed.add_field(
-                name="**Member Permitted**",
-                value=", ".join(member.mention for member in members_permitted),
-                inline=False,
-            )
-
-        return await interaction.followup.send(
-            embed=embed,
-            ephemeral=True,
-        )
-
-    @button(
-        emoji=config.Emote.Interface.increase,
-        custom_id="voicemaster:increase",
-    )
-    async def increase(
-        self, interaction: Interaction, button: Button
-    ) -> WebhookMessage:
-        """
-        Increase the user limit of your voice channel
-        """
-
-        limit = interaction.user.voice.channel.user_limit or 0
-
-        if limit == 99:
-            return await interaction.warn(
-                "Channel member limit cannot be more than **99 members**!"
-            )
-
-        await interaction.user.voice.channel.edit(
-            user_limit=limit + 1,
-            reason=f"Vital VoiceMaster: {interaction.user} increased voice channel user limit.",
-        )
-
-        return await interaction.approve(
-            f"Your **Voice Channel**'s limit has been updated to `{limit + 1}`."
-        )
-
-    @button(
-        emoji=config.Emote.Interface.decrease,
-        custom_id="voicemaster:decrease",
-    )
-    async def decrease(
-        self, interaction: Interaction, button: Button
-    ) -> WebhookMessage:
-        """
-        Decrease the user limit of your voice channel
-        """
-
-        limit = interaction.user.voice.channel.user_limit or 0
-
-        if limit == 0:
-            return await interaction.warn(
-                "Channel member limit must be greater than **0 members**"
-            )
-
-        await interaction.user.voice.channel.edit(
-            user_limit=limit - 1,
-            reason=f"Vital VoiceMaster: {interaction.user} decreased voice channel user limit.",
-        )
-
-        return await interaction.approve(
-            f"Your **voice channel**'s limit has been **removed**"
-            if (limit - 1) == 0
-            else f"Your **voice channel**'s limit has been updated to `{limit - 1}`"
-        )
+        self.add_item(self.limit)
+        
+    async def on_submit(self, interaction: discord.Interaction):
+        try:
+            limit = int(self.limit.value)
+            if 0 <= limit <= 99:
+                await self.channel.edit(user_limit=limit)
+                await interaction.response.send_message(f"User limit set to {limit}!", ephemeral=True)
+            else:
+                await interaction.response.send_message("Please enter a number between 0 and 99!", ephemeral=True)
+        except ValueError:
+            await interaction.response.send_message("Please enter a valid number!", ephemeral=True) 

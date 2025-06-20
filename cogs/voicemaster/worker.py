@@ -20,7 +20,6 @@ class VoiceMasterWorker:
             self.check_channels.start()
 
     async def start(self):
-        """Start the worker client"""
         try:
             await self.client.start(self.token)
         except Exception as e:
@@ -28,7 +27,6 @@ class VoiceMasterWorker:
             raise
 
     async def stop(self):
-        """Stop the worker client"""
         try:
             self.check_channels.cancel()
             await self.client.close()
@@ -37,7 +35,6 @@ class VoiceMasterWorker:
 
     @tasks.loop(seconds=30)
     async def check_channels(self):
-        """Periodically check and clean up managed channels"""
         try:
             for guild in self.client.guilds:
                 await self.cleanup_empty_channels(guild)
@@ -45,7 +42,6 @@ class VoiceMasterWorker:
             self.logger.error(f"Error in channel check: {e}")
 
     async def cleanup_empty_channels(self, guild: discord.Guild):
-        """Clean up empty voice channels"""
         try:
             channels = await self.main_bot.db.fetch(
                 "SELECT channel_id FROM voicemaster.channels WHERE guild_id = $1",
@@ -70,7 +66,6 @@ class VoiceMasterWorker:
             self.logger.error(f"Error in cleanup: {e}")
 
     async def create_voice_channel(self, guild_id: int, member_id: int, category_id: int, name: str) -> Optional[discord.VoiceChannel]:
-        """Create a voice channel and move member to it"""
         try:
             guild = self.client.get_guild(guild_id)
             if not guild:
@@ -83,6 +78,17 @@ class VoiceMasterWorker:
             member = guild.get_member(member_id)
             if not member:
                 return None
+
+            # Check if category is full (Discord limit is 50 channels per category)
+            if len(category.channels) >= 50:
+                # Create new category with similar name
+                new_category = await guild.create_category(
+                    name=f"{category.name} 2",
+                    position=category.position + 1,
+                    reason="VoiceMaster: Created new category due to channel limit"
+                )
+                # Use the new category for channel creation
+                category = new_category
 
             channel = await category.create_voice_channel(
                 name=name,
@@ -103,7 +109,6 @@ class VoiceMasterWorker:
             return None
 
     async def delete_voice_channel(self, guild_id: int, channel_id: int) -> bool:
-        """Delete a voice channel"""
         try:
             guild = self.client.get_guild(guild_id)
             if not guild:
@@ -134,7 +139,6 @@ class VoiceMasterWorker:
             return False
 
     async def move_member(self, guild_id: int, member_id: int, channel_id: Optional[int] = None) -> bool:
-        """Move a member to a channel or disconnect them"""
         try:
             guild = self.client.get_guild(guild_id)
             if not guild:

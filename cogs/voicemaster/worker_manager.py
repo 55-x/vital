@@ -15,16 +15,13 @@ class WorkerManager:
         self._running = False
         
     async def start(self):
-        """Start all workers and the operation processor"""
         self._running = True
         
-        # Start all workers
         for token in self.tokens:
             worker = VoiceMasterWorker(token, self.bot)
             self.workers.append(worker)
             self.worker_tasks[token] = asyncio.create_task(worker.start())
             
-        # Start operation processor
         asyncio.create_task(self._process_operations())
         
         self.logger.info(f"Started {len(self.workers)} workers")
@@ -33,11 +30,8 @@ class WorkerManager:
         """Stop all workers and cleanup"""
         self._running = False
         
-        # Stop all workers
         for worker in self.workers:
             await worker.stop()
-            
-        # Cancel all tasks
         for task in self.worker_tasks.values():
             task.cancel()
             
@@ -47,19 +41,16 @@ class WorkerManager:
         self.logger.info("Stopped all workers")
 
     def get_available_worker(self) -> Optional[VoiceMasterWorker]:
-        """Get a random available worker"""
         available_workers = [w for w in self.workers if w.is_ready.is_set()]
         return random.choice(available_workers) if available_workers else None
 
     async def _process_operations(self):
-        """Process operations from the queue"""
         while self._running:
             try:
                 operation = await self.operation_queue.get()
                 worker = self.get_available_worker()
                 
                 if not worker:
-                    # If no worker is available, put operation back in queue
                     await self.operation_queue.put(operation)
                     await asyncio.sleep(1)
                     continue
@@ -90,7 +81,6 @@ class WorkerManager:
                     
                 self.operation_queue.task_done()
                 
-                # Set the result in the operation's future
                 if "future" in operation:
                     operation["future"].set_result(result)
                 

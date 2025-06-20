@@ -113,12 +113,20 @@ CREATE SCHEMA IF NOT EXISTS voicemaster;
 CREATE TABLE IF NOT EXISTS voicemaster.configuration (
     guild_id BIGINT UNIQUE NOT NULL,
     category_id BIGINT NOT NULL,
-    interface_id BIGINT NOT NULL,
+    controls_id BIGINT NOT NULL,
+    leaderboard_id BIGINT NOT NULL,
     channel_id BIGINT NOT NULL,
     unmute_channel_id BIGINT NOT NULL,
     role_id BIGINT,
     region TEXT,
     bitrate BIGINT
+);
+
+CREATE TABLE IF NOT EXISTS voicemaster.leaderboard (
+    guild_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    total_voice_time BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (guild_id, user_id)
 );
 
 CREATE TABLE IF NOT EXISTS voicemaster.channels (

@@ -5,41 +5,35 @@ Distributed on an "AS IS" basis, without warranties or conditions of any kind.
 Full license: https://www.eclipse.org/legal/epl-2.0/
 """
 
-# Enable alpha token when in development mode.
-alpha: str = "MTM2NzI2MTgzOTQ3NzU3MTc5NA.GiFIQ7.M8s3GPijASR1IMvj_A9pufgwTnMo9b-J3Img3Q" # Vital Alpha
-token: str = "MTM3MjE1OTkwODEyODEwMDM2Mg.GAGo6m.ddrSWClxaC0txDVFkxuJRrf2PqLrMPfKNvQmP0" # Vital
-v2: str = "MTM4NTIyODY4NzU1Njg3MDI3NQ.GeGKmB.vOYrmkcA9YQURmKuKqF0V-qFtSA2LcmFejXspA" # Vital V2
-owner_ids = [110267825616084992, 1365002561937084588] # ozu's id, dar's id
-admin_ids = [
-    315600386230714368, # Ian
-    286229269779185666, # Dar - Old account
-    1365002561937084588, # Dar - New account
-    1366284137652027432, # Gio
-    1367866498676428800, # Suge
-    1336311564185108511, # Suge other account
-    ]
-shard_count = 2
+token: str = "MTM3NDE4Njc3Nzc2NTc0NDY1MQ.GsLzTd.mYsd4wgrrbe9IW2njC3nWueDYLIPwVWhFMn_SI"
+alpha: str = "MTM4NTIyODY4NzU1Njg3MDI3NQ.G1lT9H.8CZkxJH7CflT_xFrbonvsBpO_RIWkFPzISayfI"
 
-prefix: str = "," # Changeable Prefix
-support_server: str = "https://discord.gg/vitalbot"
-support_server_id: int = 1367177146845630618 # Change this
-vital_id: int = 1365339553392623658
-
-annoying_users: list = [
-    469965172702969877, # Jonathan (Bleed Bot Owner)
-    186532514163064842, # Derick (Bleed Bot Developer)
-    345462882902867969, # Ethan (Wock Bot Developer)
-    352190010998390796, # Cop (Rival Bot Developer)
+WORKER_TOKENS = [
+    "MTM2ODU3NjAxNjkzNDc2NDY1NA.GtllOS.CLrdSwbAMLjWLw5g9kU9l5ybfDZMC3ZuS6spSk",
+    "MTM2ODU3NzExNjI1MzMyNzQyMA.Gr2Ar0.NGR1GzvLiy96NJMLJLRi6E9vFlK7X-GTw_6RvE",
+    "MTM2ODU3NzMyODkyNTYzODY4Nw.Gwu5Jo.MR9TTPfL8mNkxLru7a1OdkQZU8TTEsYUGqhHHI",
+    "MTM2OTc2NjMwMzQ5NzE5MTUxNA.GN8Xfn.ZqAWS-7K1Y94ctLFDNGNBivdYGWpcPkQ2offK4"
 ]
+BETA_WORKER_TOKENS = [
+    "MTM4NTI3MTYwMTUwMjYyMTcwNg.G4QOQr.wbjrgK1MNrJ_SAe58hmQE7-z9bbna-e3Q_GqK4",
+    "MTM4NTI3MTcyMzI5Njk1MjM0MA.G4R3BS.vH08dFeaxob6EFeXtVFy_f9Eai97KLUEkydFGY",
+    "MTM4NTU5NDk1MTA3Njk0MTkxNA.GK7p7t.Kd_k7m6jn5y2WhSV2niORrv2haVUDwI3pvdsGk"
+]
+
+
+owner_ids = [110267825616084992, 1365002561937084588]
+admin_ids = []
+shard_count = 1
+
+prefix: str = ","
+support_server: str = "https://discord.gg/late"
+support_server_id: int = 1369108084953452574
+vital_id: int = 1374186777765744651
+
+annoying_users: list = []
 
 vital_skids: list = [
-    None # I'll update this once someone tries to skid vital.
-]
-
-# Worker tokens for voicemaster
-WORKER_TOKENS = [
-    "MTM4NTI3MTYwMTUwMjYyMTcwNg.G4QOQr.wbjrgK1MNrJ_SAe58hmQE7-z9bbna-e3Q_GqK4",
-    "MTM4NTI3MTcyMzI5Njk1MjM0MA.G4R3BS.vH08dFeaxob6EFeXtVFy_f9Eai97KLUEkydFGY"
+    None
 ]
 
 class Authorization:
@@ -70,7 +64,7 @@ class Authorization:
         LastFM API credentials
         """
         
-        api_key: str = "8685c791d97878f8c67311a171f6bf22" # Changed to Vital API
+        api_key: str = "8685c791d97878f8c67311a171f6bf22"
         client_secret: str = "ae3cadfcf30428ce5342ec1ec90d8ef2"
 
 class Database:

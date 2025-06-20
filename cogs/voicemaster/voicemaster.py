@@ -15,7 +15,7 @@ from library.vital import VitalSuper
 from library.utilities.context import VitalContext
 from time import monotonic
 
-from .interface2 import VoiceControlsView, BoosterControlsView
+from .interface import VoiceControlsView, BoosterControlsView
 from .worker_manager import WorkerManager
 from discord import (
     Embed, HTTPException, Message, RateLimited, VoiceState, Member, Role,
@@ -26,6 +26,7 @@ from discord.ext.commands import (
     group, command, cooldown, has_permissions
 )
 from discord.utils import format_dt, utcnow
+from discord.ui import View
 from asyncpg import Pool, Connection, Record
 
 logger = logging.getLogger(__name__)
@@ -37,26 +38,24 @@ class VoiceMaster(commands.Cog):
         self.bot: VitalSuper = bot
         self.queue: asyncio.Queue = asyncio.Queue()
         self.locks: Dict[int, asyncio.Lock] = {}
+        self.bot.add_view(VoiceControlsView(bot))
+        self.bot.add_view(BoosterControlsView(bot))
         self.ratelimit_buckets: Dict[int, list] = {}
         self.moving_members: Dict[int, int] = {}
         self.automatic_role_bucket: Dict[int, float] = {}
         self.unmute_moves: Set[int] = set()
-        
-        # Initialize worker manager with tokens from config
         self.worker_manager = WorkerManager(bot, config.WORKER_TOKENS)
 
     async def cog_load(self) -> None:
         try:
-            # Start worker manager
             await self.worker_manager.start()
-            self.voicemaster_empty.start()
+            self.voicemaster_leaderboard_sync.start()
         except Exception as e:
             raise
 
     async def cog_unload(self) -> None:
-        # Stop worker manager
         await self.worker_manager.stop()
-        self.voicemaster_empty.cancel()
+        self.voicemaster_leaderboard_sync.stop()
 
     async def cog_check(self, ctx: VitalContext) -> bool:
         if ctx.command.qualified_name in (
@@ -69,7 +68,10 @@ class VoiceMaster(commands.Cog):
             "voicemaster defaultbitrate",
             "drag",
             "drag all",
-            "drag private"
+            "drag private",
+            "voicemaster leaderboard",
+            "voicemaster leaderboard search",
+            "voicemaster leaderboard top10"
         ):
             return True
 
@@ -104,11 +106,6 @@ class VoiceMaster(commands.Cog):
             raise CommandError("You don't own a **voice channel**!")
 
         return True
-
-    @tasks.loop(seconds=10)
-    async def voicemaster_empty(self):
-        # This task is now handled by workers
-        pass
 
     async def get_vc_role_id(self, guild_id: int) -> Optional[int]:
         """Get the voice channel role ID for a guild"""
@@ -168,6 +165,86 @@ class VoiceMaster(commands.Cog):
         except Exception as e:
             logger.error(f"Error in _process_channel_creation: {e}")
             return
+        
+
+    @tasks.loop(seconds=30)
+    async def voicemaster_leaderboard_sync(self):
+        """Sync the leaderboard in the leaderboard channels."""
+        if not self.bot.db:
+            return
+
+        configs = await self.bot.db.fetch(
+            """
+            SELECT guild_id, leaderboard_id
+            FROM voicemaster.configuration
+            WHERE leaderboard_id IS NOT NULL
+            """
+        )
+
+        medals = {
+            1: "🥇",  # Gold medal
+            2: "🥈",  # Silver medal 
+            3: "🥉"   # Bronze medal
+        }
+
+        for config in configs:
+            try:
+                guild = self.bot.get_guild(config['guild_id'])
+                if not guild:
+                    continue
+
+                # Try to find the message by its ID
+                message = None
+                for channel in guild.text_channels:
+                    try:
+                        message = await channel.fetch_message(config['leaderboard_id'])
+                        if message:
+                            break
+                    except:
+                        continue
+
+                if not message:
+                    continue
+
+                rows = await self.bot.db.fetch(
+                    """
+                    SELECT user_id, total_voice_time
+                    FROM voicemaster.leaderboard
+                    WHERE guild_id = $1
+                    ORDER BY total_voice_time DESC
+                    LIMIT 10
+                    """,
+                    guild.id
+                )
+
+                if not rows:
+                    continue
+
+                # Format leaderboard
+                lines = []
+                for index, row in enumerate(rows, start=1):
+                    member = guild.get_member(row['user_id'])
+                    name = member.display_name if member else f"<@{row['user_id']}>"
+                    time_str = str(timedelta(seconds=row['total_voice_time']))
+                    
+                    # Use medals for top 3, numbers for rest
+                    position = medals.get(index, f"`{index}.`")
+                    lines.append(f"{position} **[{name}](https://discord.com/users/{row['user_id']})** — `{time_str}`")
+
+                embed = discord.Embed(
+                    title="Voice Leaderboard",
+                    description="\n".join(lines),
+                    timestamp=utcnow()
+                ).set_author(
+                    name=guild.name,
+                    icon_url=guild.icon
+                )
+
+                await message.edit(embed=embed)
+
+            except Exception as e:
+                logger.error(f"Error updating leaderboard for guild {config['guild_id']}: {e}")
+                continue
 
     @commands.Cog.listener("on_voice_state_update")
     async def handle_voice_join_create(self, member: discord.Member, before: VoiceState, after: VoiceState) -> None:
@@ -293,9 +370,11 @@ class VoiceMaster(commands.Cog):
                 "Server is already configured for **VoiceMaster**, run `voicemaster reset` to reset the **VoiceMaster** server configuration"
             )
 
-        category = await ctx.guild.create_category("Voice Calls")
-        interface = await category.create_text_channel("Voice-Controls")
-        unmute = await category.create_voice_channel("Self Unmute")
+        category = await ctx.guild.create_category("VoiceMaster")
+        leaderboard = await category.create_text_channel("Leaderboard")
+        voice_controls = await category.create_text_channel("Voice-Controls")
+        voice_calls = await ctx.guild.create_category("Voice Calls")
+        unmute = await category.create_voice_channel("Unmute Yourself")
         channel = await category.create_voice_channel("Join To Create")
 
         unmute_permission = discord.PermissionOverwrite(
@@ -313,9 +392,25 @@ class VoiceMaster(commands.Cog):
 
 
         await unmute.set_permissions(ctx.guild.default_role, overwrite=unmute_permission)
-        await interface.set_permissions(ctx.guild.default_role, overwrite=overwrite)
+        await voice_controls.set_permissions(ctx.guild.default_role, overwrite=overwrite)
+        await leaderboard.set_permissions(ctx.guild.default_role, overwrite=overwrite)
 
-        # Create and send voice controls embed
+        leaderboard_embed = await leaderboard.send(
+            embed=discord.Embed(
+                title="Voice Leaderboard",
+                description="There is no data yet.",
+                timestamp=utcnow()
+            ).set_author(
+                name=ctx.guild.name,
+                icon_url=ctx.guild.icon
+            )
+        )
+
+        await leaderboard.send(
+            "# Top 5 every week = FREE $50"
+        )
+
+
         voice_embed = discord.Embed(
             title="Voice Controls",
             description="Click the buttons below to control your voice channel.",
@@ -333,14 +428,12 @@ class VoiceMaster(commands.Cog):
         )
         voice_embed.set_thumbnail(url=ctx.guild.icon)
         voice_embed.set_author(name=ctx.guild.name, icon_url=ctx.guild.icon)
-        
-        # Send voice controls
-        await interface.send(
+
+        await voice_controls.send(
             embed=voice_embed,
             view=VoiceControlsView(self.bot)
         )
         
-        # Create and send booster controls embed
         booster_embed = discord.Embed(
             title="Booster Controls",
             description="Exclusive controls for server boosters. Use these buttons to manage advanced voice channel settings.",
@@ -360,7 +453,7 @@ class VoiceMaster(commands.Cog):
         booster_embed.set_author(name=ctx.guild.name, icon_url=ctx.guild.icon)
         
         # Send booster controls
-        await interface.send(
+        await voice_controls.send(
             embed=booster_embed,
             view=BoosterControlsView(self.bot)
         )
@@ -370,16 +463,18 @@ class VoiceMaster(commands.Cog):
             INSERT INTO voicemaster.configuration (
                 guild_id,
                 category_id,
-                interface_id,
-                unmute_channel_id,
-                channel_id
-            ) VALUES ($1, $2, $3, $4, $5)
+                controls_id,
+                leaderboard_id,
+                channel_id,
+                unmute_channel_id
+            ) VALUES ($1, $2, $3, $4, $5, $6)
             """,
             ctx.guild.id,
-            category.id,
-            interface.id,
-            unmute.id,
+            voice_calls.id,
+            voice_controls.id,
+            leaderboard_embed.id,
             channel.id,
+            unmute.id,
         )
 
         return await ctx.approve(
@@ -398,7 +493,7 @@ class VoiceMaster(commands.Cog):
             """
             DELETE FROM voicemaster.configuration
             WHERE guild_id = $1
-            RETURNING category_id, interface_id, unmute_channel_id, channel_id
+            RETURNING category_id, controls_id, unmute_channel_id, channel_id
             """,
             ctx.guild.id,
         ):
@@ -1225,17 +1320,17 @@ class VoiceMaster(commands.Cog):
                 join_time = self.bot.voice_join_times.pop(key)
                 duration = int((now - join_time).total_seconds())
 
-                # await self.bot.db.execute(
-                #    """
-                #    INSERT INTO voicemaster.leaderboard (guild_id, user_id, total_voice_time)
-                #    VALUES ($1, $2, $3)
-                #    ON CONFLICT (guild_id, user_id)
-                #    DO UPDATE SET total_voice_time = leaderboard.total_voice_time + $3
-                #    """,
-                #    guild_id,
-                #    user_id,
-                #    duration
-                #)
+                await self.bot.db.execute(
+                   """
+                    INSERT INTO voicemaster.leaderboard (guild_id, user_id, total_voice_time)
+                    VALUES ($1, $2, $3)
+                    ON CONFLICT (guild_id, user_id)
+                    DO UPDATE SET total_voice_time = leaderboard.total_voice_time + $3
+                    """,
+                    guild_id,
+                    user_id,
+                    duration
+                )
                 
 
             if after.channel:
