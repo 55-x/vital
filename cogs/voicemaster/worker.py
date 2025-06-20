@@ -3,11 +3,12 @@ import asyncio
 import logging
 from typing import Optional, Dict, List
 from discord.ext import tasks
+from library.vital import VitalSuper
 
 class VoiceMasterWorker:
-    def __init__(self, token: str, bot) -> None:
+    def __init__(self, token: str, bot: VitalSuper) -> None:
         self.token = token
-        self.main_bot = bot
+        self.main_bot: VitalSuper = bot
         self.client = discord.Client(intents=discord.Intents.all())
         self.is_ready = asyncio.Event()
         self.active_operations: Dict[int, asyncio.Task] = {}
@@ -78,6 +79,11 @@ class VoiceMasterWorker:
             member = guild.get_member(member_id)
             if not member:
                 return None
+            
+            if len(category.channels) == 0:
+                await category.delete(
+                    reason="Zero channels in the category."
+                )
 
             # Check if category is full (Discord limit is 50 channels per category)
             if len(category.channels) >= 50:
@@ -89,6 +95,16 @@ class VoiceMasterWorker:
                 )
                 # Use the new category for channel creation
                 category = new_category
+
+                await self.main_bot.db.execute(
+                    """
+                    UPDATE voicemaster.configuration
+                    SET category_id = $2
+                    WHERE guild_id = $1
+                    """,
+                    guild.id,
+                    new_category.id,
+                )
 
             channel = await category.create_voice_channel(
                 name=name,
