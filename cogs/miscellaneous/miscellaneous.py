@@ -800,6 +800,11 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                     inline=False,
                 )
 
+                embed.set_author(
+                    name=f"Category: " + command.cog_name.lower() if command.cog_name else "N/A",
+                    icon_url=self.bot.user.avatar
+                )
+
                 embed.set_footer(
                     text="Module: " + command.cog_name.lower() if command.cog_name else "N/A",
                 )
