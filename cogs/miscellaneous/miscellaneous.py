@@ -729,6 +729,26 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
         if not command:
             embeds = []
+    
+            welcome_embed = discord.Embed(
+                color=config.Color.default,
+                title=f"Vital Help",
+                description=(
+                    f"Providing **{len(ctx.guild.members):,}** members, **24/7**.\n"
+                    f"**Default Prefix**: `{ctx.prefix}`\n"
+                    f"**Uptime**: {format_dt(self.uptime, "R")}\n"
+                )
+            ).set_author(
+                name=self.bot.user.name,
+                icon_url=self.bot.user.avatar
+            ).add_field(
+                name="Categories",
+                value=f"`Information`, `Moderation`, `Miscellaneous`, `Music`, `VoiceMaster`, `Antinuke`",
+                inline=False
+            )
+
+            embeds.append(welcome_embed)
+            
             for command in self.bot.commands:
                 if command.hidden:
                     continue
