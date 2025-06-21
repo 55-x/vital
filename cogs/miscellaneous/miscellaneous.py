@@ -712,7 +712,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
     @command(
         name="help",
-        usage="(command)",
+        usage="(command/category)",
         example="lastfm",
         aliases=["commands", "h", "cmds"],
     )
@@ -724,7 +724,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         command: str = None
     ) -> discord.Message:
         """
-        View command information
+        View command information and categories
         """
 
         if not command:
@@ -749,35 +749,115 @@ class Miscellaneous(Cog, name="Miscellaneous"):
 
             embeds.append(welcome_embed)
 
+            # Group commands by cog and sort alphabetically
+            commands_by_cog = {}
             for command in self.bot.commands:
                 if command.hidden:
                     continue
+                cog_name = command.cog_name or "No Category"
+                if cog_name not in commands_by_cog:
+                    commands_by_cog[cog_name] = []
+                commands_by_cog[cog_name].append(command)
 
+            # Sort cogs alphabetically
+            sorted_cogs = sorted(commands_by_cog.keys())
+
+            for cog_name in sorted_cogs:
+                commands = sorted(commands_by_cog[cog_name], key=lambda x: x.name)
+                
+                for command in commands:
+                    embed = discord.Embed(
+                        color=config.Color.default,
+                        title=("Group Command: " if isinstance(command, Group) else "Command: ") + command.qualified_name,
+                        description=command.help or "No description provided.",
+                    ).add_field(
+                        name="Aliases",
+                        value=", ".join(command.aliases) if command.aliases else "N/A",
+                        inline=True,
+                    ).add_field(
+                        name="Parameters", 
+                        value=", ".join(command.clean_params) if command.clean_params else "N/A",
+                        inline=True,
+                    )
+
+                    information = {}
+                    if cooldown := command.cooldown:
+                        information["cooldown"] = f"{int(cooldown.per)} seconds"
+
+                    if command.qualified_name.startswith("antinuke"):
+                        information["permissions"] = "Server Owner"
+                    elif command.cog_name == "developer":
+                        information["permissions"] == "Developer Only"
+
+                    embed.add_field(
+                        name="Information",
+                        value="\n".join(
+                            [getattr(config.Emote, key) + " " + value for key, value in information.items()]
+                        ) if information else "N/A",
+                        inline=True,
+                    ).add_field(
+                        name="Usage",
+                        value=(
+                            f"```\nSyntax: {ctx.prefix}{command.qualified_name} {command.usage or ''}"
+                            + (f"\nExample: {ctx.prefix}{command.qualified_name} {command.example}"
+                               if command.example else "")
+                            + "```"
+                        ),
+                        inline=False,
+                    ).set_author(
+                        name=f"Category: {cog_name.lower()}",
+                        icon_url=self.bot.user.avatar
+                    ).set_footer(
+                        text=f"Module: {cog_name.lower()}",
+                    )
+
+                    embeds.append(embed)
+
+            return await ctx.paginate(embeds)
+
+        # Check if input matches a category name
+        categories = {cog.qualified_name.lower(): cog for cog in self.bot.cogs.values()}
+        if command.lower() in categories:
+            cog = categories[command.lower()]
+            embeds = []
+            
+            # Create category overview embed
+            category_embed = discord.Embed(
+                color=config.Color.default,
+                title=f"{cog.qualified_name} Commands",
+                description=cog.__doc__ or "No category description available."
+            ).set_author(
+                name=self.bot.user.name,
+                icon_url=self.bot.user.avatar
+            )
+            
+            embeds.append(category_embed)
+
+            # Add individual command embeds
+            for cmd in sorted(cog.get_commands(), key=lambda x: x.name):
+                if cmd.hidden:
+                    continue
+                    
                 embed = discord.Embed(
                     color=config.Color.default,
-                    title=("Group Command: " if isinstance(command, Group) else "Command: ") + command.qualified_name,
-                    description=command.help or "No description provided.",
-                )
-
-                embed.add_field(
+                    title=("Group Command: " if isinstance(cmd, Group) else "Command: ") + cmd.qualified_name,
+                    description=cmd.help or "No description provided."
+                ).add_field(
                     name="Aliases",
-                    value=", ".join(command.aliases) if command.aliases else "N/A",
+                    value=", ".join(cmd.aliases) if cmd.aliases else "N/A",
                     inline=True,
-                )
-                embed.add_field(
+                ).add_field(
                     name="Parameters",
-                    value=", ".join(command.clean_params) if command.clean_params else "N/A",
+                    value=", ".join(cmd.clean_params) if cmd.clean_params else "N/A",
                     inline=True,
                 )
 
                 information = {}
-                if cooldown := command.cooldown:
+                if cooldown := cmd.cooldown:
                     information["cooldown"] = f"{int(cooldown.per)} seconds"
 
-                if command.qualified_name.startswith("antinuke"):
+                if cmd.qualified_name.startswith("antinuke"):
                     information["permissions"] = "Server Owner"
-                elif command.cog_name == "developer":
-                    information["permissions"] == "Developer Only"
 
                 embed.add_field(
                     name="Information",
@@ -785,103 +865,101 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                         [getattr(config.Emote, key) + " " + value for key, value in information.items()]
                     ) if information else "N/A",
                     inline=True,
-                )
-
-                embed.add_field(
+                ).add_field(
                     name="Usage",
                     value=(
-                        f"```\nSyntax: {ctx.prefix}{command.qualified_name} {command.usage or ''}"
-                        + (
-                            f"\nExample: {ctx.prefix}{command.qualified_name} {command.example}"
-                            if command.example else ""
-                        )
+                        f"```\nSyntax: {ctx.prefix}{cmd.qualified_name} {cmd.usage or ''}"
+                        + (f"\nExample: {ctx.prefix}{cmd.qualified_name} {cmd.example}"
+                           if cmd.example else "")
                         + "```"
                     ),
                     inline=False,
-                )
-
-                embed.set_author(
-                    name=f"Category: " + command.cog_name.lower() if command.cog_name else "N/A",
-                    icon_url=self.bot.user.avatar
-                )
-
-                embed.set_footer(
-                    text="Module: " + command.cog_name.lower() if command.cog_name else "N/A",
+                ).set_footer(
+                    text=f"Module: {cog.qualified_name.lower()}"
                 )
 
                 embeds.append(embed)
-
+                
+                # If it's a group command, add subcommands
+                if isinstance(cmd, Group):
+                    for subcmd in cmd.walk_commands():
+                        if subcmd.hidden:
+                            continue
+                        sub_embed = discord.Embed(
+                            color=config.Color.default,
+                            title=f"Subcommand: {subcmd.qualified_name}",
+                            description=subcmd.help or "No description provided."
+                        ).add_field(
+                            name="Aliases",
+                            value=", ".join(subcmd.aliases) if subcmd.aliases else "N/A",
+                            inline=True,
+                        ).add_field(
+                            name="Parameters",
+                            value=", ".join(subcmd.clean_params) if subcmd.clean_params else "N/A",
+                            inline=True,
+                        ).add_field(
+                            name="Usage",
+                            value=(
+                                f"```\nSyntax: {ctx.prefix}{subcmd.qualified_name} {subcmd.usage or ''}"
+                                + (f"\nExample: {ctx.prefix}{subcmd.qualified_name} {subcmd.example}"
+                                   if subcmd.example else "")
+                                + "```"
+                            ),
+                            inline=False,
+                        ).set_footer(
+                            text=f"Module: {cog.qualified_name.lower()}"
+                        )
+                        embeds.append(sub_embed)
+            
             return await ctx.paginate(embeds)
 
-        command_obj: Command | Group = self.bot.get_command(command) or self.bot.get_command(command)
+        # Regular command help
+        command_obj: Command | Group = self.bot.get_command(command)
         if not command_obj:
-            return await ctx.warn(f"Command `{command}` does not exist!")
+            return await ctx.warn(f"Command or category `{command}` does not exist!")
 
-        embeds = list()
-        for command in [command_obj] + (
-            list()
-            if not isinstance(command_obj, Group)
-            else list(command_obj.walk_commands())
-        ):
+        embeds = []
+        for cmd in [command_obj] + ([] if not isinstance(command_obj, Group) else list(command_obj.walk_commands())):
             embed = discord.Embed(
-                title=(
-                    ("Group Command: " if isinstance(command, Group) else "Command: ")
-                    + command.qualified_name
-                ),
-                description=command.help,
-            )
-
-            embed.add_field(
+                title=("Group Command: " if isinstance(cmd, Group) else "Command: ") + cmd.qualified_name,
+                description=cmd.help,
+            ).add_field(
                 name="Aliases",
-                value=(", ".join(command.aliases) if command.aliases else "N/A"),
+                value=", ".join(cmd.aliases) if cmd.aliases else "N/A",
                 inline=True,
-            )
-            embed.add_field(
+            ).add_field(
                 name="Parameters",
-                value=(
-                    ", ".join(command.clean_params) if command.clean_params else "N/A"
-                ),
+                value=", ".join(cmd.clean_params) if cmd.clean_params else "N/A",
                 inline=True,
             )
 
             information = {}
-            if cooldown := command.cooldown:
+            if cooldown := cmd.cooldown:
                 information["cooldown"] = f"{int(cooldown.per)} seconds"
 
-            if command.qualified_name.startswith("antinuke"):
+            if cmd.qualified_name.startswith("antinuke"):
                 information["permissions"] = "Server Owner"
 
             embed.add_field(
                 name="Information",
-                value=(
-                    "\n".join(
-                        [
-                            getattr(config.Emote, key) + " " + value
-                            for key, value in information.items()
-                        ]
-                    )
-                    if information
-                    else "N/A"
-                ),
+                value="\n".join(
+                    [getattr(config.Emote, key) + " " + value for key, value in information.items()]
+                ) if information else "N/A",
                 inline=True,
-            )
-
-            embed.add_field(
+            ).add_field(
                 name="Usage",
                 value=(
-                    f"```\nSyntax: {ctx.prefix}{command.qualified_name} {command.usage or ''}"
-                    + (
-                        f"\nExample: {ctx.prefix}{command.qualified_name} {command.example}"
-                        if command.example else ""
-                    )
+                    f"```\nSyntax: {ctx.prefix}{cmd.qualified_name} {cmd.usage or ''}"
+                    + (f"\nExample: {ctx.prefix}{cmd.qualified_name} {cmd.example}"
+                       if cmd.example else "")
                     + "```"
                 ),
                 inline=False,
-            )
-            embed.set_footer(
-                text=(
-                    "Module: " + command.cog_name.lower() if command.cog_name else "N/A"
-                ),
+            ).set_author(
+                name=f"Category: {cmd.cog_name.lower() if cmd.cog_name else 'N/A'}",
+                icon_url=self.bot.user.avatar
+            ).set_footer(
+                text=f"Module: {cmd.cog_name.lower() if cmd.cog_name else 'N/A'}"
             )
 
             embeds.append(embed)
