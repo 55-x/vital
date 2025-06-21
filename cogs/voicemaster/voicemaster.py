@@ -834,6 +834,9 @@ class VoiceMaster(commands.Cog):
         Edit user limit of your voice channel
         """
 
+        if not ctx.author.premium_since:
+            return await ctx.warn("You need to boost the server to use this command.")
+
         if limit < 0:
             return await ctx.warn(
                 "Channel member limit must be greater than **0 members**"
