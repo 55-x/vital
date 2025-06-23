@@ -4,11 +4,13 @@ import logging
 from typing import Optional, Dict, List
 from discord.ext import tasks
 from library.vital import VitalSuper
+from library import config
+from .interface import BoosterControlsView, VoiceControlsView
 
 class VoiceMasterWorker:
     def __init__(self, token: str, bot: VitalSuper) -> None:
         self.token = token
-        self.main_bot: VitalSuper = bot
+        self.bot: VitalSuper = bot
         self.client = discord.Client(intents=discord.Intents.all())
         self.is_ready = asyncio.Event()
         self.active_operations: Dict[int, asyncio.Task] = {}
@@ -44,7 +46,7 @@ class VoiceMasterWorker:
 
     async def cleanup_empty_channels(self, guild: discord.Guild):
         try:
-            channels = await self.main_bot.db.fetch(
+            channels = await self.bot.db.fetch(
                 "SELECT channel_id FROM voicemaster.channels WHERE guild_id = $1",
                 guild.id
             )
@@ -56,7 +58,7 @@ class VoiceMasterWorker:
                 if channel and isinstance(channel, (discord.VoiceChannel, discord.StageChannel)) and not channel.members:
                     try:
                         await channel.delete(reason="VoiceMaster: Channel cleanup - Empty channel")
-                        await self.main_bot.db.execute(
+                        await self.bot.db.execute(
                             "DELETE FROM voicemaster.channels WHERE channel_id = $1",
                             channel_id
                         )
@@ -75,28 +77,50 @@ class VoiceMasterWorker:
             category = guild.get_channel(category_id)
             if not category or not isinstance(category, discord.CategoryChannel):
                 return None
+            
+            permission_overwrite = discord.PermissionOverwrite(
+                view_channel=True,
+                connect=True,
+                manage_channels=True  # Note: it's manage_channels, not manage_channel
+            )
+            
+            join_to_create_channel = await self.bot.db.fetchrow(
+                """
+                SELECT channel_id FROM voicemaster.configuration
+                WHERE guild_id = $1
+                """,
+                guild.id
+            )
+            if not join_to_create_channel:
+                return None
+            
+            join_to_create_category = guild.get_channel(join_to_create_channel['channel_id']).category
+            if not join_to_create_category:
+                return
+            
+            if not category:
+                category = await guild.create_category(
+                    name="Voice Calls",
+                    position=join_to_create_category.position + 1,
+                    reason="Vital VoiceMaster: Created a new voice channel storage."
+                )
 
             member = guild.get_member(member_id)
             if not member:
                 return None
-            
-            if len(category.channels) == 0:
-                await category.delete(
-                    reason="Zero channels in the category."
-                )
 
             # Check if category is full (Discord limit is 50 channels per category)
             if len(category.channels) >= 50:
                 # Create new category with similar name
                 new_category = await guild.create_category(
-                    name=f"{category.name} 2",
+                    name=f"{category.name} extra!",
                     position=category.position + 1,
                     reason="VoiceMaster: Created new category due to channel limit"
                 )
                 # Use the new category for channel creation
                 category = new_category
 
-                await self.main_bot.db.execute(
+                await self.bot.db.execute(
                     """
                     UPDATE voicemaster.configuration
                     SET category_id = $2
@@ -106,9 +130,76 @@ class VoiceMasterWorker:
                     new_category.id,
                 )
 
+
             channel = await category.create_voice_channel(
                 name=name,
                 reason=f"VoiceMaster: Created channel for {member}"
+            )
+
+            await channel.set_permissions(member, overwrite=permission_overwrite)
+
+            if not channel:
+                await member.move_to(None)
+            
+            # Store the created channel in the database
+            await self.bot.db.execute(
+                """
+                INSERT INTO voicemaster.channels (guild_id, channel_id, owner_id)
+                VALUES ($1, $2, $3)
+                """,
+                guild.id,
+                channel.id,
+                member_id
+            )
+
+            mainbot_send = self.bot.get_channel(channel.id)
+
+            voice_embed = discord.Embed(
+                title="Voice Controls",
+                description="Click the buttons below to control your voice channel.",
+                color=discord.Color.default()
+            )
+            voice_embed.add_field(
+                name="Button Controls",
+                value=f"{config.Emote.Interface.lock} — `Lock`\n{config.Emote.Interface.unlock} — `Unlock`\n{config.Emote.Interface.permit} — `Permit`\n{config.Emote.Interface.disconnect} — `Reject`",
+                inline=False
+            )
+            voice_embed.add_field(
+                name="Note",
+                value="/late in status for screenshare & camera permissions",
+                inline=False
+            )
+            voice_embed.set_thumbnail(url=member.guild.icon)
+            voice_embed.set_author(name=member.guild.name, icon_url=member.guild.icon)
+
+            await mainbot_send.send(
+                content=member.mention,
+                embed=voice_embed,
+                view=VoiceControlsView(self.bot)
+            )
+            
+            booster_embed = discord.Embed(
+                title="Booster Controls",
+                description="Exclusive controls for server boosters. Use these buttons to manage advanced voice channel settings.",
+                color=discord.Color.default()
+            )
+            booster_embed.add_field(
+                name="Available Controls",
+                value=f"{config.Emote.Interface.limit} — `Limit`\n{config.Emote.Interface.mute} — `Server Mute`",
+                inline=False
+            )
+            booster_embed.add_field(
+                name="Note",
+                value="/late in status for screenshare & camera permissions",
+                inline=False
+            )
+            booster_embed.set_thumbnail(url=member.guild.icon)
+            booster_embed.set_author(name=member.guild.name, icon_url=member.guild.icon)
+            
+            # Send booster controls
+            await mainbot_send.send(
+                embed=booster_embed,
+                view=BoosterControlsView(self.bot)
             )
 
             # Move member to new channel

@@ -7,6 +7,7 @@ Full license: https://www.eclipse.org/legal/epl-2.0/
 
 
 import discord
+import json
 import random
 import asyncio
 import pomice
@@ -20,7 +21,7 @@ from pylast import LastFMNetwork
 from pylast import Node
 from async_timeout import timeout
 from discord import Attachment, Embed, Member, Message, VoiceState
-from discord.ext.commands import Cog, CommandError, command, BucketType, cooldown, hybrid_command, CheckFailure
+from discord.ext.commands import Cog, CommandError, command, group, BucketType, cooldown, hybrid_command, CheckFailure
 from pomice import NodePool, NoNodesAvailable, Player, Playlist, Track, Equalizer, Node
 from discord.utils import utcnow
 
@@ -304,7 +305,6 @@ class Music(Cog):
         name='providers',
         aliases=['vitalproviders']
     )
-    @cooldown(1, 2.5, BucketType.user)
     async def providers(self, ctx: VitalContext) -> Message:
         """
         View the accepted list of providers.
@@ -337,7 +337,6 @@ class Music(Cog):
         name="current",
         aliases=['playing']
     )
-    @cooldown(1, 2.5, BucketType.user)
     async def current(self, ctx: VitalContext) -> Message:
         """
         View the current track
@@ -373,105 +372,34 @@ class Music(Cog):
 
     @command(
         name="play",
-        usage="(query)",
-        example="Caroline Sombr",
-        aliases=[
-            "queue",
-            "q",
-            "p",
-        ],
+        usage="(query/playlist name)",
+        example="Caroline Sombr or pl:playlist1",
+        aliases=["queue", "q", "p"],
     )
     async def play(self, ctx: VitalContext, *, query: str | Attachment = None) -> None:
         """
-        Queue a track
+        Queue a track or playlist
+        Use pl: prefix to play your playlists (e.g. pl:myplaylist)
         """
-
-
         player: VitalPlayer = await self.get_player(ctx, connect=True)
 
+        # Handle queue display
         if not query and ctx.invoked_with in ("queue", "q"):
-            if not (queue := player.queue._queue):
-                return await ctx.send_help()
-            
-            if player.current.track_type.value == "spotify":
-                emote = config.Emote.Music.spotify
-            elif player.current.track_type.value == "apple_music":
-                emote = config.Emote.Music.apple_music
-            elif player.current.track_type.value == "soundcloud":
-                emote = config.Emote.Music.soundcloud
-            elif player.current.track_type.value == "youtube":
-                emote = config.Emote.Music.youtube
-            else:
-                emote = "🎵" # Returns to default player emote.
+            return await self._display_queue(ctx, player)
 
-            tracks = list()
-            if track := player.current:
-                tracks.append(
-                    f"{emote} Listening to: [**{shorten(track.title, 23)}**]({track.uri}) "
-                    + (
-                        f"by **{track.author}** "
-                        if track.track_type.value == "spotify"
-                        else ""
-                    )
-                    + f"[{track.requester.mention}]\n"
-                    + (
-                        (
-                            "**"
-                            + human_timedelta(
-                                utcnow()
-                                - timedelta(
-                                    seconds=(
-                                        int(track.length / 1000)
-                                        - int(player.position / 1000)
-                                    )
-                                ),
-                                suffix=False,
-                            )
-                            + f"** left of this track `{format_duration(player.position)}`/`{format_duration(track.length)}`\n"
-                        )
-                        if not track.is_stream
-                        else ""
-                    )
-                )
-
-            for track in queue:
-
-                if track.track_type.value == "spotify":
-                    emote = config.Emote.Music.spotify
-                elif track.track_type.value == "apple_music":
-                    emote = config.Emote.Music.apple_music
-                elif track.track_type.value == "soundcloud":
-                    emote = config.Emote.Music.soundcloud
-                elif track.track_type.value == "youtube":
-                    emote = config.Emote.Music.youtube
-                else:
-                    emote = "🎵" # Returns to default player emote.
-                    
-                tracks.append(
-                    f"{emote} `{len(tracks)}.` [**{shorten(track.title, 23)}**]({track.uri}) - {track.requester.mention}\n"
-                )
-
-            return await ctx.paginate(
-                Embed(
-                    title=f"Queue in {player.channel.name}",
-                    description="".join(tracks),
-                ),
-                chunk_after=11,
-                entry_difference=1,
-                display_entries=False,
-                text="track queued|tracks queued",
-            )
-
-        elif not query:
+        if not query:
             return await ctx.send_help()
 
-        elif not isinstance(query, str):
+        # Handle playlist playback
+        if isinstance(query, str) and query.lower().startswith("pl:"):
+            return await self._play_playlist(ctx, player, query[3:].strip())
+
+        # Handle file attachment
+        if not isinstance(query, str):
             query = query.url
 
         try:
-            result: list[Track] | Playlist = await player.get_tracks(
-                query=query, ctx=ctx
-            )
+            result: list[Track] | Playlist = await player.get_tracks(query=query, ctx=ctx)
         except:
             return await ctx.warn("No **results** were found")
 
@@ -483,9 +411,8 @@ class Music(Cog):
                 await player.insert(track)
 
             await ctx.channel.neutral(
-                f"Enqueued **{result.track_count} tracks** from [**{result.name}**]({result.uri}) [{track.requester.mention}]",
+                f"Enqueued **{result.track_count} tracks** from [**{result.name}**]({result.uri}) [{ctx.author.mention}]",
             )
-
         else:
             track = result[0]
             await player.insert(track)
@@ -499,6 +426,118 @@ class Music(Cog):
             if player.invoke_id != ctx.channel.id:
                 await ctx.message.add_reaction(config.Emote.approve)
 
+    async def _play_playlist(self, ctx: VitalContext, player: VitalPlayer, playlist_name: str) -> None:
+        """Helper method to play tracks from a playlist"""
+        
+        # Fetch playlist
+        playlist = await self.bot.db.fetchrow(
+            """
+            SELECT * FROM music.playlist
+            WHERE (user_id = $1 OR visability = 'public')
+            AND LOWER(playlist_name) = LOWER($2)
+            """,
+            ctx.author.id, playlist_name
+        )
+
+        if not playlist:
+            return await ctx.warn(f"Couldn't find playlist **{playlist_name}**")
+
+        if not playlist['tracks']:
+            return await ctx.warn("This playlist is empty!")
+
+        # Update play count
+        await self.bot.db.execute(
+            """
+            UPDATE music.playlist
+            SET total_plays = total_plays + 1
+            WHERE playlist_name = $1
+            """,
+            playlist_name
+        )
+
+        # Add tracks to queue
+        tracks_added = 0
+        for track_data in playlist['tracks']:
+            try:
+                result = await player.get_tracks(query=track_data['uri'], ctx=ctx)
+                if result and not isinstance(result, Playlist):
+                    track = result[0]
+                    await player.insert(track)
+                    tracks_added += 1
+
+                    # Log to history
+                    await self.bot.db.execute(
+                        """
+                        INSERT INTO music.playlist_history 
+                        (user_id, playlist_name, track)
+                        VALUES ($1, $2, $3)
+                        """,
+                        ctx.author.id, playlist_name, json.dumps(track_data)
+                    )
+            except:
+                continue
+
+        if tracks_added == 0:
+            return await ctx.warn("Failed to load any tracks from the playlist")
+
+        await ctx.channel.neutral(
+            f"Enqueued **{tracks_added} tracks** from playlist **{playlist_name}** [{ctx.author.mention}]"
+        )
+
+        if not player.is_playing:
+            await player.next()
+            if player.invoke_id != ctx.channel.id:
+                await ctx.message.add_reaction(config.Emote.approve)
+
+    async def _display_queue(self, ctx: VitalContext, player: VitalPlayer) -> None:
+        """Helper method to display the current queue"""
+        
+        if not (queue := player.queue._queue):
+            return await ctx.send_help()
+
+        emote_map = {
+            "spotify": config.Emote.Music.spotify,
+            "apple_music": config.Emote.Music.apple_music,
+            "soundcloud": config.Emote.Music.soundcloud,
+            "youtube": config.Emote.Music.youtube
+        }
+
+        tracks = []
+        
+        # Add currently playing track
+        if track := player.current:
+            emote = emote_map.get(track.track_type.value, "🎵")
+            current_track = (
+                f"{emote} Listening to: [**{shorten(track.title, 23)}**]({track.uri}) "
+                + (f"by **{track.author}** " if track.track_type.value == "spotify" else "")
+                + f"[{track.requester.mention}]\n"
+            )
+
+            if not track.is_stream:
+                remaining = int(track.length / 1000) - int(player.position / 1000)
+                time_left = human_timedelta(utcnow() - timedelta(seconds=remaining), suffix=False)
+                current_track += f"**{time_left}** left of this track `{format_duration(player.position)}`/`{format_duration(track.length)}`\n"
+
+            tracks.append(current_track)
+
+        # Add queued tracks
+        for track in queue:
+            emote = emote_map.get(track.track_type.value, "🎵")
+            tracks.append(
+                f"{emote} `{len(tracks)}.` [**{shorten(track.title, 23)}**]({track.uri}) - {track.requester.mention}\n"
+            )
+
+        return await ctx.paginate(
+            Embed(
+                title=f"Queue in {player.channel.name}",
+                description="".join(tracks),
+            ),
+            chunk_after=11,
+            entry_difference=1,
+            display_entries=False,
+            text="track queued|tracks queued",
+        )
+
     @command(
         name="seek",
         usage="(position)",
@@ -508,7 +547,6 @@ class Music(Cog):
             "rw",
         ],
     )
-    @cooldown(1, 2.5, BucketType.user)
     async def seek(self, ctx: VitalContext, position: str) -> None:
         """
         Seek to a specific position of a track.
@@ -526,7 +564,6 @@ class Music(Cog):
         name="skip",
         aliases=["sk"],
     )
-    @cooldown(1, 2.5, BucketType.user)
     async def skip(self, ctx: VitalContext) -> None:
         """
         Skip the current track.
@@ -541,7 +578,6 @@ class Music(Cog):
         await ctx.message.add_reaction(config.Emote.Music.next)
 
     @command(name="pause", aliases=["stop"])
-    @cooldown(1, 2.5, BucketType.user)
     async def pause(self, ctx: VitalContext) -> None:
         """
         Pause the track.
@@ -559,7 +595,6 @@ class Music(Cog):
         name="resume",
         aliases=["unpause"],
     )
-    @cooldown(1, 2.5, BucketType.user)
     async def resume(self, ctx: VitalContext) -> None:
         """
         Resume the track.
@@ -577,7 +612,6 @@ class Music(Cog):
         name="shuffle",
         aliases=["mix"],
     )
-    @cooldown(1, 2.5, BucketType.user)
     async def shuffle(self, ctx: VitalContext) -> None:
         """
         Shuffle the music queue.
@@ -596,7 +630,6 @@ class Music(Cog):
         usage="(track index) (new index)",
         example="2 1",
     )
-    @cooldown(1, 2.5, BucketType.user)
     async def move_track(self, ctx: VitalContext, index: int, new_index: int) -> Message:
         """
         Move a track in the queue.
@@ -630,7 +663,6 @@ class Music(Cog):
         usage="(track index)",
         example="2",
     )
-    @cooldown(1, 2.5, BucketType.user)
     async def remove(self, ctx: VitalContext, index: int) -> Message:
         """
         Remove a track from the queue.
@@ -662,7 +694,6 @@ class Music(Cog):
             "v",
         ],
     )
-    @cooldown(1, 2.5, BucketType.user)
     async def volume(self, ctx: VitalContext, volume: Percentage = None) -> Message:
         """
         Adjust the track volume
@@ -680,7 +711,6 @@ class Music(Cog):
         await ctx.approve(f"Set the **volume** to `{volume}%`")
 
     @command(name="clear")
-    @cooldown(1, 2.5, BucketType.user)
     async def clear(self, ctx: VitalContext) -> None:
         """
         Clear the queue.
@@ -695,7 +725,6 @@ class Music(Cog):
         await ctx.message.add_reaction("🧹")
 
     @command(name="disconnect", aliases=["dc"])
-    @cooldown(1, 2.5, BucketType.user)
     async def disconnect(self, ctx: VitalContext) -> None:
         """
         Disconnect the player.
@@ -704,75 +733,477 @@ class Music(Cog):
         player: VitalPlayer = await self.get_player(ctx)
 
         await player.destroy()
-        message = await ctx.send(f"cya next time!")
         await ctx.message.add_reaction("👋")
-        await asyncio.sleep(2)
-        await message.delete()
 
-    @command(
-        name='bassboost',
-        aliases=['bb'],
+
+    @group(
+        name="playlist",
+        usage="<subcommand> (args)",
+        example="create myplaylist",
+        aliases=["pl"],
+        invoke_without_command=True
     )
-    @cooldown(1, 2.5, BucketType.user)
-    async def bassboost(self, ctx: VitalContext) -> None:
+    async def playlist(self, ctx: VitalContext):
         """
-        Adjust the bassboost filter on the current track.
+        Manage playlists with vital.
         """
+        return await ctx.send_help()
+
+    @playlist.command(
+        name="create",
+        usage="(name)",
+        example="myplaylist",
+        aliases=["new"]
+    )
+    async def playlist_create(self, ctx: VitalContext, *, name: str = None):
+        """
+        Create a new playlist.
+        """
+        if not name:
+            return await ctx.warn("The **name** of the playlist is required.")
+        
+        if not 1 <= len(name) <= 16:
+            return await ctx.warn("Playlist name must be between 1 and 16 characters.")
+        
+        existing = await self.bot.db.fetchrow(
+            """
+            SELECT playlist_name FROM music.playlist
+            WHERE user_id = $1 AND LOWER(playlist_name) = LOWER($2)
+            """,
+            ctx.author.id, name
+        )
+        
+        if existing:
+            return await ctx.warn("You already have a playlist with this name.")
+        
+        await self.bot.db.execute(
+            """
+            INSERT INTO music.playlist (user_id, playlist_name)
+            VALUES ($1, $2)
+            """,
+            ctx.author.id, name.lower()
+        )
+        
+        await ctx.approve(f"Created playlist: `{name.lower()}`")
+
+    @playlist.command(
+        name="add",
+        usage="(playlist name) [track]",
+        example="myplaylist Boy's a Liar PT.2",
+        extras={"note": "Add currently playing: ,playlist add (playlist name)"}
+    )
+    async def playlist_add(self, ctx: VitalContext, playlist_name: str = None, *, track_query: str = None):
+        """
+        Add a track to your playlist.
+        """
+        if not playlist_name:
+            return await ctx.warn("Please provide a playlist name!")
 
         player: VitalPlayer = await self.get_player(ctx)
+        
+        playlist = await self.bot.db.fetchrow(
+            """
+            SELECT * FROM music.playlist
+            WHERE user_id = $1 AND LOWER(playlist_name) = LOWER($2)
+            """,
+            ctx.author.id, playlist_name
+        )
+        
+        if not playlist:
+            return await ctx.warn(f"Couldn't find playlist **{playlist_name}**")
 
-        if not player.is_playing:
-            return await ctx.warn("There isn't a **track** playing")
-        
-        current_filters = player.filters.get_filters()
-        if Equalizer.boost() in current_filters:
-            return await ctx.warn("The **bassboost** filter is already applied")
-        
-        message = await ctx.send(
-            embed=Embed(
-                description=f"{config.Emote.loading} {ctx.author.mention}: Adjusting the **bassboost** filter...",
-            )
+        if not track_query:
+            if not player.is_playing:
+                return await ctx.warn("No track is currently playing.")
+            track_to_add = player.current
+        else:
+            try:
+                tracks = await player.search(track_query)
+                if not tracks:
+                    return await ctx.warn(f"No tracks found for: **{track_query}**")
+                track_to_add = tracks[0]
+            except Exception as e:
+                return await ctx.warn(f"Error searching for track: {str(e)}")
+
+        track_data = {
+            "title": track_to_add.title,
+            "uri": track_to_add.uri,
+            "length": track_to_add.length,
+            "added_at": utcnow().isoformat()
+        }
+
+        await self.bot.db.execute(
+            """
+            UPDATE music.playlist
+            SET tracks = tracks || $1::jsonb
+            WHERE user_id = $2 AND playlist_name = $3
+            """,
+            json.dumps([track_data]), ctx.author.id, playlist_name
         )
 
-        player.filters.reset_filters()
-        check = await player.add_filter(Equalizer.boost())
-        if check:
-            await message.edit(
-                embed=Embed(
-                    description=f"{config.Emote.approve} {ctx.author.mention}: Adjusted the **bassboost** filter",
-                    color=config.Color.approve,
-                )   
-            )
+        await ctx.approve(f"Added **{track_to_add.title}** to playlist **{playlist_name}**")
 
-    @command(
-        name='removebassboost',
-        aliases=['rbb'],
-        usage='',
+    @playlist.command(
+        name="share",
+        usage="(playlist name) (@user)",
+        example="myplaylist @friend"
     )
-    async def remove_bassboost(self, ctx: VitalContext) -> None:
+    async def playlist_share(self, ctx: VitalContext, playlist_name: str = None, user: discord.Member = None):
         """
-        Remove the bassboost filter on the current track.
+        Share your playlist with another user.
         """
+        if not playlist_name or not user:
+            return await ctx.warn("Please provide both playlist name and user!")
 
-        player: VitalPlayer = await self.get_player(ctx)
+        if user.bot:
+            return await ctx.warn("You can't share playlists with bots!")
 
-        if not player.is_playing:
-            return await ctx.warn("There isn't a **track** playing")
-        
-        current_filters = player.filters.get_filters()
-        if Equalizer.boost() not in current_filters:
-            return await ctx.warn("The **bassboost** filter isn't applied.")
-        
-        message = await ctx.send(
-            embed=Embed(
-                description=f"{config.Emote.loading} {ctx.author.mention}: Removing the **bassboost** filter...",
+        playlist = await self.bot.db.fetchrow(
+            """
+            SELECT * FROM music.playlist
+            WHERE user_id = $1 AND LOWER(playlist_name) = LOWER($2)
+            """,
+            ctx.author.id, playlist_name
+        )
+
+        if not playlist:
+            return await ctx.warn(f"Couldn't find playlist **{playlist_name}**")
+
+        try:
+            await self.bot.db.execute(
+                """
+                INSERT INTO music.playlist_shares (user_id, playlist_name, shared_with)
+                VALUES ($1, $2, $3)
+                """,
+                ctx.author.id, playlist_name, user.id
             )
+            await ctx.approve(f"Shared playlist **{playlist_name}** with {user.mention}")
+        except Exception:
+            await ctx.warn("This playlist is already shared with that user!")
+
+    @playlist.command(
+        name="like",
+        usage="(playlist name)",
+        example="myplaylist",
+        aliases=["heart"]
+    )
+    async def playlist_like(self, ctx: VitalContext, *, playlist_name: str = None):
+        """
+        Like a playlist.
+        """
+        if not playlist_name:
+            return await ctx.warn("Please provide a playlist name!")
+
+        try:
+            await self.bot.db.execute(
+                """
+                INSERT INTO music.playlist_likes (user_id, playlist_name)
+                VALUES ($1, $2);
+                
+                UPDATE music.playlist
+                SET total_likes = total_likes + 1
+                WHERE playlist_name = $2;
+                """,
+                ctx.author.id, playlist_name
+            )
+            await ctx.approve(f"Liked playlist **{playlist_name}**")
+        except Exception:
+            await ctx.warn("You've already liked this playlist!")
+
+    @playlist.command(
+        name="visibility",
+        usage="(playlist name) (public/private)",
+        example="myplaylist public",
+        aliases=["vis"]
+    )
+    async def playlist_visibility(self, ctx: VitalContext, playlist_name: str = None, visibility: str = None):
+        """
+        Change playlist visibility.
+        """
+        if not playlist_name or not visibility:
+            return await ctx.warn("Please provide both playlist name and visibility (public/private)!")
+
+        if visibility.lower() not in ['public', 'private']:
+            return await ctx.warn("Visibility must be either 'public' or 'private'!")
+
+        result = await self.bot.db.execute(
+            """
+            UPDATE music.playlist
+            SET visability = $1
+            WHERE user_id = $2 AND LOWER(playlist_name) = LOWER($3)
+            """,
+            visibility.lower(), ctx.author.id, playlist_name
         )
 
-        player.filters.reset_filters()
-        await message.edit(
-            embed=Embed(
-                description=f"{config.Emote.approve} {ctx.author.mention}: Removed the **bassboost** filter",
-                color=config.Color.approve
-            )   
+        if result == "UPDATE 0":
+            return await ctx.warn(f"Couldn't find playlist **{playlist_name}**")
+
+        await ctx.approve(f"Set **{playlist_name}** visibility to **{visibility.lower()}**")
+
+
+    @playlist.command(
+        name="list",
+        aliases=["ls", "view"],
+        example="list"
+    )
+    async def playlist_list(self, ctx: VitalContext):
+        """
+        View your playlists.
+        """
+        playlists = await self.bot.db.fetch(
+            """
+            SELECT playlist_name, total_plays, total_likes, 
+                jsonb_array_length(tracks) as track_count,
+                visability, created_at
+            FROM music.playlist
+            WHERE user_id = $1
+            ORDER BY created_at DESC
+            """,
+            ctx.author.id
         )
+
+        if not playlists:
+            return await ctx.warn("You don't have any playlists!")
+
+        embed = discord.Embed(
+            title=f"{ctx.author.name}'s Playlists",
+            color=config.Color.default
+        )
+
+        for pl in playlists:
+            visibility_emoji = "🔓" if pl['visability'] == 'public' else "🔒"
+            embed.add_field(
+                name=f"{visibility_emoji} {pl['playlist_name']}",
+                value=f"Tracks: `{pl['track_count']}` • Plays: `{pl['total_plays']}` • Likes: `{pl['total_likes']}`\n"
+                    f"Created: <t:{int(pl['created_at'].timestamp())}:R>",
+                inline=False
+            )
+
+        await ctx.send(embed=embed)
+
+    @playlist.command(
+        name="tracks",
+        usage="(playlist name)",
+        example="myplaylist",
+        aliases=["songs"]
+    )
+    async def playlist_tracks(self, ctx: VitalContext, *, playlist_name: str = None):
+        """
+        View tracks in a playlist.
+        """
+        if not playlist_name:
+            return await ctx.warn("Please provide a playlist name!")
+
+        playlist = await self.bot.db.fetchrow(
+            """
+            SELECT * FROM music.playlist
+            WHERE (user_id = $1 OR visability = 'public')
+            AND LOWER(playlist_name) = LOWER($2)
+            """,
+            ctx.author.id, playlist_name
+        )
+
+        if not playlist:
+            return await ctx.warn(f"Couldn't find playlist **{playlist_name}**")
+
+        tracks = playlist['tracks']
+        if not tracks:
+            return await ctx.warn("This playlist is empty!")
+
+        pages = []
+        tracks_per_page = 10
+        
+        for i in range(0, len(tracks), tracks_per_page):
+            page_tracks = tracks[i:i + tracks_per_page]
+            embed = discord.Embed(
+                title=f"Tracks in {playlist_name}",
+                color=config.Color.default
+            )
+            
+            for idx, track in enumerate(page_tracks, start=i+1):
+                duration = format_duration(track['length'])
+                embed.add_field(
+                    name=f"{idx}. {track['title']}",
+                    value=f"Duration: `{duration}`\nAdded: <t:{int(utcnow().fromisoformat(track['added_at']).timestamp())}:R>",
+                    inline=False
+                )
+
+            embed.set_footer(text=f"Page {i//tracks_per_page + 1}/{(len(tracks)-1)//tracks_per_page + 1}")
+            pages.append(embed)
+
+        await ctx.paginate(pages)
+
+    @playlist.command(
+        name="removetrack",
+        usage="(playlist name) (track number)",
+        example="myplaylist 1",
+        aliases=["rm",]
+    )
+    async def playlist_removetrack(self, ctx: VitalContext, playlist_name: str = None, track_num: int = None):
+        """
+        Remove a track from your playlist.
+        """
+        if not playlist_name or not track_num:
+            return await ctx.warn("Please provide both playlist name and track number!")
+
+        playlist = await self.bot.db.fetchrow(
+            """
+            SELECT * FROM music.playlist
+            WHERE user_id = $1 AND LOWER(playlist_name) = LOWER($2)
+            """,
+            ctx.author.id, playlist_name
+        )
+
+        if not playlist:
+            return await ctx.warn(f"Couldn't find playlist **{playlist_name}**")
+
+        tracks = playlist['tracks']
+        if not 1 <= track_num <= len(tracks):
+            return await ctx.warn(f"Track number must be between 1 and {len(tracks)}!")
+
+        removed_track = tracks.pop(track_num - 1)
+        
+        await self.bot.db.execute(
+            """
+            UPDATE music.playlist
+            SET tracks = $1::jsonb
+            WHERE user_id = $2 AND playlist_name = $3
+            """,
+            json.dumps(tracks), ctx.author.id, playlist_name
+        )
+
+        await ctx.approve(f"Removed **{removed_track['title']}** from **{playlist_name}**")
+
+    @playlist.command(
+        name="delete",
+        usage="(playlist name)",
+        example="myplaylist",
+        aliases=["del"]
+    )
+    async def playlist_delete(self, ctx: VitalContext, *, playlist_name: str = None):
+        """
+        Delete a playlist.
+        """
+        if not playlist_name:
+            return await ctx.warn("Please provide a playlist name!")
+
+        result = await self.bot.db.execute(
+            """
+            DELETE FROM music.playlist
+            WHERE user_id = $1 AND LOWER(playlist_name) = LOWER($2)
+            """,
+            ctx.author.id, playlist_name
+        )
+
+        if result == "DELETE 0":
+            return await ctx.warn(f"Couldn't find playlist **{playlist_name}**")
+
+        await ctx.approve(f"Deleted playlist **{playlist_name}**")
+
+    @playlist.command(
+        name="history",
+        usage="(playlist name)",
+        example="myplaylist",
+        aliases=["hist"]
+    )
+    async def playlist_history(self, ctx: VitalContext, *, playlist_name: str = None):
+        """
+        View playlist play history.
+        """
+        if not playlist_name:
+            return await ctx.warn("Please provide a playlist name!")
+
+        history = await self.bot.db.fetch(
+            """
+            SELECT track, played_at
+            FROM music.playlist_history
+            WHERE user_id = $1 AND LOWER(playlist_name) = LOWER($2)
+            ORDER BY played_at DESC
+            LIMIT 10
+            """,
+            ctx.author.id, playlist_name
+        )
+
+        if not history:
+            return await ctx.warn("No play history found for this playlist!")
+
+        embed = discord.Embed(
+            title=f"Recent plays for {playlist_name}",
+            color=config.Color.default
+        )
+
+        for entry in history:
+            track = entry['track']
+            embed.add_field(
+                name=track['title'],
+                value=f"Played: <t:{int(entry['played_at'].timestamp())}:R>",
+                inline=False
+            )
+
+        await ctx.send(embed=embed)
+
+    @playlist.command(
+        name="stats",
+        usage="(playlist name)",
+        example="myplaylist"
+    )
+    async def playlist_stats(self, ctx: VitalContext, *, playlist_name: str = None):
+        """
+        View playlist statistics.
+        """
+        if not playlist_name:
+            return await ctx.warn("Please provide a playlist name!")
+
+        stats = await self.bot.db.fetchrow(
+            """
+            SELECT p.*,
+                COUNT(pl.user_id) as unique_likes,
+                COUNT(ps.shared_with) as share_count
+            FROM music.playlist p
+            LEFT JOIN music.playlist_likes pl ON p.playlist_name = pl.playlist_name
+            LEFT JOIN music.playlist_shares ps ON p.playlist_name = ps.playlist_name
+            WHERE p.user_id = $1 AND LOWER(p.playlist_name) = LOWER($2)
+            GROUP BY p.playlist_name, p.user_id, p.tracks, p.visability, 
+                    p.created_at, p.updated_at, p.total_plays, p.total_likes
+            """,
+            ctx.author.id, playlist_name
+        )
+
+        if not stats:
+            return await ctx.warn(f"Couldn't find playlist **{playlist_name}**")
+
+        embed = discord.Embed(
+            title=f"Stats for {playlist_name}",
+            color=config.Color.default
+        )
+
+        total_duration = sum(track['length'] for track in stats['tracks'])
+        
+        embed.add_field(name="Tracks", value=f"`{len(stats['tracks'])}`", inline=True)
+        embed.add_field(name="Total Duration", value=f"`{format_duration(total_duration)}`", inline=True)
+        embed.add_field(name="Total Plays", value=f"`{stats['total_plays']}`", inline=True)
+        embed.add_field(name="Likes", value=f"`{stats['unique_likes']}`", inline=True)
+        embed.add_field(name="Shares", value=f"`{stats['share_count']}`", inline=True)
+        embed.add_field(name="Visibility", value=f"`{stats['visability']}`", inline=True)
+        embed.add_field(
+            name="Created",
+            value=f"<t:{int(stats['created_at'].timestamp())}:R>",
+            inline=True
+        )
+        embed.add_field(
+            name="Last Updated",
+            value=f"<t:{int(stats['updated_at'].timestamp())}:R>",
+            inline=True
+        )
+
+        await ctx.send(embed=embed)
+
+    def format_duration(ms):
+        seconds = ms // 1000
+        minutes, seconds = divmod(seconds, 60)
+        hours, minutes = divmod(minutes, 60)
+        
+        if hours > 0:
+            return f"{hours}:{minutes:02d}:{seconds:02d}"
+        else:
+            return f"{minutes}:{seconds:02d}"

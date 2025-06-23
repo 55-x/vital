@@ -1704,8 +1704,11 @@ class Antinuke(Cog, name="Antinuke"):
         if not entry.changes:
             return
 
-        for change in entry.changes:
-            if not change.key.endswith('_permissions'):
+        if not entry.changes or not isinstance(entry.changes.before, discord.Member):
+            return
+
+        for change in entry.changes.before.roles:
+            if not hasattr(change, 'permissions'):
                 continue
 
             old_perms = discord.Permissions(change.old_value or 0)

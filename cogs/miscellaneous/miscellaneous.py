@@ -2129,6 +2129,8 @@ class Miscellaneous(Cog, name="Miscellaneous"):
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent):
         if payload.user_id == self.bot.user.id:
             return
+        
+        return
 
         if retry_after := ratelimiter("stickyreaction:add", key=payload.user_id, rate=2, per=2):
             return
@@ -2186,6 +2188,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         if payload.user_id == self.bot.user.id:
             return
 
+        return
 
         data = await self.bot.db.fetchrow(
             """

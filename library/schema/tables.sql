@@ -107,6 +107,53 @@ CREATE TABLE IF NOT EXISTS sticky_reaction (
     roles TEXT[] NOT NULL DEFAULT '{}'::TEXT[]
 );
 
+--- Music ---
+
+CREATE SCHEMA IF NOT EXISTS music;
+
+CREATE TABLE IF NOT EXISTS music.playlist (
+    user_id BIGINT NOT NULL,
+    playlist_name TEXT NOT NULL,
+    tracks JSONB DEFAULT '[]'::JSONB,
+    visability TEXT DEFAULT 'private',
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    total_plays BIGINT DEFAULT 0,
+    total_likes BIGINT DEFAULT 0,
+    PRIMARY KEY (user_id, playlist_name)  -- Make this the primary key
+);
+
+CREATE TABLE IF NOT EXISTS music.playlist_likes (
+    user_id BIGINT NOT NULL,
+    owner_id BIGINT NOT NULL,
+    playlist_name TEXT NOT NULL,
+    PRIMARY KEY (user_id, owner_id, playlist_name),
+    FOREIGN KEY (owner_id, playlist_name) 
+        REFERENCES music.playlist (user_id, playlist_name) 
+        ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS music.playlist_shares (
+    owner_id BIGINT NOT NULL,
+    playlist_name TEXT NOT NULL,
+    shared_with BIGINT NOT NULL,
+    PRIMARY KEY (owner_id, playlist_name, shared_with),
+    FOREIGN KEY (owner_id, playlist_name) 
+        REFERENCES music.playlist (user_id, playlist_name) 
+        ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS music.playlist_history (
+    owner_id BIGINT NOT NULL,
+    playlist_name TEXT NOT NULL,
+    track JSONB NOT NULL,
+    played_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (owner_id, playlist_name, played_at),
+    FOREIGN KEY (owner_id, playlist_name) 
+        REFERENCES music.playlist (user_id, playlist_name) 
+        ON DELETE CASCADE
+);
+
 --- VoiceMaster ---
 CREATE SCHEMA IF NOT EXISTS voicemaster;
 
@@ -170,3 +217,4 @@ CREATE TABLE IF NOT EXISTS giveaway_winners (
     PRIMARY KEY (giveaway_id, user_id),
     FOREIGN KEY (giveaway_id) REFERENCES giveaways (message_id) ON DELETE CASCADE
 );
+

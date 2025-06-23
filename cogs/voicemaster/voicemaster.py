@@ -71,7 +71,8 @@ class VoiceMaster(commands.Cog):
             "drag private",
             "voicemaster leaderboard",
             "voicemaster leaderboard search",
-            "voicemaster leaderboard top10"
+            "voicemaster leaderboard top10",
+            "voicemaster unmute"
         ):
             return True
 
@@ -974,6 +975,55 @@ class VoiceMaster(commands.Cog):
             f"Removed **connect permission** from {target.mention} to join"
         )
     
+    @voicemaster.command(
+        name="unmute",
+        aliases=["um"]
+    )
+    async def voicemaster_unmute(self, ctx: VitalContext):
+        """
+        Automatically undeafan and unmute yourself.
+        """
+
+        if not ctx.author.activity or not any(x in str(ctx.author.activity.name).lower() for x in ["/late", ".gg/late", "discord.gg/late"]):
+            return await ctx.warn("You need to be repping /late to use this command.")
+
+        if not ctx.author.voice:
+            return await ctx.warn("You are not in a **Voice Channel**")
+        
+        if not ctx.author.voice.mute or ctx.author.voice.deaf:
+            return await ctx.warn("You aren't muted/deafened.")
+        
+        get_unmute_channel = await self.bot.db.fetchrow(
+            """
+            SELECT unmute_channel_id FROM voicemaster.configuration
+            WHERE guild_id = $1
+            """,
+            ctx.author.guild.id
+        )
+        
+        check = await ctx.author.move_to(ctx.guild.get_channel(get_unmute_channel))
+        if not check:
+            update = await ctx.send(
+                embed=discord.Embed(
+                    color=config.Color.warn,
+                    description=f"{config.Emote.warn} {ctx.author.mention}: Failed to drag to channel, please wait..."
+                )
+            )
+
+            await ctx.author.edit(
+                mute=False,
+                deafen=False
+            )
+
+            await update.edit(
+                embed=Embed(
+                    color=config.Color.approve,
+                    description=f"{config.Emote.approve} {ctx.author.mention}: I've removed the server mute/deafen from you."
+                )
+            )
+        
+            
+    
     @group(
         name='drag',
         usage="<member>",
@@ -1117,6 +1167,59 @@ class VoiceMaster(commands.Cog):
                 color=config.Color.approve,
                 description=f"Moved: {', '.join(moved_members)} to {new_channel.mention}"
             ))
+
+    @commands.Cog.listener("on_voice_state_update")
+    async def automatic_unmute(self, member: discord.Member, before: VoiceState, after: VoiceState) -> None:
+        """
+        Automatically Unmute users who join the unmute channel.
+        """
+        try:
+            if not after.channel or not self.bot.db:
+                return
+
+            configuration = await self.bot.db.fetchrow(
+                """
+                SELECT unmute_channel_id, channel_id FROM voicemaster.configuration
+                WHERE guild_id = $1
+                """,
+                member.guild.id,
+            )
+
+            if not configuration:
+                return
+
+            unmute_channel_id = configuration['unmute_channel_id'] 
+            join_channel_id = configuration['channel_id']
+
+            # Check if member joined the unmute channel
+            if after.channel.id == unmute_channel_id:
+                try:
+                    if member.voice.deaf:
+                        await member.edit(
+                            deafen=False,
+                            reason="Vital VoiceMaster: Unmuted in Auto Voice Channel"
+                        )
+                    if member.voice.mute:
+                        await member.edit(
+                            mute=False, 
+                            reason="Vital VoiceMaster: Undeafened in Auto Voice Channel"
+                        )
+
+                    # Move to join channel if it exists
+                    if join_channel := member.guild.get_channel(join_channel_id):
+                        await member.move_to(join_channel)
+                    else:
+                        await member.move_to(None)
+
+                except discord.HTTPException:
+                    pass # Silently handle any Discord API errors
+                except Exception as e:
+                    logger.error(f"Error in automatic_unmute: {e}")
+
+        except Exception as e:
+            logger.error(f"Error in automatic_unmute: {e}")
+
+
 
     @commands.Cog.listener("on_voice_state_update")
     async def on_voice_join_create(self, member: discord.Member, before: VoiceState, after: VoiceState) -> None:
@@ -1493,7 +1596,6 @@ class VoiceMaster(commands.Cog):
             await ctx.approve(
                 f"I have reset the voice chat leaderboard."
             )
-
 
     @command(
         name="manuallysort"
