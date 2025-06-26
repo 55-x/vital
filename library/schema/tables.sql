@@ -167,34 +167,93 @@ CREATE TABLE IF NOT EXISTS voicemaster.configuration (
     unmute_channel_id BIGINT NOT NULL,
     role_id BIGINT,
     region TEXT,
-    bitrate BIGINT
+    bitrate BIGINT,
+    max_channels_per_category INTEGER DEFAULT 50,
+    default_user_limit INTEGER DEFAULT 0,
+    default_bitrate INTEGER,
+    auto_delete_empty BOOLEAN DEFAULT true,
+    logging_channel_id BIGINT
 );
 
 CREATE TABLE IF NOT EXISTS voicemaster.leaderboard (
     guild_id BIGINT NOT NULL,
     user_id BIGINT NOT NULL,
     total_voice_time BIGINT NOT NULL DEFAULT 0,
+    channels_created INTEGER DEFAULT 0,
+    last_active TIMESTAMP WITH TIME ZONE,
     PRIMARY KEY (guild_id, user_id)
 );
 
 CREATE TABLE IF NOT EXISTS voicemaster.channels (
     guild_id BIGINT NOT NULL,
-    channel_id BIGINT NOT NULL,
-    owner_id BIGINT NOT NULL
+    channel_id BIGINT NOT NULL PRIMARY KEY,
+    owner_id BIGINT NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    last_activity TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    settings JSONB DEFAULT '{
+        "locked": false,
+        "hidden": false,
+        "user_limit": null,
+        "bitrate": null,
+        "permitted_users": []
+    }'::JSONB,
+    active_members INTEGER DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS voicemaster.categories (
     guild_id BIGINT NOT NULL,
-    categories JSONB NOT NULL DEFAULT '[]'::JSONB
+    category_id BIGINT NOT NULL PRIMARY KEY,
+    channel_count INTEGER DEFAULT 0,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    last_used TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS voicemaster.activity_log (
+    id SERIAL PRIMARY KEY,
+    guild_id BIGINT NOT NULL,
+    channel_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    action_type TEXT NOT NULL,
+    action_data JSONB DEFAULT '{}'::JSONB,
+    timestamp TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_voicemaster_channels_guild ON voicemaster.channels(guild_id);
+CREATE INDEX IF NOT EXISTS idx_voicemaster_channels_owner ON voicemaster.channels(owner_id);
+CREATE INDEX IF NOT EXISTS idx_voicemaster_activity_guild ON voicemaster.activity_log(guild_id);
+CREATE INDEX IF NOT EXISTS idx_voicemaster_activity_channel ON voicemaster.activity_log(channel_id);
+CREATE INDEX IF NOT EXISTS idx_voicemaster_activity_user ON voicemaster.activity_log(user_id);
+CREATE INDEX IF NOT EXISTS idx_voicemaster_activity_timestamp ON voicemaster.activity_log(timestamp);
 
 --- LastFM ---
 
 CREATE TABLE IF NOT EXISTS lastfm (
-    user_id BIGINT NOT NULL,
+    user_id BIGINT PRIMARY KEY NOT NULL,
     username TEXT NOT NULL,
-    session_key TEXT NOT NULL
+    session_key TEXT NOT NULL,
+    registered_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    last_updated TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    total_scrobbles BIGINT DEFAULT 0,
+    error_count INTEGER DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS lastfm_cache (
+    cache_key TEXT PRIMARY KEY NOT NULL,
+    data JSONB NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMP WITH TIME ZONE NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lastfm_rate_limits (
+    key_type TEXT NOT NULL,
+    key_value TEXT NOT NULL,
+    tokens INTEGER NOT NULL,
+    last_reset TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (key_type, key_value)
+);
+
+CREATE INDEX IF NOT EXISTS idx_lastfm_cache_expires ON lastfm_cache(expires_at);
+CREATE INDEX IF NOT EXISTS idx_lastfm_rate_limits_reset ON lastfm_rate_limits(last_reset);
 
 --- Giveaways ---
 CREATE TABLE IF NOT EXISTS giveaways (
@@ -223,4 +282,23 @@ CREATE TABLE IF NOT EXISTS giveaway_winners (
     PRIMARY KEY (giveaway_id, user_id),
     FOREIGN KEY (giveaway_id) REFERENCES giveaways (message_id) ON DELETE CASCADE
 );
+
+DROP INDEX IF EXISTS idx_voicemaster_activity_timestamp;
+DROP INDEX IF EXISTS idx_voicemaster_activity_user;
+DROP INDEX IF EXISTS idx_voicemaster_activity_channel;
+DROP INDEX IF EXISTS idx_voicemaster_activity_guild;
+DROP INDEX IF EXISTS idx_voicemaster_channels_owner;
+DROP INDEX IF EXISTS idx_voicemaster_channels_guild;
+
+DROP TABLE IF EXISTS voicemaster.activity_log;
+DROP TABLE IF EXISTS voicemaster.channels;
+DROP TABLE IF EXISTS voicemaster.categories;
+DROP TABLE IF EXISTS voicemaster.leaderboard;
+DROP TABLE IF EXISTS voicemaster.configuration;
+
+DROP SCHEMA IF EXISTS voicemaster CASCADE;
+
+DROP TABLE IF EXISTS lastfm_rate_limits;
+DROP TABLE IF EXISTS lastfm_cache;
+DROP TABLE IF EXISTS lastfm;
 
