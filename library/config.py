@@ -107,6 +107,7 @@ class Emote:
 
     class Interface:
 
+        rename: str = "<:rename:1387247888660434954>"
         lock: str = "<:lock:1385380932478832752>"
         unlock: str = "<:unlock:1385380944130736188>"
         permit: str = "<:permit:1385381014746038434>"

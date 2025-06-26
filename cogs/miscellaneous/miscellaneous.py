@@ -25,12 +25,26 @@ from datetime import timezone
 from typing import Union, List, Optional
 
 
+from discord.ui import View, Button
+from discord import ButtonStyle
+
+
 
 from library.vital import VitalSuper
 from library.utilities.context import VitalContext
 from library.tools import human_timedelta, shorten, format_duration, parse_eta, ratelimiter
 
 from library import config
+
+class LinkView(View):
+    def __init__(self):
+        super().__init__()
+        # Add a button with your link
+        self.add_item(Button(
+            style=ButtonStyle.link,
+            label="Join VC",  # Text shown on the button
+            url="https://discord.gg/zdqrUmxr2X"  # Your link here
+        ))
 
 class Miscellaneous(Cog, name="Miscellaneous"):
     def __init__(
@@ -48,6 +62,37 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         
     def cog_unload(self):
         self.check_giveaways.cancel()
+
+
+    @Cog.listener("on_member_join")
+    async def welcome_message(self, member: discord.Member):
+
+        if member.guild.id == 1369108084953452574:
+
+            channel = member.guild.get_channel(1383760515842707507)
+            if not channel:
+                return
+            
+            embed = discord.Embed(
+                color=config.Color.default,
+                title=f"Welcome to {member.guild.name}",
+                description=(
+                    "<a:009rock:1371100864105939025>・Checkout https://discord.com/channels/1369108084953452574/1383826645508558888 to get roles\n"
+                    "<a:03dance:1371100873941454848>・Put **/late** in status for Picture & Screenshare roles.\n"
+                    "<a:009jump:1371100854265974794>・Join [VC](https://discord.gg/zdqrUmxr2X) and chill!."
+                )
+            ).set_footer(
+                text="/late in status = stream & cam perms",
+                icon_url=member.guild.icon
+            ).set_thumbnail(
+                url=member.display_avatar
+            )
+
+            await channel.send(
+                content=f"{member.mention}",
+                embed=embed,
+                view=LinkView()
+            )
 
 
     @Cog.listener("on_message")
@@ -734,17 +779,19 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 color=config.Color.default,
                 title=f"Vital Help",
                 description=(
-                    f"Providing **{len(ctx.guild.members):,}** members, **24/7**.\n"
+                    f"**Commands**: `{len(self.bot.all_commands)}`\n"
                     f"**Default Prefix**: `{ctx.prefix}`\n"
-                    f"**Uptime**: `{self.uptime}`\n"
+                    f"**Uptime**: `{human_timedelta(self.bot.uptime, suffix=False)}`\n"
                 )
             ).set_author(
                 name=self.bot.user.name,
                 icon_url=self.bot.user.avatar
             ).add_field(
                 name="Categories",
-                value=f"`Information`, `Moderation`, `Miscellaneous`, `Music`, `VoiceMaster`, `Antinuke`",
+                value=f"`Information`, `Moderation`, `Miscellaneous`\n`Music`, `VoiceMaster`, `Antinuke`",
                 inline=False
+            ).set_thumbnail(
+                url=self.bot.user.avatar
             )
 
             embeds.append(welcome_embed)
@@ -1033,7 +1080,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         aliases=["onlinefor"]
     )
     @cooldown(1, 2.5, BucketType.user)
-    async def uptime(
+    async def uptime_cmd(
         self, 
         ctx: VitalContext
     ) -> discord.Message:
@@ -2129,8 +2176,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent):
         if payload.user_id == self.bot.user.id:
             return
-        
-        return
 
         if retry_after := ratelimiter("stickyreaction:add", key=payload.user_id, rate=2, per=2):
             return
@@ -2187,8 +2232,6 @@ class Miscellaneous(Cog, name="Miscellaneous"):
     async def on_raw_reaction_remove(self, payload: discord.RawReactionActionEvent):
         if payload.user_id == self.bot.user.id:
             return
-
-        return
 
         data = await self.bot.db.fetchrow(
             """

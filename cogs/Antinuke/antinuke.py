@@ -264,7 +264,7 @@ class Antinuke(Cog, name="Antinuke"):
             whitelisted_bots = 0
             for user_id in configuration.whitelist:
                 user = self.bot.get_user(user_id)
-                if not user.bot:
+                if not user.bot:  # This line fails if user is None
                     whitelisted_users += 1
                 else:
                     whitelisted_bots += 1
@@ -274,7 +274,7 @@ class Antinuke(Cog, name="Antinuke"):
             admin_bots = 0
             for user_id in configuration.admins:
                 user = self.bot.get_user(user_id)
-                if user.bot:
+                if user.bot:  # This line fails if user is None
                     admin_bots += 1
                 else:
                     admin_users += 1

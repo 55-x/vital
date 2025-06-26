@@ -102,6 +102,7 @@ CREATE TABLE IF NOT EXISTS autoresponder (
 CREATE TABLE IF NOT EXISTS sticky_reaction (
     guild_id BIGINT NOT NULL,
     message_id BIGINT NOT NULL PRIMARY KEY,
+    original_message_id BIGINT NOT NULL,
     channel_id BIGINT NOT NULL,
     reaction TEXT[] NOT NULL DEFAULT '{}'::TEXT[],
     roles TEXT[] NOT NULL DEFAULT '{}'::TEXT[]
@@ -180,6 +181,11 @@ CREATE TABLE IF NOT EXISTS voicemaster.channels (
     guild_id BIGINT NOT NULL,
     channel_id BIGINT NOT NULL,
     owner_id BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS voicemaster.categories (
+    guild_id BIGINT NOT NULL,
+    categories JSONB NOT NULL DEFAULT '[]'::JSONB
 );
 
 --- LastFM ---

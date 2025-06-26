@@ -15,6 +15,9 @@ class VoiceMasterWorker:
         self.is_ready = asyncio.Event()
         self.active_operations: Dict[int, asyncio.Task] = {}
         self.logger = logging.getLogger("voicemaster.worker")
+        # Add category cache
+        self.category_cache: Dict[int, Dict[int, int]] = {}  # guild_id -> {category_id: channel_count}
+        self.MAX_CHANNELS_PER_CATEGORY = 50
         
         @self.client.event
         async def on_ready():
@@ -44,29 +47,36 @@ class VoiceMasterWorker:
         except Exception as e:
             self.logger.error(f"Error in channel check: {e}")
 
-    async def cleanup_empty_channels(self, guild: discord.Guild):
-        try:
-            channels = await self.bot.db.fetch(
-                "SELECT channel_id FROM voicemaster.channels WHERE guild_id = $1",
-                guild.id
-            )
-            
-            for record in channels:
-                channel_id = record['channel_id']
-                channel = guild.get_channel(channel_id)
-                
-                if channel and isinstance(channel, (discord.VoiceChannel, discord.StageChannel)) and not channel.members:
-                    try:
-                        await channel.delete(reason="VoiceMaster: Channel cleanup - Empty channel")
-                        await self.bot.db.execute(
-                            "DELETE FROM voicemaster.channels WHERE channel_id = $1",
-                            channel_id
-                        )
-                    except Exception as e:
-                        self.logger.error(f"Failed to delete channel {channel_id}: {e}")
+    async def update_category_cache(self, guild_id: int):
+        """Update the cache for a specific guild"""
+        guild = self.client.get_guild(guild_id)
+        if not guild:
+            return
 
-        except Exception as e:
-            self.logger.error(f"Error in cleanup: {e}")
+        if guild_id not in self.category_cache:
+            self.category_cache[guild_id] = {}
+
+        for category in guild.categories:
+            if category.name.startswith("Voice Calls"):
+                self.category_cache[guild_id][category.id] = len(category.channels)
+
+    async def get_or_create_suitable_category(self, guild: discord.Guild, join_to_create_category: discord.CategoryChannel) -> discord.CategoryChannel:
+        """Get an existing category with space or create a new one"""
+        await self.update_category_cache(guild.id)
+
+        for category_id, channel_count in self.category_cache[guild.id].items():
+            if channel_count < self.MAX_CHANNELS_PER_CATEGORY:
+                category = guild.get_channel(category_id)
+                if category:
+                    return category
+
+        new_category = await guild.create_category(
+            name="Voice Calls",
+            position=join_to_create_category.position + 1,
+            reason="VoiceMaster: Created a new voice channel storage."
+        )
+        self.category_cache[guild.id][new_category.id] = 0
+        return new_category
 
     async def create_voice_channel(self, guild_id: int, member_id: int, category_id: int, name: str) -> Optional[discord.VoiceChannel]:
         try:
@@ -74,74 +84,45 @@ class VoiceMasterWorker:
             if not guild:
                 return None
 
-            category = guild.get_channel(category_id)
-            if not category or not isinstance(category, discord.CategoryChannel):
-                return None
-            
-            permission_overwrite = discord.PermissionOverwrite(
-                view_channel=True,
-                connect=True,
-                manage_channels=True  # Note: it's manage_channels, not manage_channel
-            )
-            
-            join_to_create_channel = await self.bot.db.fetchrow(
-                """
-                SELECT channel_id FROM voicemaster.configuration
-                WHERE guild_id = $1
-                """,
-                guild.id
-            )
-            if not join_to_create_channel:
-                return None
-            
-            join_to_create_category = guild.get_channel(join_to_create_channel['channel_id']).category
-            if not join_to_create_category:
-                return
-            
-            if not category:
-                category = await guild.create_category(
-                    name="Voice Calls",
-                    position=join_to_create_category.position + 1,
-                    reason="Vital VoiceMaster: Created a new voice channel storage."
-                )
-
             member = guild.get_member(member_id)
             if not member:
                 return None
 
-            # Check if category is full (Discord limit is 50 channels per category)
-            if len(category.channels) >= 50:
-                # Create new category with similar name
-                new_category = await guild.create_category(
-                    name=f"{category.name} extra!",
-                    position=category.position + 1,
-                    reason="VoiceMaster: Created new category due to channel limit"
-                )
-                # Use the new category for channel creation
-                category = new_category
+            join_to_create_channel = await self.bot.db.fetchrow(
+                "SELECT channel_id FROM voicemaster.configuration WHERE guild_id = $1",
+                guild.id
+            )
+            if not join_to_create_channel:
+                return None
 
-                await self.bot.db.execute(
-                    """
-                    UPDATE voicemaster.configuration
-                    SET category_id = $2
-                    WHERE guild_id = $1
-                    """,
-                    guild.id,
-                    new_category.id,
-                )
+            join_to_create_category = guild.get_channel(join_to_create_channel['channel_id']).category
+            if not join_to_create_category:
+                return None
 
+            # Get or create suitable category using cache
+            category = await self.get_or_create_suitable_category(guild, join_to_create_category)
+
+            permission_overwrite = discord.PermissionOverwrite(
+                view_channel=True,
+                connect=True,
+                manage_channels=True
+            )
 
             channel = await category.create_voice_channel(
                 name=name,
                 reason=f"VoiceMaster: Created channel for {member}"
             )
 
+            # Update cache
+            self.category_cache[guild.id][category.id] += 1
+
             await channel.set_permissions(member, overwrite=permission_overwrite)
 
             if not channel:
                 await member.move_to(None)
-            
-            # Store the created channel in the database
+                return None
+
+            # Store in database
             await self.bot.db.execute(
                 """
                 INSERT INTO voicemaster.channels (guild_id, channel_id, owner_id)
@@ -161,12 +142,7 @@ class VoiceMasterWorker:
             )
             voice_embed.add_field(
                 name="Button Controls",
-                value=f"{config.Emote.Interface.lock} — `Lock`\n{config.Emote.Interface.unlock} — `Unlock`\n{config.Emote.Interface.permit} — `Permit`\n{config.Emote.Interface.disconnect} — `Reject`",
-                inline=False
-            )
-            voice_embed.add_field(
-                name="Note",
-                value="/late in status for screenshare & camera permissions",
+                value=f"{config.Emote.Interface.lock} — `Lock`\n{config.Emote.Interface.unlock} — `Unlock`\n{config.Emote.Interface.permit} — `Permit`\n{config.Emote.Interface.reject} — `Reject`\n{config.Emote.Interface.limit} — `Limit`\n{config.Emote.Interface.rename} — `Rename`",
                 inline=False
             )
             voice_embed.set_thumbnail(url=member.guild.icon)
@@ -185,21 +161,19 @@ class VoiceMasterWorker:
             )
             booster_embed.add_field(
                 name="Available Controls",
-                value=f"{config.Emote.Interface.limit} — `Limit`\n{config.Emote.Interface.mute} — `Server Mute`",
-                inline=False
-            )
-            booster_embed.add_field(
-                name="Note",
-                value="/late in status for screenshare & camera permissions",
+                value=f"{config.Emote.Interface.mute} — `Server Mute`",
                 inline=False
             )
             booster_embed.set_thumbnail(url=member.guild.icon)
             booster_embed.set_author(name=member.guild.name, icon_url=member.guild.icon)
             
-            # Send booster controls
             await mainbot_send.send(
                 embed=booster_embed,
                 view=BoosterControlsView(self.bot)
+            )
+
+            await mainbot_send.send(
+                content="# /late in status for screenshare & camera permissions"
             )
 
             # Move member to new channel
@@ -214,6 +188,7 @@ class VoiceMasterWorker:
         except Exception as e:
             self.logger.error(f"Error creating voice channel: {e}")
             return None
+        
 
     async def delete_voice_channel(self, guild_id: int, channel_id: int) -> bool:
         try:
@@ -267,3 +242,39 @@ class VoiceMasterWorker:
         except Exception as e:
             self.logger.error(f"Error moving member: {e}")
             return False 
+
+    async def cleanup_empty_channels(self, guild: discord.Guild):
+        try:
+            channels = await self.bot.db.fetch(
+                "SELECT channel_id FROM voicemaster.channels WHERE guild_id = $1",
+                guild.id
+            )
+            
+            for record in channels:
+                channel_id = record['channel_id']
+                channel = guild.get_channel(channel_id)
+                
+                if channel and isinstance(channel, (discord.VoiceChannel, discord.StageChannel)) and not channel.members:
+                    try:
+                        await channel.delete(reason="VoiceMaster: Channel cleanup - Empty channel")
+                        await self.bot.db.execute(
+                            "DELETE FROM voicemaster.channels WHERE channel_id = $1",
+                            channel_id
+                        )
+                        
+                        # Update cache if channel was in a cached category
+                        if guild.id in self.category_cache:
+                            category_id = channel.category.id if channel.category else None
+                            if category_id in self.category_cache[guild.id]:
+                                self.category_cache[guild.id][category_id] -= 1
+                    
+                    except Exception as e:
+                        self.logger.error(f"Failed to delete channel {channel_id}: {e}")
+
+        except Exception as e:
+            self.logger.error(f"Error in cleanup: {e}")
+
+    async def cleanup_category_cache(self, guild_id: int, category_id: int):
+        """Remove category from cache when it's deleted"""
+        if guild_id in self.category_cache:
+            self.category_cache[guild_id].pop(category_id, None)

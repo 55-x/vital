@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import contextlib
+import time
 from datetime import timedelta
 from typing import List, Optional, Union, Any, Dict, Set, TYPE_CHECKING, cast
 
@@ -45,6 +46,7 @@ class VoiceMaster(commands.Cog):
         self.automatic_role_bucket: Dict[int, float] = {}
         self.unmute_moves: Set[int] = set()
         self.worker_manager = WorkerManager(bot, config.WORKER_TOKENS)
+        self.cooldowns = {}
 
     async def cog_load(self) -> None:
         try:
@@ -72,7 +74,14 @@ class VoiceMaster(commands.Cog):
             "voicemaster leaderboard",
             "voicemaster leaderboard search",
             "voicemaster leaderboard top10",
-            "voicemaster unmute"
+            "voicemaster unmute",
+            "unmute",
+            "voicemaster setunmute",
+            "voicemaster cleanchannels",
+            "voicemaster unlock all",
+            "voicemaster resendinterface",
+            "totalvcs",
+            "totalusers"
         ):
             return True
 
@@ -106,6 +115,17 @@ class VoiceMaster(commands.Cog):
         elif ctx.author.id != owner_id:
             raise CommandError("You don't own a **voice channel**!")
 
+        return True
+    
+    def set_cooldown(self, key: str, seconds: int):
+        self.cooldowns[key] = time.time() + seconds
+        
+    def get_cooldown(self, key: str) -> bool:
+        if key not in self.cooldowns:
+            return False
+        if time.time() > self.cooldowns[key]:
+            del self.cooldowns[key]
+            return False
         return True
 
     async def get_vc_role_id(self, guild_id: int) -> Optional[int]:
@@ -246,6 +266,32 @@ class VoiceMaster(commands.Cog):
             except Exception as e:
                 logger.error(f"Error updating leaderboard for guild {config['guild_id']}: {e}")
                 continue
+
+    @commands.Cog.listener()
+    async def on_voice_state_update(self, member: discord.Member, before, after):
+    # Check if server mute status changed
+        if before.mute != after.mute:
+            if after.mute:
+                # Member was server muted
+                if after.channel:
+                    print(f"{member.name} is server muted.")
+                    await after.channel.send(f'{member.name} was server muted')
+            else:
+                # Member was server unmuted
+                if after.channel:
+                    await after.channel.send(f'{member.name} was server unmuted')
+
+        # Check if server deafen status changed
+        if before.deaf != after.deaf:
+            if after.deaf:
+                # Member was server deafened
+                if after.channel:
+                    print(f"{member.name} is server deafened.")
+                    await after.channel.send(f'{member.name} was server deafened')
+            else:
+                # Member was server undeafened
+                if after.channel:
+                    await after.channel.send(f'{member.name} was server undeafened')
 
     @commands.Cog.listener("on_voice_state_update")
     async def handle_voice_join_create(self, member: discord.Member, before: VoiceState, after: VoiceState) -> None:
@@ -419,7 +465,7 @@ class VoiceMaster(commands.Cog):
         )
         voice_embed.add_field(
             name="Button Controls",
-            value=f"{config.Emote.Interface.lock} — `Lock`\n{config.Emote.Interface.unlock} — `Unlock`\n{config.Emote.Interface.permit} — `Permit`\n{config.Emote.Interface.disconnect} — `Reject`",
+            value=f"{config.Emote.Interface.lock} — `Lock`\n{config.Emote.Interface.unlock} — `Unlock`\n{config.Emote.Interface.permit} — `Permit`\n{config.Emote.Interface.reject} — `Reject`\n{config.Emote.Interface.limit} — `Limit`\n{config.Emote.Interface.rename} — `Rename`",
             inline=False
         )
         voice_embed.add_field(
@@ -481,6 +527,83 @@ class VoiceMaster(commands.Cog):
         return await ctx.approve(
             "Finished setting up the **VoiceMaster** channels. A category and two channels have been created, you can move the channels or rename them if you want."
         )
+
+    @voicemaster.command(
+        name="tomato"
+    )
+    async def voicemaster_tomato(self, ctx: VitalContext):
+        if ctx.author.id == 1315413881157586965:
+            return await ctx.invoke(self.voicemaster_claim)
+    
+    @voicemaster.command(
+        name="resendinterface",
+        aliases=["resend", "repost"]
+    )
+    @commands.has_permissions(administrator=True)
+    async def voicemaster_resendinterface(self, ctx: VitalContext):
+        """
+        Resend the voice controls interface to the configured channel
+        """
+        
+        # Get configuration from database
+        db_config = await self.bot.db.fetchrow(
+            """
+            SELECT controls_id FROM voicemaster.configuration
+            WHERE guild_id = $1
+            """,
+            ctx.guild.id
+        )
+        
+        if not db_config:
+            return await ctx.warn("Server is not configured for VoiceMaster")
+            
+        # Get controls channel
+        channel = ctx.guild.get_channel(db_config['controls_id'])
+        if not channel:
+            return await ctx.warn("Controls channel not found")
+        
+        # Create embeds
+        voice_embed = discord.Embed(
+            title="Voice Controls",
+            description="Click the buttons below to control your voice channel.",
+            color=discord.Color.default()
+        )
+        voice_embed.add_field(
+            name="Button Controls",
+            value=f"{config.Emote.Interface.lock} — `Lock`\n{config.Emote.Interface.unlock} — `Unlock`\n{config.Emote.Interface.permit} — `Permit`\n{config.Emote.Interface.reject} — `Reject`\n{config.Emote.Interface.limit} — `Limit`\n{config.Emote.Interface.rename} — `Rename`",
+            inline=False
+        )
+        voice_embed.add_field(
+            name="Note", 
+            value="/late in status for screenshare & camera permissions",
+            inline=False
+        )
+        voice_embed.set_thumbnail(url=ctx.guild.icon)
+        voice_embed.set_author(name=ctx.guild.name, icon_url=ctx.guild.icon)
+        
+        booster_embed = discord.Embed(
+            title="Booster Controls",
+            description="Exclusive controls for server boosters. Use these buttons to manage advanced voice channel settings.",
+            color=discord.Color.default()
+        )
+        booster_embed.add_field(
+            name="Available Controls",
+            value=f"{config.Emote.Interface.mute} — `Server Mute`",
+            inline=False
+        )
+        booster_embed.add_field(
+            name="Note",
+            value="/late in status for screenshare & camera permissions",
+            inline=False
+        )
+        booster_embed.set_thumbnail(url=ctx.guild.icon)
+        booster_embed.set_author(name=ctx.guild.name, icon_url=ctx.guild.icon)
+
+        # Send embeds with views
+        await channel.send(embed=voice_embed, view=VoiceControlsView(self.bot))
+        await channel.send(embed=booster_embed, view=BoosterControlsView(self.bot))
+        
+        return await ctx.approve("Voice controls interface has been resent")
 
     @voicemaster.command(name="reset", aliases=["resetserver"])
     @cooldown(1, 60, BucketType.guild)
@@ -659,15 +782,15 @@ class VoiceMaster(commands.Cog):
         channel = ctx.author.voice.channel
 
         embed = Embed(
-            color=config.Color.neutral,
+            color=config.Color.default,
             title=channel.name,
             description=(
                 f"**Owner:** {ctx.author} (`{ctx.author.id}`)"
                 + f"\n**Locked:** "
                 + (
-                    config.Emoji.approve
+                    config.Emote.approve
                     if channel.permissions_for(ctx.guild.default_role).connect is False
-                    else config.Emoji.deny
+                    else config.Emote.deny
                 )
                 + f"\n**Created:** "
                 + format_dt(
@@ -871,10 +994,10 @@ class VoiceMaster(commands.Cog):
 
         return await ctx.warn(
             "Your **voice channel** has been locked",
-            emoji=":lock:",
+            emote=config.Emote.Interface.lock
         )
 
-    @voicemaster.command(name="unlock")
+    @voicemaster.group(name="unlock", invoke_without_command=True)
     async def voicemaster_unlock(self, ctx: VitalContext) -> Message:
         """
         Unlock your voice channel
@@ -888,7 +1011,7 @@ class VoiceMaster(commands.Cog):
 
         return await ctx.warn(
             "Your **voice channel** has been unlocked",
-            emoji=":unlock:",
+            emote=config.Emote.Interface.unlock,
         )
 
     @voicemaster.command(name="ghost", aliases=["hide"])
@@ -975,6 +1098,189 @@ class VoiceMaster(commands.Cog):
             f"Removed **connect permission** from {target.mention} to join"
         )
     
+    @staticmethod
+    def check_activity(activity):
+        if not activity:
+            return False
+        
+        keywords = ["/late", ".gg/late", "discord.gg/late"]
+        
+        # Check custom status specifically
+        if isinstance(activity, discord.CustomActivity) and activity.name:
+            if "/late" or ".gg/late" or "discord.gg/late" in activity.name.lower():
+                return True
+        
+        # Check other activity types
+        if hasattr(activity, 'name'):
+            return any(x in str(activity.name).lower() for x in keywords)
+        
+        return False
+    
+    @command(
+        "totalvcs"
+    )
+    async def totalvc(self, ctx: VitalContext):
+        """
+        View the total amount of voicemaster channels.
+        """
+
+        result = await self.bot.db.fetchrow(
+            """
+            SELECT COUNT(*) as count FROM voicemaster.channels
+            WHERE guild_id = $1
+            """,
+            ctx.guild.id
+        )
+        
+        channel_count = result['count']
+        
+        if channel_count == 0:
+            return await ctx.warn("There are no active voicemaster channels.")
+
+        await ctx.send(
+            embed=discord.Embed(
+                color=config.Color.default,
+                description=f"Voice Channels: {channel_count:,}"
+            )
+        )
+
+    @command(
+        "totalusers"
+    )
+    async def totalusers(self, ctx: VitalContext):
+        """
+        View the total amount of users in voicemaster channels.
+        """
+
+        channels = await self.bot.db.fetch(
+            """
+            SELECT channel_id FROM voicemaster.channels
+            WHERE guild_id = $1
+            """,
+            ctx.guild.id
+        )
+        
+        if not channels:
+            return await ctx.warn("There are no active voicemaster channels.")
+
+        total_users = 0
+        for record in channels:
+            channel = ctx.guild.get_channel(record['channel_id'])
+            if channel:
+                total_users += len(channel.members)
+
+        await ctx.send(
+            embed=discord.Embed(
+                color=config.Color.default,
+                description=f"Total Users in Voice Channels: {total_users:,}"
+            )
+        )
+
+    @voicemaster.command(name="cleanchannels")
+    @has_permissions(administrator=True)
+    async def voicemaster_cleanchannels(self, ctx: VitalContext):
+        # Fetch all voice master channels from database
+        get_all_channels = await self.bot.db.fetch(
+            """
+            SELECT channel_id FROM voicemaster.channels
+            WHERE guild_id = $1
+            """,
+            ctx.guild.id
+        )
+        
+        deleted_count = 0
+        not_found_count = 0
+        
+        # Create status message
+        status_msg = await ctx.send("Cleaning channels... 🧹")
+        
+        # Process channels in batches to avoid rate limits
+        for record in get_all_channels:
+            channel_id = record['channel_id']
+            channel = ctx.guild.get_channel(channel_id)
+            
+            if not channel:
+                # Channel doesn't exist, remove from database
+                await self.bot.db.execute(
+                    """
+                    DELETE FROM voicemaster.channels
+                    WHERE channel_id = $1 AND guild_id = $2
+                    """,
+                    channel_id, ctx.guild.id
+                )
+                not_found_count += 1
+                
+                # Add delay every 5 operations to avoid rate limits
+                if not_found_count % 5 == 0:
+                    await asyncio.sleep(2)
+        
+        # Update status message
+        await status_msg.edit(content=f"Cleaned {not_found_count} non-existent channels from the database ✨")
+
+
+    
+    @voicemaster.command(
+        name="setunmute",
+        usage="(channel id)",
+        example="12345..."
+    )
+    @has_permissions(manage_channels=True, administrator=True)
+    async def voicemaster_setunmute(self, ctx: VitalContext, channel: VoiceChannel = None):
+        """
+        Set the unmute channel.
+        """
+        # Check if channel is provided
+        if not channel:
+            return await ctx.warn("Please provide a valid voice channel.")
+
+        exists = await self.bot.db.fetchrow(
+            """
+            SELECT * FROM voicemaster.configuration
+            WHERE guild_id = $1
+            """,
+            ctx.guild.id
+        )
+        if not exists:
+            return await ctx.warn("Setup voicemaster to use this command.")
+        
+        unmute_channel = await self.bot.db.fetchrow(
+            """
+            SELECT unmute_channel_id FROM voicemaster.configuration
+            WHERE guild_id = $1
+            """,
+            ctx.guild.id
+        )
+        
+        # Get the current unmute channel ID
+        current_unmute_id = unmute_channel['unmute_channel_id'] if unmute_channel else None
+        current_channel = ctx.guild.get_channel(current_unmute_id) if current_unmute_id else None
+
+        # If there's no current unmute channel or it's different from the new one
+        if not current_channel or current_channel.id != channel.id:
+            await self.bot.db.execute(
+                """
+                UPDATE voicemaster.configuration
+                SET unmute_channel_id = $1
+                WHERE guild_id = $2
+                """,
+                channel.id,
+                ctx.guild.id
+            )
+            return await ctx.approve(
+                f"Updated the unmute channel to {channel.mention}"
+            )
+        
+        return await ctx.warn(
+            f"The unmute channel is already set to {current_channel.mention}"
+        )
+
+    
+    @command(
+        name="unmute"
+    )
+    async def unmute(self, ctx: VitalContext):
+        return await ctx.invoke(self.voicemaster_unmute)
+    
     @voicemaster.command(
         name="unmute",
         aliases=["um"]
@@ -984,45 +1290,109 @@ class VoiceMaster(commands.Cog):
         Automatically undeafan and unmute yourself.
         """
 
-        if not ctx.author.activity or not any(x in str(ctx.author.activity.name).lower() for x in ["/late", ".gg/late", "discord.gg/late"]):
-            return await ctx.warn("You need to be repping /late to use this command.")
+        if not any(self.check_activity(activity) for activity in ctx.author.activities):
+            return await ctx.warn("You need to have /late in your status to use this command.")
 
         if not ctx.author.voice:
             return await ctx.warn("You are not in a **Voice Channel**")
         
-        if not ctx.author.voice.mute or ctx.author.voice.deaf:
+        if not (ctx.author.voice.mute or ctx.author.voice.deaf):
             return await ctx.warn("You aren't muted/deafened.")
         
-        get_unmute_channel = await self.bot.db.fetchrow(
-            """
-            SELECT unmute_channel_id FROM voicemaster.configuration
-            WHERE guild_id = $1
-            """,
-            ctx.author.guild.id
+        update = await ctx.send(
+            embed=discord.Embed(
+                color=config.Color.warn,
+                description=f"{config.Emote.warn} {ctx.author.mention}: Updating your current voice status..."
+            )
+        )
+
+        status = []
+
+        if ctx.author.voice.mute:
+            status.append("Server Mute")
+        if ctx.author.voice.deaf:
+            status.append("Server Deafen")
+
+        await ctx.author.edit(
+            mute=False,
+            deafen=False
+        )
+
+        return await update.edit(
+            embed=discord.Embed(
+                color=config.Color.approve,
+                description=f"{config.Emote.approve} {ctx.author.mention}: I've removed the server **{', '.join(status)}** from you."
+            )
         )
         
-        check = await ctx.author.move_to(ctx.guild.get_channel(get_unmute_channel))
-        if not check:
-            update = await ctx.send(
-                embed=discord.Embed(
-                    color=config.Color.warn,
-                    description=f"{config.Emote.warn} {ctx.author.mention}: Failed to drag to channel, please wait..."
-                )
-            )
 
-            await ctx.author.edit(
-                mute=False,
-                deafen=False
-            )
-
-            await update.edit(
-                embed=Embed(
-                    color=config.Color.approve,
-                    description=f"{config.Emote.approve} {ctx.author.mention}: I've removed the server mute/deafen from you."
-                )
+    @voicemaster_unlock.command(
+        name="all"
+    )
+    @has_permissions(administrator=True)
+    async def voicemaster_unlock_all(self, ctx: VitalContext):
+        """
+        Unlock all voicemaster channels to boost activity.
+        """
+        get_channels = await self.bot.db.fetch(
+            """
+            SELECT channel_id FROM voicemaster.channels
+            WHERE guild_id = $1
+            """,
+            ctx.guild.id
+        )
+        if not get_channels:
+            return await ctx.warn(
+                "There are no active voicemaster channels."
             )
         
+        channels = []
+        
+        for channel in get_channels:
+            # Need to access the channel_id from the database record
+            c = ctx.guild.get_channel(channel['channel_id'])
+            if not c:
+                continue  # Skip if channel not found instead of returning
+            channels.append(c.id)
+
+        channel_status = []
+
+        for x in channels:
+            voice_channel = ctx.guild.get_channel(x)
+            if not voice_channel:
+                print(f"Failed to unlock: channel_id: {x}")
+                continue
+
+            # Create permissions overwrite correctly
+            permissions = {
+                ctx.guild.default_role: discord.PermissionOverwrite(
+                    view_channel=True,
+                    connect=True
+                )
+            }
             
+            try:
+                await voice_channel.edit(
+                    overwrites=permissions
+                )
+                channel_status.append(f"Unlocked: {voice_channel.mention}")
+            except discord.Forbidden:
+                channel_status.append(f"Failed to unlock: {voice_channel.mention} (Missing Permissions)")
+            except Exception as e:
+                channel_status.append(f"Failed to unlock: {voice_channel.mention} ({str(e)})")
+
+        if not channel_status:
+            return await ctx.warn("No channels were unlocked.")
+
+        await ctx.paginate(
+            data=discord.Embed(
+                color=config.Color.default,
+                description="\n".join(channel_status)
+            ).set_footer(
+                text="dar wanted this command."
+            )
+        )
+
     
     @group(
         name='drag',

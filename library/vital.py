@@ -10,6 +10,7 @@ import pathlib
 import shutil
 import json
 import pomice
+import logging
 
 from discord import (
     Intents, Embed, Colour, HTTPException, NotFound, Forbidden, Activity,
@@ -29,8 +30,6 @@ from library import load_patches
 from library.utilities.functions.permissions import has_permissions, CustomMissingPermissions
 from library.tools.network import ClientSession
 
-import logging
-
 setup_logging()
 commands.has_permissions = has_permissions
 os.environ['JISHAKU_NO_UNDERSCORE'] = 'True'
@@ -38,13 +37,13 @@ os.environ['JISHAKU_NO_UNDERSCORE'] = 'True'
 class VitalSuper(AutoShardedBot):
     def __init__(self):
         super().__init__(
-            command_prefix=self.get_prefix,  # Use a wrapper for get_prefix
+            command_prefix=self.get_prefix,
             intents=Intents(
                 guilds=True,
                 members=True,
                 messages=True,
                 message_content=True,
-                presences=False,
+                presences=True,
                 bans=True,
                 emojis_and_stickers=True,
                 reactions=True,
@@ -81,19 +80,30 @@ class VitalSuper(AutoShardedBot):
         self.command_cooldowns = {}
         self.cooldown_message_sent = {}
 
+        # Rate limit tracking setup
+        self.rate_limit_logger = logging.getLogger('rate_limits')
+        handler = logging.FileHandler('rate_limits.log')
+        handler.setFormatter(logging.Formatter('%(asctime)s - %(message)s'))
+        self.rate_limit_logger.addHandler(handler)
+        self.rate_limit_logger.setLevel(logging.INFO)
+
+        self.rate_limit_stats = {
+            'total_rate_limits': 0,
+            'rate_limited_commands': {},
+            'rate_limited_endpoints': {},
+            'rate_limited_guilds': {}
+        }
+
         self.run()
 
     def run(self):
-        """Start the bot and run it."""
         super().run(
             token=config.token,
             reconnect=True,
             root_logger=logging.Logger(name="vital")
         )
 
-# MOEW
     async def on_ready(self) -> None:
-        """Handles the on_ready event when the bot has successfully logged in."""
         if self.ready:
             return
 
@@ -129,17 +139,13 @@ class VitalSuper(AutoShardedBot):
         load_patches()
 
     async def create_pool(self) -> None:
-        """Creates a database connection pool for asyncpg."""
         def encode_json(value):
-            """Encodes Python objects to JSON."""
             return json.dumps(value)
 
         def decode_json(value):
-            """Decodes JSON to Python objects."""
             return json.loads(value)
 
         async def init(connection: asyncpg.Connection) -> None:
-            """Initializes the connection with custom JSON type codec."""
             await connection.set_type_codec(
                 "jsonb",
                 schema="pg_catalog",
@@ -156,13 +162,63 @@ class VitalSuper(AutoShardedBot):
             port=int(config.Database.port)
         )
 
-        # Initialize database tables
         with open("library/schema/tables.sql", "r") as f:
             await self.db.execute(f.read())
 
+    async def on_socket_response(self, msg):
+        if msg.get('t') == 'RATE_LIMITED':
+            self.rate_limit_logger.warning(
+                f"WebSocket rate limit!\n"
+                f"Data: {msg.get('d')}\n"
+                f"Bot: {self.user.id}\n"
+                f"Time: {datetime.datetime.now()}\n"
+                "-" * 50
+            )
+            
+            self.rate_limit_stats['total_rate_limits'] += 1
+
+    async def on_http_request_failure(self, request_info):
+        if request_info.response.status == 429:
+            retry_after = request_info.response.headers.get('Retry-After', 0)
+            route = request_info.route
+            
+            self.rate_limit_logger.warning(
+                f"Rate limit hit!\n"
+                f"Method: {request_info.method}\n"
+                f"Route: {route}\n"
+                f"Retry After: {retry_after}s\n"
+                f"Headers: {dict(request_info.response.headers)}\n"
+                f"Bot ID: {self.user.id}\n"
+                f"Shard ID: {request_info.shard_id if hasattr(request_info, 'shard_id') else 'N/A'}\n"
+                f"Time: {datetime.datetime.now()}\n"
+                "-" * 50
+            )
+
+            self.rate_limit_stats['total_rate_limits'] += 1
+            self.rate_limit_stats['rate_limited_endpoints'][str(route)] = \
+                self.rate_limit_stats['rate_limited_endpoints'].get(str(route), 0) + 1
+
+            try:
+                if hasattr(config, 'SUPPORT_CHANNEL_ID'):
+                    support_channel = self.get_channel(config.SUPPORT_CHANNEL_ID)
+                    if support_channel:
+                        await support_channel.send(
+                            embed=Embed(
+                                title="⚠️ Rate Limit Detected",
+                                description=(
+                                    f"**Method:** {request_info.method}\n"
+                                    f"**Route:** {route}\n"
+                                    f"**Retry After:** {retry_after}s\n"
+                                    f"**Bot:** {self.user}\n"
+                                    f"**Shard:** {request_info.shard_id if hasattr(request_info, 'shard_id') else 'N/A'}"
+                                ),
+                                color=Colour.red()
+                            )
+                        )
+            except Exception as e:
+                self.rate_limit_logger.error(f"Failed to send rate limit notification: {e}")
 
     async def get_prefix(self, message: Message) -> typing.Any:
-        """Gets the prefix for commands in a guild."""
         if not message.guild:
             return when_mentioned(self, message)
 
@@ -170,7 +226,6 @@ class VitalSuper(AutoShardedBot):
             prefix = ";"
             return when_mentioned_or(prefix)(self, message)
 
-        # Check if the database connection is available
         if self.db:
             try:
                 prefix = await self.db.fetchval(
@@ -181,11 +236,11 @@ class VitalSuper(AutoShardedBot):
                     """,
                     message.guild.id,
                 ) or config.prefix
-            except Exception as e:  # Catch any database errors
-                print(f"Error fetching prefix: {e}")
-                prefix = config.prefix # Fallback to default prefix
+            except Exception as e:
+                self.rate_limit_logger.error(f"Error fetching prefix: {e}")
+                prefix = config.prefix
         else:
-            prefix = config.prefix  # Fallback to default prefix
+            prefix = config.prefix
 
         if prefix == "disabled":
             return when_mentioned(self, message)
@@ -193,15 +248,12 @@ class VitalSuper(AutoShardedBot):
         return when_mentioned_or(prefix)(self, message)
 
     async def get_context(self, origin: Message, *, cls=None) -> Context:
-        """Overrides get_context to return a custom context."""
         return await super().get_context(origin, cls=cls or VitalContext)
 
     def check_message(self, message: Message) -> bool:
-        """Checks if the message is valid for processing."""
         return self.is_ready() and not message.author.bot and message.guild
 
     def get_command(self, *args, **kwargs) -> typing.Optional[Command]:
-        """Override to exclude certain commands like jishaku and developer commands."""
         command = super().get_command(*args, **kwargs)
         if command:
             cog = command.cog_name.lower() if command.cog_name else ''
@@ -210,7 +262,6 @@ class VitalSuper(AutoShardedBot):
         return command
 
     def walk_commands(self) -> typing.Union[Command | Group | typing.Any]:
-        """Overrides walk_commands to filter out certain cogs."""
         for command in super().walk_commands():
             cog = command.cog_name.lower() if command.cog_name else ''
             if cog in ("jishaku", "developer") or command.hidden:
@@ -218,23 +269,33 @@ class VitalSuper(AutoShardedBot):
             yield command
 
     async def on_message_edit(self, before: Message, message: Message) -> None:
-        """Handles message edits and processes commands."""
         if not self.check_message(message) or before.content == message.content or not message.content:
             return
         await self.process_commands(message)
 
+    async def on_command(self, ctx):
+        command_name = ctx.command.qualified_name
+        guild_id = ctx.guild.id if ctx.guild else None
+        channel_id = ctx.channel.id
+        
+        self.rate_limit_logger.info(
+            f"Command executed: {command_name} | "
+            f"Guild: {guild_id} | Channel: {channel_id} | "
+            f"User: {ctx.author.id} | "
+            f"Time: {datetime.datetime.now()}"
+        )
+
     async def on_command_error(self, ctx: Context, error: Exception) -> Message:
-        """Handles errors during command execution."""
         ignored_errors = (
             commands.CommandNotFound,
             commands.NotOwner,
             commands.DisabledCommand,
             commands.UserInputError,
         )
+        
         if isinstance(error, ignored_errors):
             return
 
-        # Get the original error if it's wrapped
         error = getattr(error, 'original', error)
 
         if isinstance(error, commands.MissingRequiredArgument):
@@ -246,49 +307,63 @@ class VitalSuper(AutoShardedBot):
 
         elif isinstance(error, commands.CommandInvokeError):
             if isinstance(error.original, HTTPException):
-                if error.original.code == 50035:
-                    return await ctx.warn(f"**Invalid code**: {error.original}")
+                if error.original.code == 429:
+                    self.rate_limit_logger.warning(
+                        f"Command rate limited: {ctx.command.qualified_name}\n"
+                        f"Guild: {ctx.guild.id if ctx.guild else None}\n"
+                        f"Channel: {ctx.channel.id}\n"
+                        f"User: {ctx.author.id}\n"
+                        f"Error: {error.original}\n"
+                        f"Time: {datetime.datetime.now()}\n"
+                        "-" * 50
+                    )
+
+                    self.rate_limit_stats['rate_limited_commands'][ctx.command.qualified_name] = \
+                        self.rate_limit_stats['rate_limited_commands'].get(ctx.command.qualified_name, 0) + 1
+                    
+                    if ctx.guild:
+                        self.rate_limit_stats['rate_limited_guilds'][ctx.guild.id] = \
+                            self.rate_limit_stats['rate_limited_guilds'].get(ctx.guild.id, 0) + 1
+
+                    retry_after = error.original.retry_after if hasattr(error.original, 'retry_after') else None
+                    message = "This command is currently rate limited."
+                    if retry_after:
+                        message += f" Please try again in {retry_after:.1f} seconds."
+                    return await ctx.warn(message)
+
                 elif error.original.code == 50013:
                     return await ctx.warn("I'm missing necessary **permissions**!")
+                elif error.original.code == 50035:
+                    return await ctx.warn(f"**Invalid code**: {error.original}")
                 elif error.original.code == 60003:
                     return await ctx.warn(f"**{self.application.owner}** doesn't have **2FA** enabled!")
-            # ... rest of your CommandInvokeError handlers ...
 
-        # Handle uncaught errors
-        if "*" in str(error) or "`" in str(error):
-            return await ctx.warn(str(error))
-        else:
-            error_code = tuuid()
-            await self.db.execute(
-                """
-                INSERT INTO traceback (
-                    command,
-                    error_code,
-                    error_message,
-                    guild_id,
-                    channel_id,
-                    user_id
-                ) VALUES ($1, $2, $3, $4, $5, $6)
-                """,
-                ctx.command.qualified_name,
+        error_code = tuuid()
+        await self.db.execute(
+            """
+            INSERT INTO traceback (
+                command,
                 error_code,
-                str(error),
-                ctx.guild.id,
-                ctx.channel.id,
-                ctx.author.id,
-            )
-            print(error)
-            return await ctx.warn(
-                f"Error occurred while performing command **{ctx.command.qualified_name}**. Use this error code `{error_code}` to report to the"
-                f" developers in the [support server]({config.support_server})"
-            )
-        
-    async def on_guild_join(self, guild: discord.Guild):
-        if not guild.chunked:
-            await guild.chunk(cache=True)
-
+                error_message,
+                guild_id,
+                channel_id,
+                user_id
+            ) VALUES ($1, $2, $3, $4, $5, $6)
+            """,
+            ctx.command.qualified_name,
+            error_code,
+            str(error),
+            ctx.guild.id,
+            ctx.channel.id,
+            ctx.author.id,
+        )
+        print(error)
+        return await ctx.warn(
+            f"Error occurred while performing command **{ctx.command.qualified_name}**. Use this error code `{error_code}` to report to the"
+            f" developers in the [support server]({config.support_server})"
+        )
+    
     async def process_commands(self, message: Message) -> None:
-        """Processes commands after checking for cooldowns."""
         ctx = await self.get_context(message)
 
         if ctx.command is None:
@@ -306,35 +381,125 @@ class VitalSuper(AutoShardedBot):
             if time_elapsed < 2.5:
                 retry_after = 2.5 - time_elapsed
 
-                # Check if a cooldown message has already been sent for this command
-                if user_id in self.cooldown_message_sent and command_name in self.cooldown_message_sent[user_id] and self.cooldown_message_sent[user_id][command_name]:
-                    return  # Don't send the message again
-
-                # Send the cooldown message
-                print(
-                    f"Ratelimited for {retry_after:.2f} seconds. User: {ctx.author.name} ({ctx.author.id})"
-                )
-                await ctx.send(
-                    embed=Embed(
-                        colour=config.Color.cooldown,
-                        description=f"{config.Emote.cooldown} Please wait **{retry_after:.2f} seconds** before using this command again"
-                    ),
-                    delete_after=int(retry_after),
-                )
-
-                # Mark that a cooldown message has been sent for this command
-                if user_id not in self.cooldown_message_sent:
-                    self.cooldown_message_sent[user_id] = {}
-                self.cooldown_message_sent[user_id][command_name] = True
+                cooldown_key = f"{user_id}:{command_name}"
+                if not self.cooldown_message_sent.get(cooldown_key, False):
+                    try:
+                        await ctx.send(
+                            embed=Embed(
+                                colour=config.Color.cooldown,
+                                description=f"{config.Emote.cooldown} Please wait **{retry_after:.1f}s** before using this command again"
+                            ),
+                            delete_after=min(retry_after, 5)
+                        )
+                        self.cooldown_message_sent[cooldown_key] = True
+                        
+                        async def clear_cooldown_message():
+                            await asyncio.sleep(2.5)
+                            self.cooldown_message_sent.pop(cooldown_key, None)
+                        
+                        asyncio.create_task(clear_cooldown_message())
+                        
+                    except (HTTPException, Forbidden) as e:
+                        self.rate_limit_logger.error(f"Failed to send cooldown message: {e}")
                 return
 
-        # Update command cooldown and reset message sent flag
+        # Update command cooldown
         if user_id not in self.command_cooldowns:
             self.command_cooldowns[user_id] = {}
         self.command_cooldowns[user_id][command_name] = now
 
-        # Reset the cooldown message sent flag
-        if user_id in self.cooldown_message_sent and command_name in self.cooldown_message_sent[user_id]:
-            self.cooldown_message_sent[user_id][command_name] = False
+        # Clean up old cooldowns periodically
+        if random.random() < 0.01:  # 1% chance to clean up on each command
+            self._cleanup_cooldowns()
 
-        await self.invoke(ctx)
+        try:
+            await self.invoke(ctx)
+        except Exception as e:
+            self.rate_limit_logger.error(f"Command invocation error: {e}")
+            await self.on_command_error(ctx, e)
+
+    def _cleanup_cooldowns(self):
+        """Clean up expired cooldowns to prevent memory leaks"""
+        now = datetime.datetime.utcnow()
+        
+        # Clean command cooldowns
+        for user_id in list(self.command_cooldowns.keys()):
+            for cmd in list(self.command_cooldowns[user_id].keys()):
+                if (now - self.command_cooldowns[user_id][cmd]).total_seconds() > 5:
+                    del self.command_cooldowns[user_id][cmd]
+            if not self.command_cooldowns[user_id]:
+                del self.command_cooldowns[user_id]
+
+    async def get_rate_limit_stats(self):
+        """Get current rate limit statistics"""
+        return {
+            'total_rate_limits': self.rate_limit_stats['total_rate_limits'],
+            'most_rate_limited_commands': dict(sorted(
+                self.rate_limit_stats['rate_limited_commands'].items(),
+                key=lambda x: x[1],
+                reverse=True
+            )[:5]),
+            'most_rate_limited_endpoints': dict(sorted(
+                self.rate_limit_stats['rate_limited_endpoints'].items(),
+                key=lambda x: x[1],
+                reverse=True
+            )[:5]),
+            'most_rate_limited_guilds': dict(sorted(
+                self.rate_limit_stats['rate_limited_guilds'].items(),
+                key=lambda x: x[1],
+                reverse=True
+            )[:5])
+        }
+
+    async def on_guild_join(self, guild: discord.Guild):
+        if not guild.chunked:
+            await guild.chunk(cache=True)
+
+    async def log_rate_limit(self, rate_limit_type: str, details: dict):
+        """Centralized method for logging rate limits"""
+        timestamp = datetime.datetime.now()
+        log_entry = {
+            'timestamp': timestamp.isoformat(),
+            'type': rate_limit_type,
+            'details': details,
+            'bot_id': self.user.id
+        }
+        
+        self.rate_limit_logger.warning(
+            f"Rate Limit Detected\n"
+            f"Type: {rate_limit_type}\n"
+            f"Details: {json.dumps(details, indent=2)}\n"
+            f"Time: {timestamp}\n"
+            "-" * 50
+        )
+
+        # Update statistics
+        self.rate_limit_stats['total_rate_limits'] += 1
+        
+        # Store rate limit data in database if needed
+        try:
+            await self.db.execute(
+                """
+                INSERT INTO rate_limits (
+                    timestamp,
+                    type,
+                    details,
+                    bot_id
+                ) VALUES ($1, $2, $3, $4)
+                """,
+                timestamp,
+                rate_limit_type,
+                json.dumps(details),
+                self.user.id
+            )
+        except Exception as e:
+            self.rate_limit_logger.error(f"Failed to store rate limit data: {e}")
+
+    async def clear_rate_limit_stats(self):
+        """Clear rate limit statistics"""
+        self.rate_limit_stats = {
+            'total_rate_limits': 0,
+            'rate_limited_commands': {},
+            'rate_limited_endpoints': {},
+            'rate_limited_guilds': {}
+        }
