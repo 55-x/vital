@@ -6,6 +6,8 @@ import contextlib
 import time
 from datetime import timedelta
 from typing import List, Optional, Union, Any, Dict, Set, TYPE_CHECKING, cast
+from collections import defaultdict
+import asyncpg
 
 import discord
 from discord.ext import commands, tasks
@@ -30,7 +32,26 @@ from discord.utils import format_dt, utcnow
 from discord.ui import View
 from asyncpg import Pool, Connection, Record
 
+# Enhanced logging setup
 logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
+
+# Create formatters and handlers
+formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+
+# File handler for debug+ logs
+debug_handler = logging.FileHandler('logs/voicemaster_debug.log')
+debug_handler.setLevel(logging.DEBUG)
+debug_handler.setFormatter(formatter)
+
+# File handler for errors
+error_handler = logging.FileHandler('logs/voicemaster_error.log')
+error_handler.setLevel(logging.ERROR)
+error_handler.setFormatter(formatter)
+
+# Add handlers to logger
+logger.addHandler(debug_handler)
+logger.addHandler(error_handler)
 
 class VoiceMaster(commands.Cog):
     """Voice channel management cog"""
@@ -47,6 +68,173 @@ class VoiceMaster(commands.Cog):
         self.unmute_moves: Set[int] = set()
         self.worker_manager = WorkerManager(bot, config.WORKER_TOKENS)
         self.cooldowns = {}
+        self._db_pool: Optional[asyncpg.Pool] = None
+        self.db_retry_interval = 30  # seconds
+        self.operation_times: Dict[str, List[float]] = defaultdict(list)
+        self.channel_cache: Dict[int, Dict[str, Any]] = {}
+        self.setup_tasks.start()
+        
+    def cog_unload(self):
+        self.setup_tasks.cancel()
+        if self._db_pool:
+            asyncio.create_task(self._db_pool.close())
+
+    @tasks.loop(seconds=30)
+    async def setup_tasks(self):
+        """Setup and maintain database connection pool"""
+        try:
+            if not self._db_pool:
+                self._db_pool = await asyncpg.create_pool(
+                    user=config.Database.user,
+                    password=config.Database.password,
+                    database=config.Database.database,
+                    host=config.Database.host,
+                    port=config.Database.port,
+                    min_size=5,
+                    max_size=20,
+                    command_timeout=10
+                )
+                logger.info("Database connection pool established")
+            
+            # Monitor pool health
+            if self._db_pool:
+                async with self._db_pool.acquire() as conn:
+                    await conn.execute('SELECT 1')
+                    
+        except Exception as e:
+            logger.error(f"Database connection error: {e}", exc_info=True)
+            self._db_pool = None
+            await asyncio.sleep(self.db_retry_interval)
+
+    @contextlib.asynccontextmanager
+    async def get_db(self):
+        """Get database connection from pool with automatic release"""
+        if not self._db_pool:
+            raise RuntimeError("Database connection pool not available")
+            
+        async with self._db_pool.acquire() as conn:
+            async with conn.transaction():
+                yield conn
+
+    async def fetch_channel_info(self, channel_id: int) -> Optional[Dict[str, Any]]:
+        """Fetch channel info with caching"""
+        # Check cache first
+        if channel_id in self.channel_cache:
+            cache_time = self.channel_cache[channel_id].get('_cache_time', 0)
+            if time.time() - cache_time < 60:  # 1 minute cache
+                return self.channel_cache[channel_id]
+        
+        try:
+            async with self.get_db() as conn:
+                start_time = time.time()
+                
+                info = await conn.fetchrow(
+                    """
+                    SELECT 
+                        c.*,
+                        cfg.bitrate,
+                        cfg.user_limit,
+                        cfg.role_id
+                    FROM voicemaster.channels c
+                    LEFT JOIN voicemaster.configuration cfg 
+                    ON c.guild_id = cfg.guild_id
+                    WHERE c.channel_id = $1
+                    """,
+                    channel_id
+                )
+                
+                duration = time.time() - start_time
+                self.operation_times['db_fetch'].append(duration)
+                
+                if info:
+                    # Convert to dict and cache
+                    channel_info = dict(info)
+                    channel_info['_cache_time'] = time.time()
+                    self.channel_cache[channel_id] = channel_info
+                    return channel_info
+                    
+                return None
+                
+        except Exception as e:
+            logger.error(f"Error fetching channel info: {e}", exc_info=True)
+            return None
+
+    async def update_channel_info(self, channel_id: int, updates: Dict[str, Any]) -> bool:
+        """Update channel info with cache invalidation"""
+        try:
+            async with self.get_db() as conn:
+                start_time = time.time()
+                
+                # Build update query dynamically
+                update_fields = []
+                update_values = []
+                for i, (key, value) in enumerate(updates.items(), start=2):
+                    update_fields.append(f"{key} = ${i}")
+                    update_values.append(value)
+                
+                query = f"""
+                    UPDATE voicemaster.channels
+                    SET {', '.join(update_fields)}
+                    WHERE channel_id = $1
+                    RETURNING channel_id
+                """
+                
+                result = await conn.fetchval(query, channel_id, *update_values)
+                
+                duration = time.time() - start_time
+                self.operation_times['db_update'].append(duration)
+                
+                # Invalidate cache
+                if result and channel_id in self.channel_cache:
+                    del self.channel_cache[channel_id]
+                
+                return bool(result)
+                
+        except Exception as e:
+            logger.error(f"Error updating channel info: {e}", exc_info=True)
+            return False
+
+    @tasks.loop(minutes=5)
+    async def cleanup_cache(self):
+        """Clean up old cache entries"""
+        try:
+            current_time = time.time()
+            expired_channels = [
+                channel_id for channel_id, info in self.channel_cache.items()
+                if current_time - info.get('_cache_time', 0) > 300  # 5 minutes
+            ]
+            
+            for channel_id in expired_channels:
+                del self.channel_cache[channel_id]
+                
+            if expired_channels:
+                logger.info(f"Cleaned up {len(expired_channels)} expired cache entries")
+                
+        except Exception as e:
+            logger.error(f"Error in cache cleanup: {e}", exc_info=True)
+
+    @tasks.loop(minutes=15)
+    async def log_performance_metrics(self):
+        """Log performance metrics"""
+        try:
+            metrics = {}
+            for op_type, times in self.operation_times.items():
+                if times:
+                    avg_time = sum(times) / len(times)
+                    max_time = max(times)
+                    metrics[op_type] = {
+                        'avg': f"{avg_time:.3f}s",
+                        'max': f"{max_time:.3f}s",
+                        'count': len(times)
+                    }
+                    # Keep only recent measurements
+                    self.operation_times[op_type] = times[-100:]
+            
+            logger.info(f"Performance metrics: {metrics}")
+            logger.info(f"Cache size: {len(self.channel_cache)} channels")
+            
+        except Exception as e:
+            logger.error(f"Error logging performance metrics: {e}", exc_info=True)
 
     async def cog_load(self) -> None:
         try:
@@ -145,48 +333,170 @@ class VoiceMaster(commands.Cog):
             return None
 
     async def _process_channel_creation(self, member: discord.Member, after: VoiceState, guild_id: int) -> None:
+        """Process voice channel creation with enhanced features and error handling"""
         try:
             if not self.bot.db:
+                logger.error("Database connection not available")
                 return
                 
+            # Get configuration with all necessary settings
             configuration = await self.bot.db.fetchrow(
                 """
-                SELECT * FROM voicemaster.configuration 
+                SELECT 
+                    category_id,
+                    bitrate,
+                    role_id,
+                    user_limit,
+                    region
+                FROM voicemaster.configuration 
                 WHERE guild_id = $1
                 """,
                 guild_id,
             )
 
             if not configuration:
+                logger.debug(f"No voicemaster configuration found for guild {guild_id}")
                 return
+
+            # Check if user already has a channel
+            existing_channel = await self.bot.db.fetchval(
+                """
+                SELECT channel_id FROM voicemaster.channels
+                WHERE guild_id = $1 AND owner_id = $2
+                """,
+                guild_id,
+                member.id
+            )
+
+            if existing_channel:
+                channel = member.guild.get_channel(existing_channel)
+                if channel:
+                    try:
+                        await member.move_to(channel)
+                        await member.send(
+                            embed=discord.Embed(
+                                color=config.Color.warn,
+                                description=f"You already have an active channel: {channel.mention}"
+                            )
+                        )
+                    except discord.HTTPException:
+                        pass
+                    return
+                else:
+                    # Clean up orphaned channel entry
+                    await self.bot.db.execute(
+                        """
+                        DELETE FROM voicemaster.channels
+                        WHERE channel_id = $1
+                        """,
+                        existing_channel
+                    )
+
+            # Create channel name with sanitization
+            channel_name = f"{member.display_name}'s channel"
+            if len(channel_name) > 100:
+                channel_name = channel_name[:97] + "..."
 
             # Queue channel creation to worker
             channel_id = await self.worker_manager.create_voice_channel(
                 guild_id=guild_id,
                 member_id=member.id,
                 category_id=configuration["category_id"],
-                name=f"{member.display_name}'s channel"
+                name=channel_name
             )
 
-            # Store channel info in database if creation was successful
-            if channel_id:
-                await self.bot.db.execute(
-                    """
-                    INSERT INTO voicemaster.channels (
-                        channel_id,
-                        guild_id,
-                        owner_id
-                    ) VALUES ($1, $2, $3)
-                    """,
-                    channel_id,
-                    guild_id,
-                    member.id
-                )
+            if not channel_id:
+                logger.error(f"Failed to create channel for {member.id} in guild {guild_id}")
+                try:
+                    await member.send(
+                        embed=discord.Embed(
+                            color=config.Color.error,
+                            description="Failed to create your voice channel. Please try again later."
+                        )
+                    )
+                except discord.HTTPException:
+                    pass
+                return
+
+            # Apply channel settings
+            channel = member.guild.get_channel(channel_id)
+            if channel:
+                try:
+                    await channel.edit(
+                        bitrate=configuration.get("bitrate", 64000),
+                        user_limit=configuration.get("user_limit", 0),
+                        reason=f"VoiceMaster: Applying channel settings for {member}"
+                    )
+                except discord.HTTPException as e:
+                    logger.warning(f"Failed to apply channel settings: {e}")
+
+                # Set permissions for owner
+                try:
+                    await channel.set_permissions(
+                        member,
+                        connect=True,
+                        view_channel=True,
+                        manage_channels=True,
+                        manage_permissions=True,
+                        move_members=True,
+                        mute_members=True,
+                        deafen_members=True,
+                        reason=f"VoiceMaster: Setting owner permissions for {member}"
+                    )
+                except discord.HTTPException as e:
+                    logger.warning(f"Failed to set owner permissions: {e}")
+
+                # Assign role if configured
+                if role_id := configuration.get("role_id"):
+                    if role := member.guild.get_role(role_id):
+                        try:
+                            await member.add_roles(
+                                role,
+                                reason="VoiceMaster: Assigning voice channel role"
+                            )
+                        except discord.HTTPException as e:
+                            logger.warning(f"Failed to assign role: {e}")
+
+                # Move member to new channel
+                try:
+                    await member.move_to(channel)
+                except discord.HTTPException as e:
+                    logger.warning(f"Failed to move member to new channel: {e}")
+
+                # Send welcome message with controls
+                try:
+                    embed = discord.Embed(
+                        title="Voice Channel Controls",
+                        description=(
+                            f"Welcome to your voice channel, {member.mention}!\n\n"
+                            "**Available Commands:**\n"
+                            "• `/rename` - Change channel name\n"
+                            "• `/limit` - Set user limit\n"
+                            "• `/lock`/`/unlock` - Control access\n"
+                            "• `/permit`/`/reject` - Manage user access\n"
+                            "• `/transfer` - Transfer ownership\n"
+                            "• `/bitrate` - Adjust audio quality"
+                        ),
+                        color=config.Color.default
+                    )
+                    await channel.send(
+                        embed=embed,
+                        view=VoiceControlsView(self.bot)
+                    )
+                except discord.HTTPException as e:
+                    logger.warning(f"Failed to send welcome message: {e}")
 
         except Exception as e:
-            logger.error(f"Error in _process_channel_creation: {e}")
-            return
-        
+            logger.error(f"Error in channel creation for {member.id} in guild {guild_id}: {e}", exc_info=True)
+            try:
+                await member.send(
+                    embed=discord.Embed(
+                        color=config.Color.error,
+                        description="An error occurred while creating your voice channel. Please try again later."
+                    )
+                )
+            except discord.HTTPException:
+                pass
 
     @tasks.loop(seconds=30)
     async def voicemaster_leaderboard_sync(self):
@@ -319,6 +629,7 @@ class VoiceMaster(commands.Cog):
 
     @commands.Cog.listener("on_voice_state_update")
     async def handle_channel_removal(self, member: discord.Member, before: VoiceState, after: VoiceState) -> None:
+        """Handle automatic channel removal when empty"""
         if not before.channel:
             return
 
@@ -335,51 +646,121 @@ class VoiceMaster(commands.Cog):
             )
 
             if channel_info and before.channel and not before.channel.members:
-                # First remove from database to prevent race conditions
-                await self.bot.db.execute(
-                    """
-                    DELETE FROM voicemaster.channels 
-                    WHERE channel_id = $1
-                    """,
-                    before.channel.id
+                # Process channel deletion
+                success = await self._process_channel_deletion(
+                    before.channel,
+                    reason="Channel empty"
                 )
                 
-                # Then queue channel deletion to worker
-                await self.worker_manager.delete_voice_channel(
-                    guild_id=member.guild.id,
-                    channel_id=before.channel.id
-                )
+                if not success:
+                    logger.warning(f"Failed to delete empty channel {before.channel.id}")
 
         except Exception as e:
-            logger.error(f"Error in remove_channel: {e}")
-            return
+            logger.error(f"Error in channel removal handler: {e}", exc_info=True)
+
+    async def _process_channel_deletion(self, channel: discord.VoiceChannel, reason: str = None) -> bool:
+        """
+        Process voice channel deletion with enhanced cleanup and error handling
         
-    async def _process_channel_deletion(self, channel: discord.VoiceChannel) -> None:
+        Args:
+            channel: The voice channel to delete
+            reason: Optional reason for deletion
+            
+        Returns:
+            bool: True if deletion was successful, False otherwise
+        """
         try:
             if not self.bot.db:
-                return
+                logger.error("Database connection not available")
+                return False
 
-            # Delete channel from database
-            deleted = await self.bot.db.fetchval(
+            # Get channel info first
+            channel_info = await self.bot.db.fetchrow(
                 """
-                DELETE FROM voicemaster.channels
+                SELECT owner_id, created_at 
+                FROM voicemaster.channels
                 WHERE channel_id = $1
-                RETURNING owner_id
                 """,
                 channel.id
             )
 
-            if deleted:
-                # Queue channel deletion to worker
-                await self.worker_manager.delete_voice_channel(
-                    guild_id=channel.guild.id,
-                    channel_id=channel.id
-                )
+            if not channel_info:
+                logger.debug(f"Channel {channel.id} not found in database")
+                return False
+
+            # Delete from database first to prevent race conditions
+            await self.bot.db.execute(
+                """
+                DELETE FROM voicemaster.channels
+                WHERE channel_id = $1
+                """,
+                channel.id
+            )
+
+            # Remove role from owner if they have no other channels
+            owner_id = channel_info['owner_id']
+            other_channels = await self.bot.db.fetchval(
+                """
+                SELECT COUNT(*) FROM voicemaster.channels
+                WHERE guild_id = $1 AND owner_id = $2
+                """,
+                channel.guild.id,
+                owner_id
+            )
+
+            if other_channels == 0:
+                if role_id := await self.get_vc_role_id(channel.guild.id):
+                    if owner := channel.guild.get_member(owner_id):
+                        if role := channel.guild.get_role(role_id):
+                            try:
+                                await owner.remove_roles(
+                                    role,
+                                    reason="VoiceMaster: Removed voice channel role (no active channels)"
+                                )
+                            except discord.HTTPException as e:
+                                logger.warning(f"Failed to remove role from {owner_id}: {e}")
+
+            # Move members to default channel if configured
+            if channel.members:
+                if config_channel_id := await self.bot.db.fetchval(
+                    """
+                    SELECT channel_id FROM voicemaster.configuration
+                    WHERE guild_id = $1
+                    """,
+                    channel.guild.id
+                ):
+                    if default_channel := channel.guild.get_channel(config_channel_id):
+                        for member in channel.members:
+                            try:
+                                await member.move_to(default_channel)
+                            except discord.HTTPException:
+                                try:
+                                    await member.move_to(None)
+                                except discord.HTTPException:
+                                    pass
+
+            # Queue actual channel deletion to worker
+            success = await self.worker_manager.delete_voice_channel(
+                guild_id=channel.guild.id,
+                channel_id=channel.id
+            )
+
+            if not success:
+                logger.error(f"Worker failed to delete channel {channel.id}")
+                return False
+
+            # Log deletion
+            logger.info(
+                f"Deleted voice channel {channel.id} in guild {channel.guild.id} "
+                f"(Owner: {owner_id}, Reason: {reason or 'No reason provided'})"
+            )
+
+            return True
 
         except Exception as e:
-            logger.error(f"Error deleting channel {channel.id}: {e}", exc_info=True)
-            return
-        
+            logger.error(f"Error in channel deletion for {channel.id}: {e}", exc_info=True)
+            return False
+
     @group(
         name="voicemaster",
         usage="(subcommand) <args>",
@@ -1117,7 +1498,7 @@ class VoiceMaster(commands.Cog):
         return False
     
     @command(
-        "totalvcs"
+        name="totalvcs"
     )
     async def totalvc(self, ctx: VitalContext):
         """
@@ -1145,7 +1526,7 @@ class VoiceMaster(commands.Cog):
         )
 
     @command(
-        "totalusers"
+        name="totalusers"
     )
     async def totalusers(self, ctx: VitalContext):
         """
@@ -1179,46 +1560,88 @@ class VoiceMaster(commands.Cog):
     @voicemaster.command(name="cleanchannels")
     @has_permissions(administrator=True)
     async def voicemaster_cleanchannels(self, ctx: VitalContext):
+        """Clean up orphaned voice channels and database entries"""
+        if not self.bot.db:
+            return await ctx.warn("Database connection not available")
+            
+        logger.info(f"Starting channel cleanup for guild {ctx.guild.id}")
+        
         # Fetch all voice master channels from database
-        get_all_channels = await self.bot.db.fetch(
-            """
-            SELECT channel_id FROM voicemaster.channels
-            WHERE guild_id = $1
-            """,
-            ctx.guild.id
-        )
+        try:
+            get_all_channels = await self.bot.db.fetch(
+                """
+                SELECT channel_id FROM voicemaster.channels
+                WHERE guild_id = $1
+                """,
+                ctx.guild.id
+            )
+        except Exception as e:
+            logger.error(f"Failed to fetch channels for guild {ctx.guild.id}: {e}")
+            return await ctx.warn("Failed to fetch channels from database")
         
         deleted_count = 0
         not_found_count = 0
+        error_count = 0
         
         # Create status message
-        status_msg = await ctx.send("Cleaning channels... 🧹")
+        status_msg = await ctx.send("🧹 Starting channel cleanup...")
         
         # Process channels in batches to avoid rate limits
         for record in get_all_channels:
             channel_id = record['channel_id']
             channel = ctx.guild.get_channel(channel_id)
             
-            if not channel:
-                # Channel doesn't exist, remove from database
-                await self.bot.db.execute(
-                    """
-                    DELETE FROM voicemaster.channels
-                    WHERE channel_id = $1 AND guild_id = $2
-                    """,
-                    channel_id, ctx.guild.id
-                )
-                not_found_count += 1
+            try:
+                if not channel:
+                    # Channel doesn't exist, remove from database
+                    await self.bot.db.execute(
+                        """
+                        DELETE FROM voicemaster.channels
+                        WHERE channel_id = $1 AND guild_id = $2
+                        """,
+                        channel_id, ctx.guild.id
+                    )
+                    not_found_count += 1
+                    logger.debug(f"Removed non-existent channel {channel_id} from database in guild {ctx.guild.id}")
+                elif not channel.members:  # Also clean empty channels
+                    await channel.delete(reason="VoiceMaster: Cleaning up empty voice channels")
+                    await self.bot.db.execute(
+                        """
+                        DELETE FROM voicemaster.channels
+                        WHERE channel_id = $1 AND guild_id = $2
+                        """,
+                        channel_id, ctx.guild.id
+                    )
+                    deleted_count += 1
+                    logger.debug(f"Deleted empty channel {channel_id} in guild {ctx.guild.id}")
                 
                 # Add delay every 5 operations to avoid rate limits
-                if not_found_count % 5 == 0:
+                if (not_found_count + deleted_count) % 5 == 0:
                     await asyncio.sleep(2)
+                    await status_msg.edit(content=f"🧹 Cleanup in progress... Processed: {not_found_count + deleted_count}/{len(get_all_channels)}")
+                    
+            except discord.Forbidden:
+                error_count += 1
+                logger.warning(f"Missing permissions to delete channel {channel_id} in guild {ctx.guild.id}")
+            except discord.HTTPException as e:
+                error_count += 1
+                logger.error(f"Failed to delete channel {channel_id} in guild {ctx.guild.id}: {e}")
+            except Exception as e:
+                error_count += 1
+                logger.error(f"Unexpected error while cleaning channel {channel_id} in guild {ctx.guild.id}: {e}")
         
-        # Update status message
-        await status_msg.edit(content=f"Cleaned {not_found_count} non-existent channels from the database ✨")
+        # Update status message with final results
+        result = f"✨ Cleanup complete!\n"
+        if deleted_count:
+            result += f"\n• Deleted {deleted_count} empty channels"
+        if not_found_count:
+            result += f"\n• Removed {not_found_count} non-existent channels from database"
+        if error_count:
+            result += f"\n• Failed to process {error_count} channels (check logs)"
+        
+        logger.info(f"Completed channel cleanup for guild {ctx.guild.id}: {deleted_count} deleted, {not_found_count} removed from db, {error_count} errors")
+        await status_msg.edit(content=result)
 
-
-    
     @voicemaster.command(
         name="setunmute",
         usage="(channel id)",
@@ -1594,6 +2017,7 @@ class VoiceMaster(commands.Cog):
     @commands.Cog.listener("on_voice_state_update")
     async def on_voice_join_create(self, member: discord.Member, before: VoiceState, after: VoiceState) -> None:
         if not self.bot.db:
+            logger.error("Database connection not available")
             return
 
         # Skip if not joining a channel or moving within same channel
@@ -1601,6 +2025,8 @@ class VoiceMaster(commands.Cog):
             return
 
         try:
+            logger.debug(f"Voice state update for {member} (ID: {member.id}) in guild {member.guild.id}")
+            
             # Check configuration
             configuration = await self.bot.db.fetchrow(
                 """
@@ -1610,7 +2036,11 @@ class VoiceMaster(commands.Cog):
                 member.guild.id,
             )
 
-            if not configuration or configuration.get("channel_id") != after.channel.id:
+            if not configuration:
+                logger.debug(f"No voicemaster configuration found for guild {member.guild.id}")
+                return
+                
+            if configuration.get("channel_id") != after.channel.id:
                 return
 
             # Apply rate limit
@@ -1620,13 +2050,21 @@ class VoiceMaster(commands.Cog):
                 rate=1, 
                 per=10,
             ):
+                logger.info(f"Rate limited channel creation for {member} (ID: {member.id}) in guild {member.guild.id} for {retry_after}s")
                 try:
                     await member.move_to(None)
+                    await member.send(
+                        embed=discord.Embed(
+                            color=discord.Color.yellow(),
+                            description="⏳ Please wait a few seconds before creating another voice channel."
+                        )
+                    )
                 except discord.HTTPException:
-                    pass
+                    logger.debug(f"Could not send rate limit message to {member} (ID: {member.id})")
                 return
 
             # Queue channel creation to worker
+            logger.info(f"Creating voice channel for {member} (ID: {member.id}) in guild {member.guild.id}")
             await self._process_channel_creation(member, after, member.guild.id)
 
             # Handle role assignment if configured
@@ -1638,11 +2076,23 @@ class VoiceMaster(commands.Cog):
                                 role,
                                 reason="VoiceMaster: Gave the owner the default role"
                             )
-                        except Exception:
-                            pass
+                            logger.debug(f"Added role {role.id} to {member} (ID: {member.id})")
+                        except discord.Forbidden:
+                            logger.warning(f"Missing permissions to add role {role.id} to {member} (ID: {member.id})")
+                        except discord.HTTPException as e:
+                            logger.error(f"Failed to add role {role.id} to {member} (ID: {member.id}): {e}")
 
         except Exception as e:
-            logger.error(f"Error in voice join handler: {e}", exc_info=True)
+            logger.error(f"Error in voice join handler for {member} (ID: {member.id}): {e}", exc_info=True)
+            try:
+                await member.send(
+                    embed=discord.Embed(
+                        color=discord.Color.red(),
+                        description="❌ An error occurred while creating your voice channel. Please try again later."
+                    )
+                )
+            except:
+                pass
 
 
     @commands.Cog.listener("on_voice_state_update")
@@ -1724,17 +2174,50 @@ class VoiceMaster(commands.Cog):
             raise
 
     async def ratelimit(self, guild_id: int, rate: int = 1, per: int = 2) -> float | None:
+        """
+        Enhanced rate limiting implementation with bucket cleanup
+        
+        Args:
+            guild_id: The ID of the guild to rate limit
+            rate: Number of operations allowed per time period
+            per: Time period in seconds
+            
+        Returns:
+            float: Time to wait before next operation if rate limited
+            None: If operation is allowed
+        """
         now = asyncio.get_event_loop().time()
-        bucket = self.ratelimit_buckets.get(guild_id, [])
-
-        bucket = [ts for ts in bucket if ts > now - per]
-
+        
+        # Clean up expired entries first
+        if guild_id in self.ratelimit_buckets:
+            self.ratelimit_buckets[guild_id] = [
+                ts for ts in self.ratelimit_buckets[guild_id] 
+                if ts > now - per
+            ]
+        else:
+            self.ratelimit_buckets[guild_id] = []
+            
+        bucket = self.ratelimit_buckets[guild_id]
+        
+        # Check if rate limited
         if len(bucket) >= rate:
             retry_after = bucket[0] + per - now
+            logger.debug(f"Rate limited guild {guild_id} for {retry_after:.2f}s")
             return retry_after
         
+        # Add new timestamp
         bucket.append(now)
         self.ratelimit_buckets[guild_id] = bucket
+        
+        # Cleanup old buckets periodically
+        if len(self.ratelimit_buckets) > 1000:  # Prevent memory leaks
+            old_guilds = [
+                g_id for g_id, times in self.ratelimit_buckets.items()
+                if all(t < now - 3600 for t in times)  # Remove buckets older than 1 hour
+            ]
+            for g_id in old_guilds:
+                del self.ratelimit_buckets[g_id]
+                
         return None
 
     async def get_or_create_category(self, guild: discord.Guild, original_category: discord.CategoryChannel):

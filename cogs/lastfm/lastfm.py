@@ -11,51 +11,158 @@ import asyncio
 import discord
 import typing
 import time
+import logging
+from datetime import datetime, timedelta
 
 from functools import lru_cache
+from collections import defaultdict
 
-from discord.ext import commands
+from discord.ext import commands, tasks
 from discord import Embed, Message, Member, ButtonStyle, Interaction
 from discord.ext.commands import Cog, command, group, has_permissions, Greedy, cooldown, BucketType, CheckFailure
 from discord.utils import format_dt
 from discord.ui import Button, View
-from typing import Union, Optional
+from typing import Union, Optional, Dict, Any, List, Tuple
 
 from library.vital import VitalSuper
 from library import config
 from library.utilities.context import VitalContext
 
+from pylast import LastFMNetwork, WSError, NetworkError, MalformedResponseError
 
-from pylast import LastFMNetwork
+# Setup logging
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
+
+class LastFMError(Exception):
+    """Base exception for LastFM errors"""
+    pass
+
+class RateLimitError(LastFMError):
+    """Exception raised when rate limit is hit"""
+    pass
+
+class NetworkConnectionError(LastFMError):
+    """Exception raised when network connection fails"""
+    pass
+
+class LastFMRatelimiter:
+    def __init__(self, rate: int, per: float):
+        self.rate = rate
+        self.per = per
+        self.tokens = defaultdict(lambda: self.rate)
+        self.last_update = defaultdict(float)
+        self.lock = asyncio.Lock()
+
+    async def acquire(self, key: str) -> Optional[float]:
+        """Thread-safe token acquisition"""
+        async with self.lock:
+            now = time.time()
+            # Reset tokens if enough time has passed
+            if now - self.last_update[key] >= self.per:
+                self.tokens[key] = self.rate
+                self.last_update[key] = now
+
+            if self.tokens[key] <= 0:
+                return self.per - (now - self.last_update[key])
+
+            self.tokens[key] -= 1
+            return None
+
+    def release(self, key: str):
+        """Release a token back to the pool"""
+        asyncio.create_task(self._release(key))
+
+    async def _release(self, key: str):
+        """Internal method to release a token"""
+        async with self.lock:
+            self.tokens[key] = min(self.tokens[key] + 1, self.rate)
+
+class LastFMCache:
+    def __init__(self, ttl: int = 30):
+        self.cache: Dict[str, Tuple[Any, float]] = {}
+        self.ttl = ttl
+        self.lock = asyncio.Lock()
+
+    async def get(self, key: str) -> Optional[Any]:
+        """Get a value from cache if not expired"""
+        async with self.lock:
+            if key not in self.cache:
+                return None
+            value, timestamp = self.cache[key]
+            if time.time() - timestamp > self.ttl:
+                del self.cache[key]
+                return None
+            return value
+
+    async def set(self, key: str, value: Any):
+        """Set a value in cache with current timestamp"""
+        async with self.lock:
+            self.cache[key] = (value, time.time())
+
+    async def cleanup(self):
+        """Remove expired entries"""
+        async with self.lock:
+            now = time.time()
+            expired = [k for k, (_, ts) in self.cache.items() if now - ts > self.ttl]
+            for key in expired:
+                del self.cache[key]
 
 class ConfirmLastFMRemovalView(View):
-    def __init__(self, ctx, callback):
+    def __init__(self, ctx: VitalContext, callback):
         super().__init__(timeout=30)
         self.ctx = ctx
         self.callback = callback
-        self.message = None
+        self.message: Optional[Message] = None
 
     async def on_timeout(self):
         if self.message:
-            await self.message.delete()
+            try:
+                await self.message.delete()
+            except discord.HTTPException:
+                pass
 
     @discord.ui.button(label="Approve", style=ButtonStyle.green)
     async def approve(self, interaction: Interaction, button: Button):
         if interaction.user != self.ctx.author:
-            return await interaction.response.send_message("You can't interact with this!", ephemeral=True)
+            await interaction.response.send_message(
+                "You can't interact with this!",
+                ephemeral=True
+            )
+            return
 
-        await interaction.response.defer()
-        await self.callback(approved=True)
-        self.stop()
+        try:
+            await interaction.response.defer()
+            await self.callback(approved=True)
+        except Exception as e:
+            logger.error(f"Error in LastFM removal approval: {e}", exc_info=True)
+            await interaction.followup.send(
+                "An error occurred processing your request.",
+                ephemeral=True
+            )
+        finally:
+            self.stop()
 
     @discord.ui.button(label="Decline", style=ButtonStyle.danger)
     async def decline(self, interaction: Interaction, button: Button):
         if interaction.user != self.ctx.author:
-            return await interaction.response.send_message("You can't interact with this!", ephemeral=True)
+            await interaction.response.send_message(
+                "You can't interact with this!",
+                ephemeral=True
+            )
+            return
 
-        await interaction.response.defer()
-        await self.callback(approved=False)
-        self.stop()
+        try:
+            await interaction.response.defer()
+            await self.callback(approved=False)
+        except Exception as e:
+            logger.error(f"Error in LastFM removal decline: {e}", exc_info=True)
+            await interaction.followup.send(
+                "An error occurred processing your request.",
+                ephemeral=True
+            )
+        finally:
+            self.stop()
 
 class LastFM(Cog, name="LastFM"):
     def __init__(self, bot: VitalSuper) -> None:
@@ -64,78 +171,157 @@ class LastFM(Cog, name="LastFM"):
             api_key=config.Authorization.LastFM.api_key,
             api_secret=config.Authorization.LastFM.client_secret
         )
+        # Add rate limiters
+        self.global_ratelimiter = LastFMRatelimiter(rate=200, per=60.0)  # 200 requests per minute
+        self.user_ratelimiter = LastFMRatelimiter(rate=5, per=10.0)  # 5 requests per 10 seconds per user
+        self.error_counts: Dict[int, int] = defaultdict(int)
+        self.cache = LastFMCache(ttl=30)  # 30 second cache TTL
+        self.cleanup_task.start()
+        self.cache_cleanup_task.start()
 
-    @lru_cache(maxsize=128)
-    def _cached_lastfm_fetch(self, username: str, include_track: bool, ttl: int = 30) -> typing.Dict[str, typing.Any]:
+    def cog_unload(self):
+        """Cleanup when cog is unloaded"""
+        self.cleanup_task.cancel()
+        self.cache_cleanup_task.cancel()
 
-        user = self.network.get_user(username)
-        if user is None:
-            raise ValueError("user not linked")
+    @tasks.loop(hours=1)
+    async def cleanup_task(self):
+        """Cleanup error counts periodically"""
+        try:
+            self.error_counts.clear()
+            logger.debug("Cleared error counts")
+        except Exception as e:
+            logger.error(f"Error in cleanup task: {e}", exc_info=True)
 
-        result: typing.Dict[str, typing.Any] = {
-            "username": user.name,
-            "icon": user.get_image(3),  # Extra Large (Higher Quality)
-            "registered": user.get_registered(),
-            "scrobbles": user.get_playcount(),
-        }
+    @tasks.loop(minutes=5)
+    async def cache_cleanup_task(self):
+        """Cleanup expired cache entries"""
+        try:
+            await self.cache.cleanup()
+            logger.debug("Cleaned up expired cache entries")
+        except Exception as e:
+            logger.error(f"Error in cache cleanup task: {e}", exc_info=True)
 
-        if include_track:
-            np_track = user.get_now_playing()
-            if not np_track:
-                result["nowplaying"] = None
-                result["nowplaying_url"] = None
-                result["nowplaying_artist"] = None
-                result["nowplaying_artist_url"] = None
-                result["nowplaying_album"] = None
-                result["nowplaying_cover"] = None
-                result["playcount"] = None
+    async def handle_lastfm_error(self, ctx: VitalContext, error: Exception) -> bool:
+        """
+        Handle LastFM API errors
+        Returns True if error was handled, False if it should be re-raised
+        """
+        error_msg = None
+        
+        if isinstance(error, WSError):
+            if "rate limit" in str(error).lower():
+                error_msg = "Last.fm API rate limit reached. Please try again in a few minutes."
+                raise RateLimitError(error_msg)
             else:
-                result.update({
-                    "nowplaying": np_track.get_name(),
-                    "nowplaying_url": np_track.get_url(),
-                    "nowplaying_artist": np_track.get_artist().get_name(),
-                    "nowplaying_artist_url": np_track.get_artist().get_url(),
-                    "nowplaying_album": np_track.get_album().get_name() if np_track.get_album() else None,
-                    "nowplaying_cover": np_track.get_cover_image(3),  # Extra Large
-                    "playcount": np_track.get_userplaycount(),
-                })
+                error_msg = "Last.fm API error occurred. Please try again later."
+        elif isinstance(error, NetworkError):
+            error_msg = "Unable to connect to Last.fm. Please try again later."
+            raise NetworkConnectionError(error_msg)
+        elif isinstance(error, MalformedResponseError):
+            error_msg = "Received invalid response from Last.fm. Please try again later."
+        elif isinstance(error, ValueError):
+            if "user not linked" in str(error):
+                error_msg = "Your Last.fm account is not properly linked. Please try logging in again with `lastfm login`."
+        elif isinstance(error, (RateLimitError, NetworkConnectionError)):
+            error_msg = str(error)
+        
+        if error_msg:
+            self.error_counts[ctx.author.id] += 1
+            if self.error_counts[ctx.author.id] >= 5:
+                error_msg += "\n\nTip: You seem to be having persistent issues. Try reconnecting your account with `lastfm login`."
+            
+            await ctx.warn(error_msg)
+            logger.warning(f"LastFM error for user {ctx.author.id}: {str(error)}")
+            return True
+            
+        return False
 
-        result["_fetched_at"] = int(time.time())
-        return result
+    async def fetch_lastfm_data(self, username: str, include_track: bool = True) -> Dict[str, Any]:
+        """Fetch LastFM data with caching"""
+        cache_key = f"{username}:{include_track}"
+        
+        # Try to get from cache first
+        if cached_data := await self.cache.get(cache_key):
+            return cached_data
+            
+        try:
+            user = self.network.get_user(username)
+            if user is None:
+                raise ValueError("user not linked")
+
+            result: Dict[str, Any] = {
+                "username": user.name,
+                "icon": user.get_image(3),  # Extra Large (Higher Quality)
+                "registered": user.get_registered(),
+                "scrobbles": user.get_playcount(),
+            }
+
+            if include_track:
+                np_track = user.get_now_playing()
+                if not np_track:
+                    result.update({
+                        "nowplaying": None,
+                        "nowplaying_url": None,
+                        "nowplaying_artist": None,
+                        "nowplaying_artist_url": None,
+                        "nowplaying_album": None,
+                        "nowplaying_cover": None,
+                        "playcount": None
+                    })
+                else:
+                    result.update({
+                        "nowplaying": np_track.get_name(),
+                        "nowplaying_url": np_track.get_url(),
+                        "nowplaying_artist": np_track.get_artist().get_name(),
+                        "nowplaying_artist_url": np_track.get_artist().get_url(),
+                        "nowplaying_album": np_track.get_album().get_name() if np_track.get_album() else None,
+                        "nowplaying_cover": np_track.get_cover_image(3),  # Extra Large
+                        "playcount": np_track.get_userplaycount(),
+                    })
+
+            # Cache the result
+            await self.cache.set(cache_key, result)
+            return result
+            
+        except Exception as e:
+            logger.error(f"Error fetching LastFM data for {username}: {str(e)}")
+            raise
 
     async def get_lastfm_user(
             self,
             user: discord.User | discord.Member | None = None,
             all_data: bool = False
         ) -> Optional[dict]:
-
+        """Get LastFM user data with rate limiting and error handling"""
         if user is None:
             return "Please **provide** a user."
 
-        username = await self.bot.db.fetchval(
-            "SELECT username FROM lastfm WHERE user_id = $1",
-            user.id,
-        )
-        if not username:
-            raise CheckFailure(f"**{user.name}** isn't connected to Last.fm!")
+        # Check rate limits
+        if retry_after := await self.user_ratelimiter.acquire(str(user.id)):
+            raise commands.CommandOnCooldown(commands.Cooldown(5, 10.0), retry_after)
+
+        if retry_after := await self.global_ratelimiter.acquire("global"):
+            raise commands.CommandOnCooldown(commands.Cooldown(200, 60.0), retry_after)
 
         try:
-            data = await asyncio.to_thread(
-                self._cached_lastfm_fetch,
-                username,
-                include_track=not all_data,
-                ttl=int(asyncio.get_event_loop().time() // 30),
+            username = await self.bot.db.fetchval(
+                "SELECT username FROM lastfm WHERE user_id = $1",
+                user.id
             )
-        except ValueError:
-            return f"**{user.name}** isn't connected to Last.fm!"
-
-        if all_data:
-            return data
-
-        if not data.get("nowplaying"):
-            return None
-
-        return data
+            
+            if not username:
+                return None
+                
+            return await self.fetch_lastfm_data(username, all_data)
+            
+        except Exception as e:
+            logger.error(f"Error getting LastFM user data: {e}", exc_info=True)
+            raise
+        finally:
+            # Release rate limit tokens
+            self.user_ratelimiter.release(str(user.id))
+            self.global_ratelimiter.release("global")
 
     @group(
         name='lastfm',
@@ -211,7 +397,7 @@ class LastFM(Cog, name="LastFM"):
                 await asyncio.sleep(2)
 
         if not key:
-            await ctx.warn("You didn’t authorize in time. Please try `,lastfm login` again.")
+            await ctx.warn("You didn't authorize in time. Please try `,lastfm login` again.")
             return
 
         await self.bot.db.execute(
@@ -395,3 +581,267 @@ class LastFM(Cog, name="LastFM"):
         )
 
         await message.edit(embed=embed)
+
+    @lastfm.command(
+        name="profile",
+        usage="(user)",
+        example="@user",
+        aliases=["stats", "info"]
+    )
+    @cooldown(1, 5, BucketType.user)
+    async def lastfm_profile(self, ctx: VitalContext, user: discord.Member | discord.User = None):
+        """View detailed Last.fm profile statistics"""
+        if not user:
+            user = ctx.author
+
+        try:
+            data = await self.get_lastfm_user(user, all_data=True)
+            if isinstance(data, str):
+                return await ctx.warn(data)
+
+            registered_date = datetime.fromtimestamp(data["registered"])
+            days_registered = (datetime.now() - registered_date).days
+            avg_scrobbles = data["scrobbles"] / max(days_registered, 1)
+
+            embed = discord.Embed(
+                colour=config.Color.default,
+                title=f"Last.fm Profile: {data['username']}"
+            )
+            
+            embed.add_field(
+                name="Registration Date",
+                value=format_dt(registered_date, "D"),
+                inline=True
+            )
+            embed.add_field(
+                name="Days on Last.fm",
+                value=f"{days_registered:,} days",
+                inline=True
+            )
+            embed.add_field(
+                name="Total Scrobbles",
+                value=f"{data['scrobbles']:,}",
+                inline=True
+            )
+            embed.add_field(
+                name="Average Daily Scrobbles",
+                value=f"{avg_scrobbles:.1f}",
+                inline=True
+            )
+            
+            if data.get("nowplaying"):
+                embed.add_field(
+                    name="Currently Playing",
+                    value=f"[{data['nowplaying']}]({data['nowplaying_url']}) by [{data['nowplaying_artist']}]({data['nowplaying_artist_url']})",
+                    inline=False
+                )
+
+            embed.set_thumbnail(url=data["icon"])
+            await ctx.send(embed=embed)
+
+        except Exception as e:
+            if not await self.handle_lastfm_error(ctx, e):
+                raise
+
+    @lastfm.command(
+        name="recent",
+        usage="(user)",
+        example="@user",
+        aliases=["history", "tracks"]
+    )
+    @cooldown(1, 5, BucketType.user)
+    async def lastfm_recent(self, ctx: VitalContext, user: discord.Member | discord.User = None):
+        """View recently played tracks"""
+        if not user:
+            user = ctx.author
+
+        try:
+            username = await self.bot.db.fetchval(
+                "SELECT username FROM lastfm WHERE user_id = $1",
+                user.id
+            )
+            if not username:
+                return await ctx.warn(f"**{user.display_name}** isn't connected to Last.fm!")
+
+            # Check rate limits
+            if retry_after := self.user_ratelimiter.is_ratelimited(str(user.id)):
+                raise commands.CommandOnCooldown(commands.Cooldown(5, 10.0), retry_after)
+
+            lastfm_user = self.network.get_user(username)
+            recent_tracks = lastfm_user.get_recent_tracks(limit=5)
+
+            if not recent_tracks:
+                return await ctx.warn(f"**{user.display_name}** hasn't played any tracks recently!")
+
+            embed = discord.Embed(
+                colour=config.Color.default,
+                title=f"Recent Tracks for {username}"
+            )
+
+            for i, track in enumerate(recent_tracks, 1):
+                played_at = format_dt(datetime.fromtimestamp(int(track.timestamp))) if track.timestamp else "Now Playing"
+                embed.add_field(
+                    name=f"{i}. {track.track.title}",
+                    value=f"By {track.track.artist}\n{played_at}",
+                    inline=False
+                )
+
+            embed.set_footer(text=f"Total Scrobbles: {lastfm_user.get_playcount():,}")
+            await ctx.send(embed=embed)
+
+        except Exception as e:
+            if not await self.handle_lastfm_error(ctx, e):
+                raise
+
+    @lastfm.command(
+        name="topartists",
+        usage="(user) (period)",
+        example="@user weekly",
+        aliases=["artists", "ta"]
+    )
+    @cooldown(1, 5, BucketType.user)
+    async def lastfm_topartists(
+        self, 
+        ctx: VitalContext, 
+        user: Optional[discord.Member | discord.User] = None,
+        period: str = "overall"
+    ):
+        """View top artists (period: overall, 7day, 1month, 3month, 6month, 12month)"""
+        if not user:
+            user = ctx.author
+
+        valid_periods = {
+            "overall": "Overall",
+            "7day": "Weekly",
+            "1month": "Monthly",
+            "3month": "3 Months",
+            "6month": "6 Months",
+            "12month": "Yearly"
+        }
+
+        if period not in valid_periods:
+            return await ctx.warn(f"Invalid period! Choose from: {', '.join(valid_periods.keys())}")
+
+        try:
+            username = await self.bot.db.fetchval(
+                "SELECT username FROM lastfm WHERE user_id = $1",
+                user.id
+            )
+            if not username:
+                return await ctx.warn(f"**{user.display_name}** isn't connected to Last.fm!")
+
+            # Check rate limits
+            if retry_after := self.user_ratelimiter.is_ratelimited(str(user.id)):
+                raise commands.CommandOnCooldown(commands.Cooldown(5, 10.0), retry_after)
+
+            lastfm_user = self.network.get_user(username)
+            top_artists = lastfm_user.get_top_artists(period=period, limit=10)
+
+            if not top_artists:
+                return await ctx.warn(f"**{user.display_name}** hasn't listened to any artists in this period!")
+
+            embed = discord.Embed(
+                colour=config.Color.default,
+                title=f"Top Artists for {username} ({valid_periods[period]})"
+            )
+
+            for i, artist in enumerate(top_artists, 1):
+                embed.add_field(
+                    name=f"{i}. {artist.item.name}",
+                    value=f"Plays: {artist.weight:,}",
+                    inline=False
+                )
+
+            await ctx.send(embed=embed)
+
+        except Exception as e:
+            if not await self.handle_lastfm_error(ctx, e):
+                raise
+
+    @lastfm.command(
+        name="toptracks",
+        usage="(user) (period)",
+        example="@user weekly",
+        aliases=["tracks", "tt"]
+    )
+    @cooldown(1, 5, BucketType.user)
+    async def lastfm_toptracks(
+        self, 
+        ctx: VitalContext, 
+        user: Optional[discord.Member | discord.User] = None,
+        period: str = "overall"
+    ):
+        """View top tracks (period: overall, 7day, 1month, 3month, 6month, 12month)"""
+        if not user:
+            user = ctx.author
+
+        valid_periods = {
+            "overall": "Overall",
+            "7day": "Weekly",
+            "1month": "Monthly",
+            "3month": "3 Months",
+            "6month": "6 Months",
+            "12month": "Yearly"
+        }
+
+        if period not in valid_periods:
+            return await ctx.warn(f"Invalid period! Choose from: {', '.join(valid_periods.keys())}")
+
+        try:
+            username = await self.bot.db.fetchval(
+                "SELECT username FROM lastfm WHERE user_id = $1",
+                user.id
+            )
+            if not username:
+                return await ctx.warn(f"**{user.display_name}** isn't connected to Last.fm!")
+
+            # Check rate limits
+            if retry_after := self.user_ratelimiter.is_ratelimited(str(user.id)):
+                raise commands.CommandOnCooldown(commands.Cooldown(5, 10.0), retry_after)
+
+            lastfm_user = self.network.get_user(username)
+            top_tracks = lastfm_user.get_top_tracks(period=period, limit=10)
+
+            if not top_tracks:
+                return await ctx.warn(f"**{user.display_name}** hasn't listened to any tracks in this period!")
+
+            embed = discord.Embed(
+                colour=config.Color.default,
+                title=f"Top Tracks for {username} ({valid_periods[period]})"
+            )
+
+            for i, track in enumerate(top_tracks, 1):
+                embed.add_field(
+                    name=f"{i}. {track.item.title}",
+                    value=f"By {track.item.artist}\nPlays: {track.weight:,}",
+                    inline=False
+                )
+
+            await ctx.send(embed=embed)
+
+        except Exception as e:
+            if not await self.handle_lastfm_error(ctx, e):
+                raise
+
+    async def cog_command_error(self, ctx: VitalContext, error: Exception):
+        """Handle LastFM-specific command errors"""
+        if isinstance(error, commands.CommandOnCooldown):
+            await ctx.warn(f"This command is on cooldown. Try again in {error.retry_after:.1f} seconds.")
+            return
+            
+        elif isinstance(error, commands.MissingPermissions):
+            await ctx.warn("You don't have permission to use this command.")
+            return
+            
+        elif isinstance(error, commands.CheckFailure):
+            await ctx.warn(str(error))
+            return
+            
+        elif isinstance(error, (WSError, NetworkError, MalformedResponseError)):
+            if not await self.handle_lastfm_error(ctx, error):
+                await ctx.warn("An error occurred while communicating with Last.fm. Please try again later.")
+            return
+            
+        # Log unexpected errors
+        logger.error(f"Unexpected error in LastFM cog: {str(error)}", exc_info=error)
+        await ctx.warn("An unexpected error occurred. Please try again later.")

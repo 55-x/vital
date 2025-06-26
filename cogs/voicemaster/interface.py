@@ -2,11 +2,17 @@
 
 import discord
 from discord import ButtonStyle
-from typing import Optional, Tuple
+from typing import Optional, Tuple, Dict, Any
 import logging
+import asyncio
+from datetime import datetime, timedelta
 from library.config import Emote
 from library import config
 from library.vital import VitalSuper
+
+# Enhanced logging setup
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
 
 class Constants:
     """Constants used throughout the interface."""
@@ -16,6 +22,36 @@ class Constants:
     MAX_NAME_LENGTH = 100
     DEFAULT_TIMEOUT = None
     ERROR_CONTACT = f"Contact [Support]({config.support_server})"
+    INTERACTION_TIMEOUT = 60  # seconds
+    RATE_LIMIT_PERIOD = 5  # seconds
+    MAX_RETRIES = 3
+
+class RateLimiter:
+    """Rate limiter for UI interactions"""
+    def __init__(self):
+        self._timestamps: Dict[int, float] = {}
+        self._cleanup_task = asyncio.create_task(self._cleanup_old_entries())
+    
+    async def _cleanup_old_entries(self):
+        while True:
+            try:
+                current_time = datetime.now().timestamp()
+                self._timestamps = {
+                    user_id: timestamp 
+                    for user_id, timestamp in self._timestamps.items()
+                    if current_time - timestamp < Constants.RATE_LIMIT_PERIOD
+                }
+                await asyncio.sleep(60)  # Cleanup every minute
+            except Exception as e:
+                logger.error(f"Error in rate limiter cleanup: {e}", exc_info=True)
+
+    def is_rate_limited(self, user_id: int) -> bool:
+        current_time = datetime.now().timestamp()
+        last_use = self._timestamps.get(user_id, 0)
+        if current_time - last_use < Constants.RATE_LIMIT_PERIOD:
+            return True
+        self._timestamps[user_id] = current_time
+        return False
 
 class InterfaceEmoji:
     """Emoji constants for the interface."""
@@ -33,31 +69,48 @@ class InterfaceEmoji:
 
 async def check_voice_permissions(interaction: discord.Interaction, bot: VitalSuper) -> Tuple[bool, Optional[discord.VoiceChannel]]:
     """Check if user has required voice permissions."""
-    if not interaction.user.voice:
+    try:
+        if not interaction.user.voice:
+            await interaction.response.send_message(
+                embed=discord.Embed(
+                    color=config.Color.warn,
+                    description=f"{Emote.warn} {interaction.user.mention}: You need to be in a **Voice Channel**."
+                ), ephemeral=True
+            )
+            return False, None
+            
+        channel = interaction.user.voice.channel
+        if not bot.db:
+            logger.error("Database connection not available")
+            await interaction.response.send_message(
+                embed=create_error_embed(interaction, "Database connection error. Please try again later."),
+                ephemeral=True
+            )
+            return False, None
+            
+        channel_owner = await bot.db.fetchval(
+            "SELECT owner_id FROM voicemaster.channels WHERE channel_id = $1",
+            channel.id
+        )
+        
+        if channel_owner != interaction.user.id:
+            await interaction.response.send_message(
+                embed=discord.Embed(
+                    color=config.Color.warn,
+                    description=f"{Emote.warn} {interaction.user.mention}: You must be in your own **Voice Channel**."
+                ), ephemeral=True
+            )
+            return False, None
+            
+        return True, channel
+        
+    except Exception as e:
+        logger.error(f"Error checking voice permissions: {e}", exc_info=True)
         await interaction.response.send_message(
-            embed=discord.Embed(
-                color=config.Color.warn,
-                description=f"{Emote.warn} {interaction.user.mention}: You need to be in a **Voice Channel**."
-            ), ephemeral=True
+            embed=create_error_embed(interaction, "An error occurred checking permissions. Please try again later."),
+            ephemeral=True
         )
         return False, None
-        
-    channel = interaction.user.voice.channel
-    channel_owner = await bot.db.fetchval(
-        "SELECT owner_id FROM voicemaster.channels WHERE channel_id = $1",
-        channel.id
-    )
-    
-    if channel_owner != interaction.user.id:
-        await interaction.response.send_message(
-            embed=discord.Embed(
-                color=config.Color.warn,
-                description=f"{Emote.warn} {interaction.user.mention}: You must be in your own **Voice Channel**."
-            ), ephemeral=True
-        )
-        return False, None
-        
-    return True, channel
 
 def create_error_embed(interaction: discord.Interaction, error_message: str) -> discord.Embed:
     """Create a standard error embed."""
@@ -74,6 +127,7 @@ class VoiceControlsView(discord.ui.View):
         self.channel_id: Optional[int] = channel_id
         self.custom_id: str = f"voice_controls_{channel_id}" if channel_id else "voice_controls"
         self.message: Optional[discord.Message] = None
+        self.rate_limiter = RateLimiter()
         
         self.add_item(LockButton(bot))
         self.add_item(UnlockButton(bot))
@@ -81,6 +135,30 @@ class VoiceControlsView(discord.ui.View):
         self.add_item(DisconnectButton(bot))
         self.add_item(UserLimitButton(bot))
         self.add_item(RenameButton(bot))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        """Check if the interaction should be processed."""
+        if self.rate_limiter.is_rate_limited(interaction.user.id):
+            await interaction.response.send_message(
+                embed=create_error_embed(
+                    interaction,
+                    f"Please wait {Constants.RATE_LIMIT_PERIOD} seconds between actions."
+                ),
+                ephemeral=True
+            )
+            return False
+        return True
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception, item: discord.ui.Item) -> None:
+        """Handle errors in button interactions."""
+        logger.error(f"Error in voice controls ({item.__class__.__name__}): {error}", exc_info=True)
+        await interaction.response.send_message(
+            embed=create_error_embed(
+                interaction,
+                f"An error occurred processing your request. {Constants.ERROR_CONTACT}"
+            ),
+            ephemeral=True
+        )
 
     async def on_timeout(self) -> None:
         """Disable all items when the view times out."""
@@ -97,8 +175,43 @@ class BoosterControlsView(discord.ui.View):
         self.channel_id: Optional[int] = channel_id
         self.custom_id: str = f"booster_controls_{channel_id}" if channel_id else "booster_controls"
         self.message: Optional[discord.Message] = None
+        self.rate_limiter = RateLimiter()
         
         self.add_item(ServerMuteButton(bot))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        """Check if the interaction should be processed."""
+        if not interaction.user.premium_since:
+            await interaction.response.send_message(
+                embed=create_error_embed(
+                    interaction,
+                    "This feature is only available to server boosters."
+                ),
+                ephemeral=True
+            )
+            return False
+            
+        if self.rate_limiter.is_rate_limited(interaction.user.id):
+            await interaction.response.send_message(
+                embed=create_error_embed(
+                    interaction,
+                    f"Please wait {Constants.RATE_LIMIT_PERIOD} seconds between actions."
+                ),
+                ephemeral=True
+            )
+            return False
+        return True
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception, item: discord.ui.Item) -> None:
+        """Handle errors in button interactions."""
+        logger.error(f"Error in booster controls ({item.__class__.__name__}): {error}", exc_info=True)
+        await interaction.response.send_message(
+            embed=create_error_embed(
+                interaction,
+                f"An error occurred processing your request. {Constants.ERROR_CONTACT}"
+            ),
+            ephemeral=True
+        )
 
     async def on_timeout(self) -> None:
         """Disable all items when the view times out."""
