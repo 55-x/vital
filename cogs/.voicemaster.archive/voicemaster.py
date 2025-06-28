@@ -314,6 +314,26 @@ class VoiceMaster(commands.Cog):
         Process the channel operation for Voice Master.
         """
 
+        # First check if user already has a channel
+        existing_channel = await self.bot.db.fetchrow(
+            """
+            SELECT channel_id FROM voicemaster.channels 
+            WHERE guild_id = $1 AND owner_id = $2
+            """,
+            guild, member.id
+        )
+
+        if existing_channel:
+            # If they have an existing channel, move them to it
+            channel = member.guild.get_channel(existing_channel['channel_id'])
+            if channel:
+                try:
+                    await member.move_to(channel)
+                    return
+                except:
+                    # If move fails, continue with creating new channel
+                    pass
+
         configuration = await self.bot.db.fetchrow(
             """
             SELECT cache_category, calls_category, category_id
@@ -325,6 +345,25 @@ class VoiceMaster(commands.Cog):
         if not configuration:
             logger.error("Failed to find configuration for the server.")
             return
+
+        # Clean up empty channels first
+        if configuration['cache_category']:
+            voice_channels = await self.bot.db.fetch(
+                """
+                SELECT channel_id FROM voicemaster.channels
+                WHERE guild_id = $1
+                """,
+                guild
+            )
+            
+            for vc in voice_channels:
+                channel = member.guild.get_channel(vc['channel_id'])
+                if channel and not channel.members:
+                    # Channel is empty, move it to cache
+                    try:
+                        await self.channel_storage(channel, guild)
+                    except Exception as e:
+                        logger.error(f"Failed to store empty channel {channel.id}: {e}")
 
         # Get the voice calls category
         category = member.guild.get_channel(configuration['category_id'])
