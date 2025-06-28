@@ -2,6 +2,7 @@ import discord
 import logging
 import asyncio
 import random
+import time
 
 
 from discord.ext import commands, tasks
@@ -32,6 +33,10 @@ class VoiceMaster(commands.Cog):
         self.bot: VitalSuper = bot
         self.bot.add_view(VoiceControlsView(bot))
         self.bot.add_view(BoosterControlsView(bot))
+        # Add cooldown tracking
+        self.channel_cooldowns = {}
+        self.last_join_times = {}
+        self.channel_creation_lock = asyncio.Lock()
 
     async def cog_load(self) -> None:
         try:
@@ -313,230 +318,207 @@ class VoiceMaster(commands.Cog):
         """
         Process the channel operation for Voice Master.
         """
+        # Check if user is on cooldown
+        current_time = time.time()
+        user_last_join = self.last_join_times.get(member.id, 0)
+        if current_time - user_last_join < 10:  # 10 second cooldown
+            try:
+                await member.move_to(None)  # Disconnect them
+                return
+            except:
+                pass
+        self.last_join_times[member.id] = current_time
 
-        # First check if user already has a channel
-        existing_channel = await self.bot.db.fetchrow(
-            """
-            SELECT channel_id FROM voicemaster.channels 
-            WHERE guild_id = $1 AND owner_id = $2
-            """,
-            guild, member.id
-        )
-
-        if existing_channel:
-            # If they have an existing channel, move them to it
-            channel = member.guild.get_channel(existing_channel['channel_id'])
-            if channel:
-                try:
-                    await member.move_to(channel)
-                    return
-                except:
-                    # If move fails, continue with creating new channel
-                    pass
-
-        configuration = await self.bot.db.fetchrow(
-            """
-            SELECT cache_category, calls_category, category_id
-            FROM voicemaster.configuration
-            WHERE guild_id = $1
-            """,
-            guild
-        )
-        if not configuration:
-            logger.error("Failed to find configuration for the server.")
-            return
-
-        # Clean up empty channels first
-        if configuration['cache_category']:
-            voice_channels = await self.bot.db.fetch(
+        # Use lock to prevent multiple channels being created simultaneously
+        async with self.channel_creation_lock:
+            # First check if user already has a channel
+            existing_channel = await self.bot.db.fetchrow(
                 """
-                SELECT channel_id FROM voicemaster.channels
+                SELECT channel_id FROM voicemaster.channels 
+                WHERE guild_id = $1 AND owner_id = $2
+                """,
+                guild, member.id
+            )
+
+            if existing_channel:
+                # If they have an existing channel, move them to it
+                channel = member.guild.get_channel(existing_channel['channel_id'])
+                if channel:
+                    try:
+                        await member.move_to(channel)
+                        return
+                    except:
+                        # If move fails, continue with creating new channel
+                        pass
+
+            configuration = await self.bot.db.fetchrow(
+                """
+                SELECT cache_category, calls_category, category_id
+                FROM voicemaster.configuration
                 WHERE guild_id = $1
                 """,
                 guild
             )
-            
-            for vc in voice_channels:
-                channel = member.guild.get_channel(vc['channel_id'])
-                if channel and not channel.members:
-                    # Channel is empty, move it to cache
-                    try:
-                        await self.channel_storage(channel, guild)
-                    except Exception as e:
-                        logger.error(f"Failed to store empty channel {channel.id}: {e}")
+            if not configuration:
+                logger.error("Failed to find configuration for the server.")
+                return
 
-        # Get the voice calls category
-        category = member.guild.get_channel(configuration['category_id'])
-        if not category:
-            logger.error("Failed to find the Channels Category")
-            return
-
-        # Get available channels from all cache categories
-        available_channel = None
-        if configuration['cache_category']:
-            for cache_cat_id in configuration['cache_category']:
-                cache_category = member.guild.get_channel(cache_cat_id)
-                if not cache_category:
-                    continue
-                
-                # Find first available channel in this cache category
-                for channel in cache_category.channels:
-                    available_channel = channel
-                    break
-                
-                if available_channel:
-                    break
-
-        if not available_channel:
-            logger.error("No available channels in cache categories")
-            return
-
-        try:
-            # Step 1: Move to category first
-            try:
-                await available_channel.edit(
-                    category=category,
-                    reason="VoiceMaster: Moving channel to voice category"
+            # Clean up empty channels first
+            if configuration['cache_category']:
+                voice_channels = await self.bot.db.fetch(
+                    """
+                    SELECT channel_id FROM voicemaster.channels
+                    WHERE guild_id = $1
+                    """,
+                    guild
                 )
-                await asyncio.sleep(2)  # Add delay between operations
-            except discord.HTTPException as e:
-                if e.status == 429:
-                    retry_after = e.retry_after
-                    logger.warning(f"Rate limited while moving channel, waiting {retry_after}s")
-                    await asyncio.sleep(retry_after)
-                    await available_channel.edit(
-                        category=category,
-                        reason="VoiceMaster: Moving channel to voice category"
+                
+                for vc in voice_channels:
+                    channel = member.guild.get_channel(vc['channel_id'])
+                    if channel and not channel.members:
+                        # Channel is empty, move it to cache
+                        try:
+                            await self.channel_storage(channel, guild)
+                        except Exception as e:
+                            logger.error(f"Failed to store empty channel {channel.id}: {e}")
+
+            # Get the voice calls category
+            category = member.guild.get_channel(configuration['category_id'])
+            if not category:
+                logger.error("Failed to find the Channels Category")
+                return
+
+            # Get available channels from all cache categories
+            available_channel = None
+            if configuration['cache_category']:
+                for cache_cat_id in configuration['cache_category']:
+                    cache_category = member.guild.get_channel(cache_cat_id)
+                    if not cache_category:
+                        continue
+                    
+                    # Find first available channel in this cache category
+                    for channel in cache_category.channels:
+                        available_channel = channel
+                        break
+                    
+                    if available_channel:
+                        break
+
+            if not available_channel:
+                logger.error("No available channels in cache categories")
+                return
+
+            try:
+                # Prepare all the changes we want to make
+                overwrites = {
+                    member.guild.default_role: discord.PermissionOverwrite(
+                        connect=True,
+                        view_channel=True
+                    ),
+                    member: discord.PermissionOverwrite(
+                        connect=True,
+                        view_channel=True,
+                        manage_channels=True
                     )
-                else:
-                    raise
+                }
 
-            # Step 2: Update name
-            try:
-                await available_channel.edit(
-                    name=f"{member.display_name}'s channel",
-                    reason="VoiceMaster: Setting channel name"
-                )
-                await asyncio.sleep(2)  # Add delay between operations
-            except discord.HTTPException as e:
-                if e.status == 429:
-                    retry_after = e.retry_after
-                    logger.warning(f"Rate limited while renaming channel, waiting {retry_after}s")
-                    await asyncio.sleep(retry_after)
+                # Batch all channel edits into one call
+                try:
                     await available_channel.edit(
                         name=f"{member.display_name}'s channel",
-                        reason="VoiceMaster: Setting channel name"
-                    )
-                else:
-                    raise
-
-            # Step 3: Set permissions
-            overwrites = {
-                member.guild.default_role: discord.PermissionOverwrite(
-                    connect=True,
-                    view_channel=True
-                ),
-                member: discord.PermissionOverwrite(
-                    connect=True,
-                    view_channel=True,
-                    manage_channels=True
-                )
-            }
-
-            try:
-                await available_channel.edit(
-                    overwrites=overwrites,
-                    reason="VoiceMaster: Setting permissions"
-                )
-                await asyncio.sleep(2)  # Add delay between operations
-            except discord.HTTPException as e:
-                if e.status == 429:
-                    retry_after = e.retry_after
-                    logger.warning(f"Rate limited while setting permissions, waiting {retry_after}s")
-                    await asyncio.sleep(retry_after)
-                    await available_channel.edit(
+                        category=category,
                         overwrites=overwrites,
-                        reason="VoiceMaster: Setting permissions"
+                        reason=f"VoiceMaster: Channel setup for {member}"
                     )
-                else:
-                    raise
+                except discord.HTTPException as e:
+                    if e.status == 429:  # Rate Limited
+                        retry_after = e.retry_after
+                        logger.warning(f"Rate limited while setting up channel, waiting {retry_after}s")
+                        await asyncio.sleep(retry_after)
+                        await available_channel.edit(
+                            name=f"{member.display_name}'s channel",
+                            category=category,
+                            overwrites=overwrites,
+                            reason=f"VoiceMaster: Channel setup for {member}"
+                        )
+                    else:
+                        raise
 
-            # Register the channel in database
-            await self.bot.db.execute(
-                """
-                INSERT INTO voicemaster.channels (guild_id, channel_id, owner_id)
-                VALUES ($1, $2, $3)
-                """,
-                member.guild.id,
-                available_channel.id,
-                member.id
-            )
+                # Register the channel in database
+                await self.bot.db.execute(
+                    """
+                    INSERT INTO voicemaster.channels (guild_id, channel_id, owner_id)
+                    VALUES ($1, $2, $3)
+                    """,
+                    member.guild.id,
+                    available_channel.id,
+                    member.id
+                )
 
-            # Send control messages
-            voice_embed = discord.Embed(
-                title="Voice Controls",
-                description="Click the buttons below to control your voice channel.",
-                color=discord.Color.default()
-            )
-            voice_embed.add_field(
-                name="Button Controls",
-                value=f"{config.Emote.Interface.lock} — `Lock`\n{config.Emote.Interface.unlock} — `Unlock`\n{config.Emote.Interface.permit} — `Permit`\n{config.Emote.Interface.reject} — `Reject`\n{config.Emote.Interface.limit} — `Limit`\n{config.Emote.Interface.rename} — `Rename`",
-                inline=False
-            )
-            voice_embed.set_thumbnail(url=member.guild.icon)
-            voice_embed.set_author(name=member.guild.name, icon_url=member.guild.icon)
+                # Batch embed creation
+                embeds = []
+                
+                # Voice Controls embed
+                voice_embed = discord.Embed(
+                    title="Voice Controls",
+                    description="Click the buttons below to control your voice channel.",
+                    color=discord.Color.default()
+                )
+                voice_embed.add_field(
+                    name="Button Controls",
+                    value=f"{config.Emote.Interface.lock} — `Lock`\n{config.Emote.Interface.unlock} — `Unlock`\n{config.Emote.Interface.permit} — `Permit`\n{config.Emote.Interface.reject} — `Reject`\n{config.Emote.Interface.limit} — `Limit`\n{config.Emote.Interface.rename} — `Rename`",
+                    inline=False
+                )
+                voice_embed.set_thumbnail(url=member.guild.icon)
+                voice_embed.set_author(name=member.guild.name, icon_url=member.guild.icon)
+                embeds.append((voice_embed, VoiceControlsView(self.bot)))
 
-            await asyncio.sleep(1)  # Add small delay before sending messages
-            controls_msg = await available_channel.send(
-                content=member.mention,
-                embed=voice_embed,
-                view=VoiceControlsView(self.bot)
-            )
-            
-            booster_embed = discord.Embed(
-                title="Booster Controls",
-                description="Exclusive controls for server boosters. Use these buttons to manage advanced voice channel settings.",
-                color=discord.Color.default()
-            )
-            booster_embed.add_field(
-                name="Available Controls",
-                value=f"{config.Emote.Interface.mute} — `Server Mute`",
-                inline=False
-            )
-            booster_embed.set_thumbnail(url=member.guild.icon)
-            booster_embed.set_author(name=member.guild.name, icon_url=member.guild.icon)
-            
-            await asyncio.sleep(1)  # Add small delay between messages
-            await available_channel.send(
-                embed=booster_embed,
-                view=BoosterControlsView(self.bot)
-            )
+                # Booster Controls embed
+                booster_embed = discord.Embed(
+                    title="Booster Controls",
+                    description="Exclusive controls for server boosters. Use these buttons to manage advanced voice channel settings.",
+                    color=discord.Color.default()
+                )
+                booster_embed.add_field(
+                    name="Available Controls",
+                    value=f"{config.Emote.Interface.mute} — `Server Mute`",
+                    inline=False
+                )
+                booster_embed.set_thumbnail(url=member.guild.icon)
+                booster_embed.set_author(name=member.guild.name, icon_url=member.guild.icon)
+                embeds.append((booster_embed, BoosterControlsView(self.bot)))
 
-            await asyncio.sleep(1)  # Add small delay between messages
-            await available_channel.send(
-                content="# /late in status for screenshare & camera permissions"
-            )
+                # Send all embeds with minimal delay
+                for embed, view in embeds:
+                    await available_channel.send(
+                        embed=embed,
+                        view=view
+                    )
+                    await asyncio.sleep(0.5)  # Small delay between messages
 
-            # Move the member to their new channel
-            try:
-                await asyncio.sleep(1)  # Add small delay before moving member
-                await member.move_to(available_channel)
-            except discord.HTTPException as e:
-                if e.status == 429:
-                    retry_after = e.retry_after
-                    logger.warning(f"Rate limited while moving member, waiting {retry_after}s")
-                    await asyncio.sleep(retry_after)
+                await available_channel.send(
+                    content="# /late in status for screenshare & camera permissions"
+                )
+
+                # Move the member to their new channel
+                try:
                     await member.move_to(available_channel)
-                else:
-                    logger.error(f"Failed to move {member} to their new channel", exc_info=True)
+                except discord.HTTPException as e:
+                    if e.status == 429:
+                        retry_after = e.retry_after
+                        logger.warning(f"Rate limited while moving member, waiting {retry_after}s")
+                        await asyncio.sleep(retry_after)
+                        await member.move_to(available_channel)
+                    else:
+                        logger.error(f"Failed to move {member} to their new channel", exc_info=True)
 
-        except Exception as error:
-            logger.error(f"Failed Channel Operation: {error}", exc_info=True)
-            try:
-                # Attempt to clean up if something went wrong
-                await available_channel.delete()
-            except:
-                pass
+            except Exception as error:
+                logger.error(f"Failed Channel Operation: {error}", exc_info=True)
+                try:
+                    # Attempt to clean up if something went wrong
+                    await available_channel.delete()
+                except:
+                    pass
 
 
     @Cog.listener("on_voice_state_update")
@@ -1769,117 +1751,6 @@ class VoiceMaster(commands.Cog):
         )
 
         await ctx.approve(f"Removed {category.mention} from cache categories.")
-
-
-    @voicemaster.group(
-        name="calls",
-        invoke_without_command=True
-    )
-    @commands.has_permissions(administrator=True) 
-    async def voicemaster_calls(self, ctx: VitalContext):
-        """
-        Manage voice calls categories for voice channels
-        """
-        result = await self.bot.db.fetchrow(
-            """
-            SELECT calls_category FROM voicemaster.configuration
-            WHERE guild_id = $1
-            """,
-            ctx.guild.id
-        )
-
-        if not result or not result['calls_category']:
-            return await ctx.warn("No calls categories configured.")
-
-        categories = []
-        for cat_id in result['calls_category']:
-            category = ctx.guild.get_channel(cat_id)
-            if category:
-                channel_count = len(category.channels)
-                categories.append(f"{category.mention} (`{channel_count}/50` channels)")
-            else:
-                categories.append(f"Unknown Category (`{cat_id}`)")
-
-        embed = discord.Embed(
-            title="Voice Calls Categories", 
-            description="\n".join(categories) or "No valid calls categories found.",
-            color=config.Color.default
-        )
-        await ctx.send(embed=embed)
-
-    @voicemaster_calls.command(
-        name="add",
-        usage="<category>",
-        example="#Voice Calls"
-    )
-    @commands.has_permissions(administrator=True)
-    async def voicemaster_calls_add(self, ctx: VitalContext, *, category: discord.CategoryChannel):
-        """
-        Add a new calls category
-        """
-        result = await self.bot.db.fetchrow(
-            """
-            SELECT calls_category FROM voicemaster.configuration
-            WHERE guild_id = $1
-            """,
-            ctx.guild.id
-        )
-
-        if not result:
-            return await ctx.warn("Server is not configured for VoiceMaster.")
-
-        current_categories = result['calls_category'] or []
-        
-        if category.id in current_categories:
-            return await ctx.warn(f"{category.mention} is already a calls category.")
-
-        await self.bot.db.execute(
-            """
-            UPDATE voicemaster.configuration
-            SET calls_category = array_append(calls_category, $2)
-            WHERE guild_id = $1
-            """,
-            ctx.guild.id,
-            category.id
-        )
-
-        await ctx.approve(f"Added {category.mention} as a calls category.")
-
-    @voicemaster_calls.command(
-        name="remove",
-        usage="<category>",
-        example="#Voice Calls"
-    )
-    @commands.has_permissions(administrator=True)
-    async def voicemaster_calls_remove(self, ctx: VitalContext, *, category: discord.CategoryChannel):
-        """
-        Remove a calls category
-        """
-        result = await self.bot.db.fetchrow(
-            """
-            SELECT calls_category FROM voicemaster.configuration
-            WHERE guild_id = $1
-            """,
-            ctx.guild.id
-        )
-
-        if not result or not result['calls_category']:
-            return await ctx.warn("No calls categories configured.")
-
-        if category.id not in result['calls_category']:
-            return await ctx.warn(f"{category.mention} is not a calls category.")
-
-        await self.bot.db.execute(
-            """
-            UPDATE voicemaster.configuration
-            SET calls_category = array_remove(calls_category, $2)
-            WHERE guild_id = $1
-            """,
-            ctx.guild.id,
-            category.id
-        )
-
-        await ctx.approve(f"Removed {category.mention} from calls categories.")
 
 
 
