@@ -250,7 +250,7 @@ class VoiceMaster(commands.Cog):
                 )
                 return False
 
-            await before.channel.move(category=category, reason="VoiceMaster: Sent channel to storage.")
+            await before.channel.edit(category=category, reason="VoiceMaster: Sent channel to storage.")
             await before.channel.set_permissions(
                 before.channel.guild.default_role,
                 view_channel=False,
@@ -284,7 +284,7 @@ class VoiceMaster(commands.Cog):
 
         configuration = await self.bot.db.fetchrow(
             """
-            SELECT cache_category, calls_category
+            SELECT cache_category, calls_category, channel_id
             FROM voicemaster.configuration
             WHERE guild_id = $1
             """,
@@ -303,7 +303,7 @@ class VoiceMaster(commands.Cog):
 
         # Get available channels from all cache categories
         available_channel = None
-        if config['cache_category']:
+        if configuration['cache_category']:
             for cache_cat_id in configuration['cache_category']:
                 cache_category = member.guild.get_channel(cache_cat_id)
                 if not cache_category:
@@ -323,11 +323,8 @@ class VoiceMaster(commands.Cog):
 
         try:
             # Move and rename the channel
-            await available_channel.move(
-                category=category,
-                reason="VoiceMaster: Move cached channel to Calls Category."
-            )
             await available_channel.edit(
+                category=category,
                 name=f"{member.display_name}'s channel",
                 reason="VoiceMaster: Changed the Voice Channel name to the owners."
             )
