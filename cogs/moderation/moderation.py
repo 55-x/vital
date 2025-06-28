@@ -79,6 +79,30 @@ class Moderation(Cog, name="Moderation"):
 
 
     @Cog.listener("on_member_join")
+    async def auto_hardban(self, member: discord.Member):
+
+        try:
+            user = await self.bot.db.fetchrow(
+                """
+                SELECT user_id FROM hardbans
+                WHERE guild_id = $1 AND user_id = $2
+                """,
+                member.guild.id, member.id
+            )
+            if not user:
+                return
+            
+            await member.ban(
+                reason=(
+                    f"Banned due to Hardban Issued by an Antinuke Admin."
+                )
+            )
+
+        except Exception as error:
+            return
+
+
+    @Cog.listener("on_member_join")
     async def autorole_add(self, member: discord.Member):
         """
         Automatically adds configured roles to new members when they join.
@@ -122,6 +146,11 @@ class Moderation(Cog, name="Moderation"):
                 
         except Exception as e:
             print(f"Error in autorole: {e}")
+
+        if not member:
+            return await ctx.send_help()
+        
+
 
 
     @command(
@@ -167,44 +196,55 @@ class Moderation(Cog, name="Moderation"):
     @command(
         name='ban',
         usage='<member> (reason)',
-        example='@ozu abusing members',
+        example='@ozu spamming',
         aliases=['b']
     )
     @has_permissions(ban_members=True)
-    @commands.cooldown(1, 5, commands.BucketType.user)
+    @cooldown(1, 5, BucketType.user)
     async def ban(self, ctx: VitalContext, member: Member = None, *, reason: str = "No reason provided.") -> None:
         """
         Ban a member from the server
         """
-
-        if ctx.author.id == 110267825616084992:
-            await member.ban(reason="ozu bypass")
-
         if not member:
             return await ctx.send_help()
 
+        # Standard permission checks 
         if member.id == ctx.author.id:
             return await ctx.deny("You can't ban yourself.")
         
         if member.id == self.bot.user.id:
             return await ctx.deny("You can't ban me.")
         
-        if member.top_role >= ctx.author.top_role:
+        if member.top_role >= ctx.author.top_role and ctx.author.id != ctx.guild.owner_id:
             return await ctx.deny("You can't ban someone with a higher or equal role.")
-        
+
         if member.id in self.bot.owner_ids:
             return await ctx.deny("You cannot ban vital developers.")
         
         if member.id in config.admin_ids:
-            return await ctx.deny("You cannot ban **vital** staff.")
+            return await ctx.deny("You cannot ban vital staff members.")
 
+        # Check if member is in guild and not pending
         if member in ctx.guild.members:
             if member.pending:
-                return await ctx.deny("You can't ban a member that is pending.")
+                return await ctx.deny("You can't ban a member that is pending verification.")
             
-            x = f"Vital Moderation: {ctx.author.name} ({ctx.author.id}): {reason}"
-            await member.ban(reason=x)
-            await ctx.send(embed=Embed(description=f"**{member}** has been banned."))
+            try:
+                x = f"Vital Moderation: {ctx.author} ({ctx.author.id}): {reason}"
+                await member.ban(reason=x, delete_message_days=0)
+                
+                embed = Embed(
+                    color=config.Color.approve,
+                    description=f"{config.Emote.approve} Successfully banned {member.mention}"
+                )
+                embed.set_footer(text=f"User ID: {member.id}")
+                
+                return await ctx.send(embed=embed)
+                
+            except discord.Forbidden:
+                return await ctx.deny("I don't have permission to ban that member.")
+            except discord.HTTPException as e:
+                return await ctx.deny(f"Failed to ban member: {e}")
 
     @command(
         name='unban',

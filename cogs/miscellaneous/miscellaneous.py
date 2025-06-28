@@ -63,6 +63,42 @@ class Miscellaneous(Cog, name="Miscellaneous"):
     def cog_unload(self):
         self.check_giveaways.cancel()
 
+    async def monitor_performance(self):
+        """Monitor and log performance metrics with enhanced error handling."""
+        while not self._shutdown.is_set():
+            try:
+                await asyncio.sleep(300)  # Every 5 minutes
+                
+                metrics = {
+                    "workers": {
+                        "total": len(self.workers),
+                        "available": len([w for w in self.workers if w.is_ready.is_set()]),
+                        "failed_operations": len(self.failed_operations)
+                    },
+                    "operations": {}
+                }
+                
+                for op_type, times in self.operation_times.items():
+                    if times:
+                        avg_time = sum(times) / len(times)
+                        max_time = max(times)
+                        metrics["operations"][op_type] = {
+                            "avg": f"{avg_time:.3f}s",
+                            "max": f"{max_time:.3f}s",
+                            "count": len(times),
+                            "batch_size": len(self.operation_batches[op_type])
+                        }
+                        # Keep only recent measurements
+                        self.operation_times[op_type] = times[-100:]
+                
+                logger.info(f"Worker manager metrics: {metrics}")
+                
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.error(f"Error in performance monitor: {e}", exc_info=True)
+        
+
 
     @Cog.listener("on_member_join")
     async def welcome_message(self, member: discord.Member):

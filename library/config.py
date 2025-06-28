@@ -12,7 +12,10 @@ WORKER_TOKENS = [
     "MTM2ODU3NjAxNjkzNDc2NDY1NA.GtllOS.CLrdSwbAMLjWLw5g9kU9l5ybfDZMC3ZuS6spSk",
     "MTM2ODU3NzExNjI1MzMyNzQyMA.Gr2Ar0.NGR1GzvLiy96NJMLJLRi6E9vFlK7X-GTw_6RvE",
     "MTM2ODU3NzMyODkyNTYzODY4Nw.Gwu5Jo.MR9TTPfL8mNkxLru7a1OdkQZU8TTEsYUGqhHHI",
-    "MTM2OTc2NjMwMzQ5NzE5MTUxNA.GN8Xfn.ZqAWS-7K1Y94ctLFDNGNBivdYGWpcPkQ2offK4"
+    "MTM2OTc2NjMwMzQ5NzE5MTUxNA.GN8Xfn.ZqAWS-7K1Y94ctLFDNGNBivdYGWpcPkQ2offK4",
+    "MTM4NTI3MTYwMTUwMjYyMTcwNg.G4QOQr.wbjrgK1MNrJ_SAe58hmQE7-z9bbna-e3Q_GqK4",
+    "MTM4NTI3MTcyMzI5Njk1MjM0MA.G4R3BS.vH08dFeaxob6EFeXtVFy_f9Eai97KLUEkydFGY",
+    "MTM4NTU5NDk1MTA3Njk0MTkxNA.GK7p7t.Kd_k7m6jn5y2WhSV2niORrv2haVUDwI3pvdsGk"
 ]
 BETA_WORKER_TOKENS = [
     "MTM4NTI3MTYwMTUwMjYyMTcwNg.G4QOQr.wbjrgK1MNrJ_SAe58hmQE7-z9bbna-e3Q_GqK4",
@@ -28,6 +31,7 @@ shard_count = 1
 prefix: str = ","
 support_server: str = "https://discord.gg/late"
 support_server_id: int = 1369108084953452574
+support_channel_id: int = 1387932288448204872
 vital_id: int = 1374186777765744651
 
 annoying_users: list = []

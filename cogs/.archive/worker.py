@@ -51,7 +51,6 @@ class VoiceMasterWorker:
         self.check_channels.start()
         self.health_check.start()
         self.cache_cleanup.start()
-        self.performance_monitor.start()
 
     async def on_error(self, event: str, *args, **kwargs):
         """Global error handler for all events"""
@@ -123,6 +122,7 @@ class VoiceMasterWorker:
             # Close client connection
             if not self.client.is_closed():
                 await self.client.close()
+
             
             self.logger.info("Worker stopped successfully")
             

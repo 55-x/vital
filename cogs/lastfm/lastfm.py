@@ -647,7 +647,7 @@ class LastFM(Cog, name="LastFM"):
         name="recent",
         usage="(user)",
         example="@user",
-        aliases=["history", "tracks"]
+        aliases=["history"]
     )
     @cooldown(1, 5, BucketType.user)
     async def lastfm_recent(self, ctx: VitalContext, user: discord.Member | discord.User = None):

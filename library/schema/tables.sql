@@ -164,16 +164,12 @@ CREATE TABLE IF NOT EXISTS voicemaster.configuration (
     controls_id BIGINT NOT NULL,
     leaderboard_id BIGINT NOT NULL,
     channel_id BIGINT NOT NULL,
-    unmute_channel_id BIGINT NOT NULL,
     role_id BIGINT,
     region TEXT,
     bitrate BIGINT,
-    max_channels_per_category INTEGER DEFAULT 50,
-    default_user_limit INTEGER DEFAULT 0,
-    default_bitrate INTEGER,
-    auto_delete_empty BOOLEAN DEFAULT true,
-    logging_channel_id BIGINT
-);
+    cache_category JSONB DEFAULT '{}'::JSONB,
+    calls_category JSONB DEFAULT '{}'::JSONB
+)
 
 CREATE TABLE IF NOT EXISTS voicemaster.leaderboard (
     guild_id BIGINT NOT NULL,
@@ -282,23 +278,3 @@ CREATE TABLE IF NOT EXISTS giveaway_winners (
     PRIMARY KEY (giveaway_id, user_id),
     FOREIGN KEY (giveaway_id) REFERENCES giveaways (message_id) ON DELETE CASCADE
 );
-
-DROP INDEX IF EXISTS idx_voicemaster_activity_timestamp;
-DROP INDEX IF EXISTS idx_voicemaster_activity_user;
-DROP INDEX IF EXISTS idx_voicemaster_activity_channel;
-DROP INDEX IF EXISTS idx_voicemaster_activity_guild;
-DROP INDEX IF EXISTS idx_voicemaster_channels_owner;
-DROP INDEX IF EXISTS idx_voicemaster_channels_guild;
-
-DROP TABLE IF EXISTS voicemaster.activity_log;
-DROP TABLE IF EXISTS voicemaster.channels;
-DROP TABLE IF EXISTS voicemaster.categories;
-DROP TABLE IF EXISTS voicemaster.leaderboard;
-DROP TABLE IF EXISTS voicemaster.configuration;
-
-DROP SCHEMA IF EXISTS voicemaster CASCADE;
-
-DROP TABLE IF EXISTS lastfm_rate_limits;
-DROP TABLE IF EXISTS lastfm_cache;
-DROP TABLE IF EXISTS lastfm;
-
