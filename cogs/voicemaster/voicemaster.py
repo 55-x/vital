@@ -1,5 +1,6 @@
 import discord
 import logging
+import asyncio
 
 
 from discord.ext import commands, tasks
@@ -250,12 +251,43 @@ class VoiceMaster(commands.Cog):
                 )
                 return False
 
-            await before.channel.edit(category=category, reason="VoiceMaster: Sent channel to storage.")
-            await before.channel.set_permissions(
-                before.channel.guild.default_role,
-                view_channel=False,
-                connect=False
-            )
+            try:
+                # Combine edit operations to reduce API calls
+                await before.channel.edit(
+                    category=category,
+                    overwrites={
+                        before.channel.guild.default_role: discord.PermissionOverwrite(
+                            view_channel=False,
+                            connect=False
+                        )
+                    },
+                    reason="VoiceMaster: Sent channel to storage."
+                )
+            except discord.HTTPException as e:
+                if e.code == 50013:  # Missing Permissions
+                    logger.error("Missing permissions to edit channel")
+                    return False
+                elif e.code == 50035:  # Invalid Form Body
+                    logger.error("Invalid edit parameters")
+                    return False
+                elif e.status == 429:  # Rate Limited
+                    logger.warning(f"Rate limited while editing channel, retry after: {e.retry_after}s")
+                    await asyncio.sleep(e.retry_after)
+                    # Try one more time after waiting
+                    await before.channel.edit(
+                        category=category,
+                        overwrites={
+                            before.channel.guild.default_role: discord.PermissionOverwrite(
+                                view_channel=False,
+                                connect=False
+                            )
+                        },
+                        reason="VoiceMaster: Sent channel to storage."
+                    )
+                else:
+                    logger.error(f"Unexpected error while editing channel: {e}")
+                    return False
+
             await self.bot.db.execute(
                 """
                 DELETE FROM voicemaster.channels
@@ -322,27 +354,39 @@ class VoiceMaster(commands.Cog):
             return
 
         try:
-            # Move and rename the channel
-            await available_channel.edit(
-                category=category,
-                name=f"{member.display_name}'s channel",
-                reason="VoiceMaster: Changed the Voice Channel name to the owners."
-            )
+            # Combine permissions into a single overwrites dict
+            overwrites = {
+                member.guild.default_role: discord.PermissionOverwrite(
+                    connect=True,
+                    view_channel=True
+                ),
+                member: discord.PermissionOverwrite(
+                    connect=True,
+                    view_channel=True,
+                    manage_channels=True
+                )
+            }
 
-            # Set up permissions
-            await available_channel.set_permissions(
-                member.guild.default_role,
-                connect=True,
-                view_channel=True,
-                reason="VoiceMaster: Setting default permissions"
-            )
-            await available_channel.set_permissions(
-                member,
-                connect=True,
-                view_channel=True,
-                manage_channels=True,
-                reason="VoiceMaster: Setting owner permissions"
-            )
+            try:
+                # Combine edit operations to reduce API calls
+                await available_channel.edit(
+                    name=f"{member.display_name}'s channel",
+                    category=category,
+                    overwrites=overwrites,
+                    reason="VoiceMaster: Channel setup"
+                )
+            except discord.HTTPException as e:
+                if e.status == 429:  # Rate Limited
+                    logger.warning(f"Rate limited while editing channel, retry after: {e.retry_after}s")
+                    await asyncio.sleep(e.retry_after)
+                    await available_channel.edit(
+                        name=f"{member.display_name}'s channel",
+                        category=category,
+                        overwrites=overwrites,
+                        reason="VoiceMaster: Channel setup"
+                    )
+                else:
+                    raise  # Re-raise other exceptions
 
             # Register the channel in database
             await self.bot.db.execute(
@@ -400,8 +444,13 @@ class VoiceMaster(commands.Cog):
             # Move the member to their new channel
             try:
                 await member.move_to(available_channel)
-            except discord.HTTPException:
-                logger.error(f"Failed to move {member} to their new channel", exc_info=True)
+            except discord.HTTPException as e:
+                if e.status == 429:  # Rate Limited
+                    logger.warning(f"Rate limited while moving member, retry after: {e.retry_after}s")
+                    await asyncio.sleep(e.retry_after)
+                    await member.move_to(available_channel)
+                else:
+                    logger.error(f"Failed to move {member} to their new channel", exc_info=True)
 
         except Exception as error:
             logger.error(f"Failed Channel Operation: {error}", exc_info=True)
