@@ -167,9 +167,9 @@ CREATE TABLE IF NOT EXISTS voicemaster.configuration (
     role_id BIGINT,
     region TEXT,
     bitrate BIGINT,
-    cache_category JSONB DEFAULT '{}'::JSONB,
+    cache_category BIGINT[] DEFAULT '{}'::BIGINT[],
     calls_category JSONB DEFAULT '{}'::JSONB
-)
+);
 
 CREATE TABLE IF NOT EXISTS voicemaster.leaderboard (
     guild_id BIGINT NOT NULL,

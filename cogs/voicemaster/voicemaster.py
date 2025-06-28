@@ -204,48 +204,66 @@ class VoiceMaster(commands.Cog):
         self,
         before: discord.VoiceState,
         guild: int
-    ) -> None:
+    ) -> bool:
         """
         Process the channel storage operation for Voice Master.
+        Returns True if successful, False otherwise.
         """
 
-        cache_category = await self.bot.db.fetchrow(
-            """
-            SELECT cache_category FROM voicemaster.configuration
-            WHERE guild_id = $1
-            """,
-            guild
-        )
-        if not cache_category:
-            logger.error(
-                f"Failed to find cache category for the server."
+        try:
+            result = await self.bot.db.fetchrow(
+                """
+                SELECT cache_category FROM voicemaster.configuration
+                WHERE guild_id = $1
+                """,
+                guild
             )
-            return
+            if not result or not result['cache_category']:
+                logger.error(
+                    f"Failed to find cache categories for the server."
+                )
+                return False
 
-        category = before.channel.guild.get_channel(cache_category)
-        if not category:
-            logger.error(
-                f"Failed to move to storage category(s)", exc_info=True
+            # Get all available cache categories
+            cache_categories = result['cache_category']
+            
+            # Find the first available cache category that exists
+            category = None
+            for cat_id in cache_categories:
+                potential_category = before.channel.guild.get_channel(cat_id)
+                if potential_category:
+                    # Check if this category has space (Discord limit is 50 channels per category)
+                    if len(potential_category.channels) < 50:
+                        category = potential_category
+                        break
+
+            if not category:
+                logger.error(
+                    f"Failed to find an available storage category", exc_info=True
+                )
+                return False
+
+            await before.channel.move(category=category, reason="VoiceMaster: Sent channel to storage.")
+            await before.channel.set_permissions(
+                before.channel.guild.default_role,
+                view_channel=False,
+                connect=False
             )
-            return
+            await self.bot.db.execute(
+                """
+                DELETE FROM voicemaster.channels
+                WHERE channel_id = $1
+                """,
+                before.channel.id
+            )
+            return True
 
-        
-        await before.channel.move(category=category, reason="VoiceMaster: Sent channel to storage.")
-        await before.channel.set_permissions(
-            before.channel.guild.default_role,
-            view_channel=False,
-            connect=False
-        )
-        await self.bot.db.execute(
-            """
-            DELETE FROM voicemaster.channels
-            WHERE channel_id = $1
-            """,
-            before.channel.id
-        )
+        except Exception as error:
+            logger.error(
+                f"Failed Channel Operation: {error}", exc_info=True
+            )
+            return False
 
-
-        
 
     async def channel_operation(
         self,
@@ -257,156 +275,136 @@ class VoiceMaster(commands.Cog):
         Process the channel operation for Voice Master.
         """
 
-        cache_category = await self.bot.db.fetchrow(
+        config = await self.bot.db.fetchrow(
             """
-            SELECT cache_category FROM voicemaster.configuration
-            WHERE guild = $1
-            """,
-            guild
-        )
-
-        voicemaster_category = await self.bot.db.fetchrow(
-            """
-            SELECT calls_category FROM voicemaster.configuration
+            SELECT cache_category, calls_category
+            FROM voicemaster.configuration
             WHERE guild_id = $1
             """,
             guild
         )
+        if not config:
+            logger.error("Failed to find configuration for the server.")
+            return
+
+        # Get the voice calls category
+        category = member.guild.get_channel(config['calls_category'])
+        if not category:
+            logger.error("Failed to find the Channels Category")
+            return
+
+        # Get available channels from all cache categories
+        available_channel = None
+        if config['cache_category']:
+            for cache_cat_id in config['cache_category']:
+                cache_category = member.guild.get_channel(cache_cat_id)
+                if not cache_category:
+                    continue
+                
+                # Find first available channel in this cache category
+                for channel in cache_category.channels:
+                    available_channel = channel
+                    break
+                
+                if available_channel:
+                    break
+
+        if not available_channel:
+            logger.error("No available channels in cache categories")
+            return
 
         try:
-            category = member.guild.get_channel(voicemaster_category)
-            if not category:
-                logger.error(
-                    "VoiceMaster Channels Category: {error}"
-                )
-                raise commands.ChannelNotFound(
-                    "Failed to find the Channels Category, are you sure it exists?"
-                )
-        except Exception as error:
-            logger.error(
-                f"VoiceMaster Channels Category: {error}", exc_info=True
+            # Move and rename the channel
+            await available_channel.move(
+                category=category,
+                reason="VoiceMaster: Move cached channel to Calls Category."
+            )
+            await available_channel.edit(
+                name=f"{member.display_name}'s channel",
+                reason="VoiceMaster: Changed the Voice Channel name to the owners."
             )
 
-        try:
-            cache_category = member.guild.get_channel(cache_category)
-            if not cache_category:
-                logger.error(
-                    "VoiceMaster Cache Category: {error}"
-                )
-                raise commands.ChannelNotFound(
-                    "Failed to find the Cache Category, are you sure it exists?"
-                )
-        except Exception as error:
-            logger.error(
-                f"VoiceMaster Category: {error}", exc_info=True
+            # Set up permissions
+            await available_channel.set_permissions(
+                member.guild.default_role,
+                connect=True,
+                view_channel=True,
+                reason="VoiceMaster: Setting default permissions"
+            )
+            await available_channel.set_permissions(
+                member,
+                connect=True,
+                view_channel=True,
+                manage_channels=True,
+                reason="VoiceMaster: Setting owner permissions"
+            )
+
+            # Register the channel in database
+            await self.bot.db.execute(
+                """
+                INSERT INTO voicemaster.channels (guild_id, channel_id, owner_id)
+                VALUES ($1, $2, $3)
+                """,
+                member.guild.id,
+                available_channel.id,
+                member.id
+            )
+
+            # Send control messages
+            voice_embed = discord.Embed(
+                title="Voice Controls",
+                description="Click the buttons below to control your voice channel.",
+                color=discord.Color.default()
+            )
+            voice_embed.add_field(
+                name="Button Controls",
+                value=f"{config.Emote.Interface.lock} — `Lock`\n{config.Emote.Interface.unlock} — `Unlock`\n{config.Emote.Interface.permit} — `Permit`\n{config.Emote.Interface.reject} — `Reject`\n{config.Emote.Interface.limit} — `Limit`\n{config.Emote.Interface.rename} — `Rename`",
+                inline=False
+            )
+            voice_embed.set_thumbnail(url=member.guild.icon)
+            voice_embed.set_author(name=member.guild.name, icon_url=member.guild.icon)
+
+            controls_msg = await available_channel.send(
+                content=member.mention,
+                embed=voice_embed,
+                view=VoiceControlsView(self.bot)
             )
             
-        new_channel = 0
-
-        try:
-            for channel in cache_category.channels:
-                if new_channel == 0:
-                    new_channel += 1
-                    try:
-                        await channel.move(
-                            category=category,
-                            reason="VoiceMaster: Move cached channel to Calls Category.",
-                        )
-                        await channel.edit(
-                            name=f"{member.display_name}'s channel",
-                            reason="VoiceMaster: Changed the Voice Channel name to the owners."
-                        )
-                    except Exception as error:
-                        logger.error(
-                            f"Failed"
-                        )
-                    default_permissions = discord.PermissionOverwrite(
-                        member.guild.default_role,
-                        connect=True,
-                        view_channel=True
-                    )
-                    owner_permissions = discord.PermissionOverwrite(
-                        member,
-                        connect=True,
-                        view_channel=True,
-                    )
-
-                    await self.bot.db.execute(
-                        """
-                        INSERT INTO voicemaster.channels (guild_id, channel_id, owner_id)
-                        VALUES ($1, $2, $3)
-                        """,
-                        member.guild.id,
-                        channel.id,
-                        member.id
-                    )
-                    try:
-                        await channel.set_permissions(
-                            permissions=default_permissions
-                        )
-                        await channel.set_permissions(
-                            permissions=owner_permissions
-                        )
-                    except Exception as error:
-                        logger.error(
-                           f"Failed to set permissions for the channel: {channel.id}"
-                        )
-                        raise commands.BotMissingPermissions(
-                            f"Failed to set channel permissions, does vital have permissions?"
-                        )
-                    
-                    voice_embed = discord.Embed(
-                        title="Voice Controls",
-                        description="Click the buttons below to control your voice channel.",
-                        color=discord.Color.default()
-                    )
-                    voice_embed.add_field(
-                        name="Button Controls",
-                        value=f"{config.Emote.Interface.lock} — `Lock`\n{config.Emote.Interface.unlock} — `Unlock`\n{config.Emote.Interface.permit} — `Permit`\n{config.Emote.Interface.reject} — `Reject`\n{config.Emote.Interface.limit} — `Limit`\n{config.Emote.Interface.rename} — `Rename`",
-                        inline=False
-                    )
-                    voice_embed.set_thumbnail(url=member.guild.icon)
-                    voice_embed.set_author(name=member.guild.name, icon_url=member.guild.icon)
-
-                    await channel.send(
-                        content=member.mention,
-                        embed=voice_embed,
-                        view=VoiceControlsView(self.bot)
-                    )
-                    
-                    booster_embed = discord.Embed(
-                        title="Booster Controls",
-                        description="Exclusive controls for server boosters. Use these buttons to manage advanced voice channel settings.",
-                        color=discord.Color.default()
-                    )
-                    booster_embed.add_field(
-                        name="Available Controls",
-                        value=f"{config.Emote.Interface.mute} — `Server Mute`",
-                        inline=False
-                    )
-                    booster_embed.set_thumbnail(url=member.guild.icon)
-                    booster_embed.set_author(name=member.guild.name, icon_url=member.guild.icon)
-                    
-                    await channel.send(
-                        embed=booster_embed,
-                        view=BoosterControlsView(self.bot)
-                    )
-
-                    await channel.send(
-                        content="# /late in status for screenshare & camera permissions"
-                    )
-
-                    try:
-                        await member.move_to(channel)
-                    except Exception as error:
-                        logger.error(
-                            f"Failed to drag member to the voice channel: {error}", exc_info=True
-                        )
-                    
-        except Exception as error:
-            logger.error(
-                f"Failed Channel Operation: {error}", exc_info=True
+            booster_embed = discord.Embed(
+                title="Booster Controls",
+                description="Exclusive controls for server boosters. Use these buttons to manage advanced voice channel settings.",
+                color=discord.Color.default()
             )
+            booster_embed.add_field(
+                name="Available Controls",
+                value=f"{config.Emote.Interface.mute} — `Server Mute`",
+                inline=False
+            )
+            booster_embed.set_thumbnail(url=member.guild.icon)
+            booster_embed.set_author(name=member.guild.name, icon_url=member.guild.icon)
+            
+            await available_channel.send(
+                embed=booster_embed,
+                view=BoosterControlsView(self.bot)
+            )
+
+            await available_channel.send(
+                content="# /late in status for screenshare & camera permissions"
+            )
+
+            # Move the member to their new channel
+            try:
+                await member.move_to(available_channel)
+            except discord.HTTPException:
+                logger.error(f"Failed to move {member} to their new channel", exc_info=True)
+
+        except Exception as error:
+            logger.error(f"Failed Channel Operation: {error}", exc_info=True)
+            try:
+                # Attempt to clean up if something went wrong
+                await available_channel.delete()
+            except:
+                pass
 
 
     @Cog.listener("on_voice_state_update")
@@ -1538,6 +1536,116 @@ class VoiceMaster(commands.Cog):
             await ctx.approve(
                 f"I have reset the voice chat leaderboard."
             )
+
+    @voicemaster.group(
+        name="cache",
+        invoke_without_command=True
+    )
+    @commands.has_permissions(administrator=True)
+    async def voicemaster_cache(self, ctx: VitalContext):
+        """
+        Manage cache categories for voice channels
+        """
+        result = await self.bot.db.fetchrow(
+            """
+            SELECT cache_category FROM voicemaster.configuration
+            WHERE guild_id = $1
+            """,
+            ctx.guild.id
+        )
+
+        if not result or not result['cache_category']:
+            return await ctx.warn("No cache categories configured.")
+
+        categories = []
+        for cat_id in result['cache_category']:
+            category = ctx.guild.get_channel(cat_id)
+            if category:
+                channel_count = len(category.channels)
+                categories.append(f"{category.mention} (`{channel_count}/50` channels)")
+            else:
+                categories.append(f"Unknown Category (`{cat_id}`)")
+
+        embed = discord.Embed(
+            title="Cache Categories",
+            description="\n".join(categories) or "No valid cache categories found.",
+            color=config.Color.default
+        )
+        await ctx.send(embed=embed)
+
+    @voicemaster_cache.command(
+        name="add",
+        usage="<category>",
+        example="#Storage"
+    )
+    @commands.has_permissions(administrator=True)
+    async def voicemaster_cache_add(self, ctx: VitalContext, *, category: discord.CategoryChannel):
+        """
+        Add a new cache category
+        """
+        result = await self.bot.db.fetchrow(
+            """
+            SELECT cache_category FROM voicemaster.configuration
+            WHERE guild_id = $1
+            """,
+            ctx.guild.id
+        )
+
+        if not result:
+            return await ctx.warn("Server is not configured for VoiceMaster.")
+
+        current_categories = result['cache_category'] or []
+        
+        if category.id in current_categories:
+            return await ctx.warn(f"{category.mention} is already a cache category.")
+
+        await self.bot.db.execute(
+            """
+            UPDATE voicemaster.configuration
+            SET cache_category = array_append(cache_category, $2)
+            WHERE guild_id = $1
+            """,
+            ctx.guild.id,
+            category.id
+        )
+
+        await ctx.approve(f"Added {category.mention} as a cache category.")
+
+    @voicemaster_cache.command(
+        name="remove",
+        usage="<category>",
+        example="#Storage"
+    )
+    @commands.has_permissions(administrator=True)
+    async def voicemaster_cache_remove(self, ctx: VitalContext, *, category: discord.CategoryChannel):
+        """
+        Remove a cache category
+        """
+        result = await self.bot.db.fetchrow(
+            """
+            SELECT cache_category FROM voicemaster.configuration
+            WHERE guild_id = $1
+            """,
+            ctx.guild.id
+        )
+
+        if not result or not result['cache_category']:
+            return await ctx.warn("No cache categories configured.")
+
+        if category.id not in result['cache_category']:
+            return await ctx.warn(f"{category.mention} is not a cache category.")
+
+        await self.bot.db.execute(
+            """
+            UPDATE voicemaster.configuration
+            SET cache_category = array_remove(cache_category, $2)
+            WHERE guild_id = $1
+            """,
+            ctx.guild.id,
+            category.id
+        )
+
+        await ctx.approve(f"Removed {category.mention} from cache categories.")
 
 
 
