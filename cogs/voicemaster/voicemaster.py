@@ -3,7 +3,7 @@ import logging
 
 
 from discord.ext import commands, tasks
-from discord.ext.commands import Cog, command, group
+from discord.ext.commands import Cog, command, group, has_permissions
 
 from typing import Dict, List, Any, Optional, cast
 from collections import defaultdict
@@ -13,9 +13,10 @@ from datetime import timedelta
 from library import config
 from library.vital import VitalSuper
 from library.utilities.context import VitalContext
+from library.tools import ratelimiter, Bitrate, Region
 from .ui import BoosterControlsView, VoiceControlsView
 
-from discord.utils import utcnow
+from discord.utils import utcnow, format_dt
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -27,6 +28,8 @@ formatter = logging.Formatter(
 class VoiceMaster(commands.Cog):    
     def __init__(self, bot: VitalSuper) -> None:
         self.bot: VitalSuper = bot
+        self.bot.add_view(VoiceControlsView(bot))
+        self.bot.add_view(BoosterControlsView(bot))
 
     async def cog_load(self) -> None:
         try:
@@ -63,8 +66,12 @@ class VoiceMaster(commands.Cog):
             "voicemaster leaderboard top10",
             "voicemaster unlock all",
             "voicemaster resend interface",
-            "voicemaster cache channel",
-            "voicemaster cache category",
+            "voicemaster cache",
+            "voicemaster cache add",
+            "voicemaster cache remove",
+            "voicemaster calls",
+            "voicemaster calls add",
+            "voicemaster calls remove",
             "voicemaster totalvcs",
             "voicemaster totalinvc",
             "drag", "drag all", "drag private",
@@ -275,7 +282,7 @@ class VoiceMaster(commands.Cog):
         Process the channel operation for Voice Master.
         """
 
-        config = await self.bot.db.fetchrow(
+        configuration = await self.bot.db.fetchrow(
             """
             SELECT cache_category, calls_category
             FROM voicemaster.configuration
@@ -283,12 +290,13 @@ class VoiceMaster(commands.Cog):
             """,
             guild
         )
-        if not config:
+        if not configuration:
             logger.error("Failed to find configuration for the server.")
             return
 
         # Get the voice calls category
-        category = member.guild.get_channel(config['calls_category'])
+        channel = member.guild.get_channel(configuration['channel_id'])
+        category = member.guild.get_channel(channel.category.id)
         if not category:
             logger.error("Failed to find the Channels Category")
             return
@@ -296,7 +304,7 @@ class VoiceMaster(commands.Cog):
         # Get available channels from all cache categories
         available_channel = None
         if config['cache_category']:
-            for cache_cat_id in config['cache_category']:
+            for cache_cat_id in configuration['cache_category']:
                 cache_category = member.guild.get_channel(cache_cat_id)
                 if not cache_category:
                     continue
@@ -496,7 +504,6 @@ class VoiceMaster(commands.Cog):
         leaderboard = await category.create_text_channel("Leaderboard")
         voice_controls = await category.create_text_channel("Voice-Controls")
         voice_calls = await ctx.guild.create_category("Voice Calls")
-        unmute = await category.create_voice_channel("Unmute Yourself")
         channel = await category.create_voice_channel("Join To Create")
 
         unmute_permission = discord.PermissionOverwrite(
@@ -512,8 +519,6 @@ class VoiceMaster(commands.Cog):
             send_messages_in_threads=False,
         )
 
-
-        await unmute.set_permissions(ctx.guild.default_role, overwrite=unmute_permission)
         await voice_controls.set_permissions(ctx.guild.default_role, overwrite=overwrite)
         await leaderboard.set_permissions(ctx.guild.default_role, overwrite=overwrite)
 
@@ -587,16 +592,14 @@ class VoiceMaster(commands.Cog):
                 category_id,
                 controls_id,
                 leaderboard_id,
-                channel_id,
-                unmute_channel_id
-            ) VALUES ($1, $2, $3, $4, $5, $6)
+                channel_id
+            ) VALUES ($1, $2, $3, $4, $5)
             """,
             ctx.guild.id,
             voice_calls.id,
             voice_controls.id,
             leaderboard_embed.id,
             channel.id,
-            unmute.id,
         )
 
         return await ctx.approve(
@@ -685,7 +688,7 @@ class VoiceMaster(commands.Cog):
             """
             DELETE FROM voicemaster.configuration
             WHERE guild_id = $1
-            RETURNING category_id, controls_id, unmute_channel_id, channel_id
+            RETURNING category_id, controls_id, channel_id
             """,
             ctx.guild.id,
         ):
@@ -715,15 +718,11 @@ class VoiceMaster(commands.Cog):
         Redirect voice channels to custom category
         """
 
-        permissions = ctx.author.guild_permissions.manage_guild
-        if not permissions:
-            return await ctx.warn(config.ResponseMessages.no_permissions + "`manage_guild`")
-
         try:
             await self.bot.db.execute(
                 """
                 UPDATE voicemaster.configuration
-                SET category_id = $2
+                SET calls_category = $2
                 WHERE guild_id = $1
                 """,
                 ctx.guild.id,
@@ -1219,7 +1218,7 @@ class VoiceMaster(commands.Cog):
         aliases=['d', 'move'],
         invoke_without_command=True
     )
-    @commands.cooldown(1, 2.5, discord.BucketType.guild)
+    @commands.cooldown(1, 2.5, commands.BucketType.guild)
     async def drag(self, ctx: VitalContext, users: commands.Greedy[discord.Member] = None):
         """
         Drag a user(s) from one channel to another
@@ -1646,6 +1645,117 @@ class VoiceMaster(commands.Cog):
         )
 
         await ctx.approve(f"Removed {category.mention} from cache categories.")
+
+
+    @voicemaster.group(
+        name="calls",
+        invoke_without_command=True
+    )
+    @commands.has_permissions(administrator=True) 
+    async def voicemaster_calls(self, ctx: VitalContext):
+        """
+        Manage voice calls categories for voice channels
+        """
+        result = await self.bot.db.fetchrow(
+            """
+            SELECT calls_category FROM voicemaster.configuration
+            WHERE guild_id = $1
+            """,
+            ctx.guild.id
+        )
+
+        if not result or not result['calls_category']:
+            return await ctx.warn("No calls categories configured.")
+
+        categories = []
+        for cat_id in result['calls_category']:
+            category = ctx.guild.get_channel(cat_id)
+            if category:
+                channel_count = len(category.channels)
+                categories.append(f"{category.mention} (`{channel_count}/50` channels)")
+            else:
+                categories.append(f"Unknown Category (`{cat_id}`)")
+
+        embed = discord.Embed(
+            title="Voice Calls Categories", 
+            description="\n".join(categories) or "No valid calls categories found.",
+            color=config.Color.default
+        )
+        await ctx.send(embed=embed)
+
+    @voicemaster_calls.command(
+        name="add",
+        usage="<category>",
+        example="#Voice Calls"
+    )
+    @commands.has_permissions(administrator=True)
+    async def voicemaster_calls_add(self, ctx: VitalContext, *, category: discord.CategoryChannel):
+        """
+        Add a new calls category
+        """
+        result = await self.bot.db.fetchrow(
+            """
+            SELECT calls_category FROM voicemaster.configuration
+            WHERE guild_id = $1
+            """,
+            ctx.guild.id
+        )
+
+        if not result:
+            return await ctx.warn("Server is not configured for VoiceMaster.")
+
+        current_categories = result['calls_category'] or []
+        
+        if category.id in current_categories:
+            return await ctx.warn(f"{category.mention} is already a calls category.")
+
+        await self.bot.db.execute(
+            """
+            UPDATE voicemaster.configuration
+            SET calls_category = array_append(calls_category, $2)
+            WHERE guild_id = $1
+            """,
+            ctx.guild.id,
+            category.id
+        )
+
+        await ctx.approve(f"Added {category.mention} as a calls category.")
+
+    @voicemaster_calls.command(
+        name="remove",
+        usage="<category>",
+        example="#Voice Calls"
+    )
+    @commands.has_permissions(administrator=True)
+    async def voicemaster_calls_remove(self, ctx: VitalContext, *, category: discord.CategoryChannel):
+        """
+        Remove a calls category
+        """
+        result = await self.bot.db.fetchrow(
+            """
+            SELECT calls_category FROM voicemaster.configuration
+            WHERE guild_id = $1
+            """,
+            ctx.guild.id
+        )
+
+        if not result or not result['calls_category']:
+            return await ctx.warn("No calls categories configured.")
+
+        if category.id not in result['calls_category']:
+            return await ctx.warn(f"{category.mention} is not a calls category.")
+
+        await self.bot.db.execute(
+            """
+            UPDATE voicemaster.configuration
+            SET calls_category = array_remove(calls_category, $2)
+            WHERE guild_id = $1
+            """,
+            ctx.guild.id,
+            category.id
+        )
+
+        await ctx.approve(f"Removed {category.mention} from calls categories.")
 
 
 
