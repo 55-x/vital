@@ -1,6 +1,7 @@
 import discord
 import logging
 import asyncio
+import random
 
 
 from discord.ext import commands, tasks
@@ -210,7 +211,7 @@ class VoiceMaster(commands.Cog):
 
     async def channel_storage(
         self,
-        before: discord.VoiceState,
+        before: discord.VoiceChannel,
         guild: int
     ) -> bool:
         """
@@ -227,80 +228,79 @@ class VoiceMaster(commands.Cog):
                 guild
             )
             if not result or not result['cache_category']:
-                logger.error(
-                    f"Failed to find cache categories for the server."
-                )
+                logger.error("Failed to find cache categories for the server.")
                 return False
 
-            # Get all available cache categories
-            cache_categories = result['cache_category']
-            
-            # Find the first available cache category that exists
-            category = None
-            for cat_id in cache_categories:
-                potential_category = before.channel.guild.get_channel(cat_id)
-                if potential_category:
-                    # Check if this category has space (Discord limit is 50 channels per category)
-                    if len(potential_category.channels) < 50:
-                        category = potential_category
-                        break
+            # Get all valid cache categories with space available
+            valid_categories = []
+            for cat_id in result['cache_category']:
+                category = before.guild.get_channel(cat_id)
+                if category and len(category.channels) < 50:
+                    valid_categories.append(category)
 
-            if not category:
-                logger.error(
-                    f"Failed to find an available storage category", exc_info=True
-                )
+            if not valid_categories:
+                logger.error("No cache categories available with space")
                 return False
+
+            # Randomly select a category
+            target_category = random.choice(valid_categories)
+
+            # Set up permissions dict
+            overwrites = {
+                before.guild.default_role: discord.PermissionOverwrite(
+                    view_channel=False,
+                    connect=False
+                )
+            }
 
             try:
-                # Combine edit operations to reduce API calls
-                await before.channel.edit(
-                    category=category,
-                    overwrites={
-                        before.channel.guild.default_role: discord.PermissionOverwrite(
-                            view_channel=False,
-                            connect=False
-                        )
-                    },
-                    reason="VoiceMaster: Sent channel to storage."
+                # Add a small delay to avoid rate limits
+                await asyncio.sleep(0.5)
+                
+                # Bulk edit the channel
+                await before.edit(
+                    category=target_category,
+                    overwrites=overwrites,
+                    sync_permissions=False,
+                    reason="VoiceMaster: Channel Storage"
                 )
+
             except discord.HTTPException as e:
-                if e.code == 50013:  # Missing Permissions
+                if e.code == 50013:
                     logger.error("Missing permissions to edit channel")
                     return False
-                elif e.code == 50035:  # Invalid Form Body
-                    logger.error("Invalid edit parameters")
-                    return False
-                elif e.status == 429:  # Rate Limited
-                    logger.warning(f"Rate limited while editing channel, retry after: {e.retry_after}s")
-                    await asyncio.sleep(e.retry_after)
-                    # Try one more time after waiting
-                    await before.channel.edit(
-                        category=category,
-                        overwrites={
-                            before.channel.guild.default_role: discord.PermissionOverwrite(
-                                view_channel=False,
-                                connect=False
-                            )
-                        },
-                        reason="VoiceMaster: Sent channel to storage."
-                    )
+                elif e.status == 429:
+                    # Handle rate limit by waiting and retrying once
+                    retry_after = e.retry_after if hasattr(e, 'retry_after') else 5
+                    await asyncio.sleep(retry_after)
+                    
+                    try:
+                        await before.edit(
+                            category=target_category,
+                            overwrites=overwrites,
+                            sync_permissions=False,
+                            reason="VoiceMaster: Channel Storage (Retry)"
+                        )
+                    except Exception as e:
+                        logger.error(f"Failed to edit channel after rate limit: {e}")
+                        return False
                 else:
-                    logger.error(f"Unexpected error while editing channel: {e}")
+                    logger.error(f"Failed to edit channel: {e}")
                     return False
 
+            # Update database
             await self.bot.db.execute(
                 """
                 DELETE FROM voicemaster.channels
                 WHERE channel_id = $1
                 """,
-                before.channel.id
+                before.id
             )
+
             return True
 
         except Exception as error:
-            logger.error(
-                f"Failed Channel Operation: {error}", exc_info=True
-            )
+            logger.error(f"Channel storage failed: {error}", exc_info=True)
             return False
 
 
@@ -316,7 +316,7 @@ class VoiceMaster(commands.Cog):
 
         configuration = await self.bot.db.fetchrow(
             """
-            SELECT cache_category, calls_category, channel_id
+            SELECT cache_category, calls_category, category_id
             FROM voicemaster.configuration
             WHERE guild_id = $1
             """,
@@ -327,8 +327,7 @@ class VoiceMaster(commands.Cog):
             return
 
         # Get the voice calls category
-        channel = member.guild.get_channel(configuration['channel_id'])
-        category = member.guild.get_channel(channel.category.id)
+        category = member.guild.get_channel(configuration['category_id'])
         if not category:
             logger.error("Failed to find the Channels Category")
             return
@@ -768,7 +767,7 @@ class VoiceMaster(commands.Cog):
             await self.bot.db.execute(
                 """
                 UPDATE voicemaster.configuration
-                SET calls_category = $2
+                SET category_id = $2
                 WHERE guild_id = $1
                 """,
                 ctx.guild.id,
