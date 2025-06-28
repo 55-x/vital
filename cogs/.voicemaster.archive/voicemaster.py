@@ -353,7 +353,45 @@ class VoiceMaster(commands.Cog):
             return
 
         try:
-            # Combine permissions into a single overwrites dict
+            # Step 1: Move to category first
+            try:
+                await available_channel.edit(
+                    category=category,
+                    reason="VoiceMaster: Moving channel to voice category"
+                )
+                await asyncio.sleep(2)  # Add delay between operations
+            except discord.HTTPException as e:
+                if e.status == 429:
+                    retry_after = e.retry_after
+                    logger.warning(f"Rate limited while moving channel, waiting {retry_after}s")
+                    await asyncio.sleep(retry_after)
+                    await available_channel.edit(
+                        category=category,
+                        reason="VoiceMaster: Moving channel to voice category"
+                    )
+                else:
+                    raise
+
+            # Step 2: Update name
+            try:
+                await available_channel.edit(
+                    name=f"{member.display_name}'s channel",
+                    reason="VoiceMaster: Setting channel name"
+                )
+                await asyncio.sleep(2)  # Add delay between operations
+            except discord.HTTPException as e:
+                if e.status == 429:
+                    retry_after = e.retry_after
+                    logger.warning(f"Rate limited while renaming channel, waiting {retry_after}s")
+                    await asyncio.sleep(retry_after)
+                    await available_channel.edit(
+                        name=f"{member.display_name}'s channel",
+                        reason="VoiceMaster: Setting channel name"
+                    )
+                else:
+                    raise
+
+            # Step 3: Set permissions
             overwrites = {
                 member.guild.default_role: discord.PermissionOverwrite(
                     connect=True,
@@ -367,25 +405,22 @@ class VoiceMaster(commands.Cog):
             }
 
             try:
-                # Combine edit operations to reduce API calls
                 await available_channel.edit(
-                    name=f"{member.display_name}'s channel",
-                    category=category,
                     overwrites=overwrites,
-                    reason="VoiceMaster: Channel setup"
+                    reason="VoiceMaster: Setting permissions"
                 )
+                await asyncio.sleep(2)  # Add delay between operations
             except discord.HTTPException as e:
-                if e.status == 429:  # Rate Limited
-                    logger.warning(f"Rate limited while editing channel, retry after: {e.retry_after}s")
-                    await asyncio.sleep(e.retry_after)
+                if e.status == 429:
+                    retry_after = e.retry_after
+                    logger.warning(f"Rate limited while setting permissions, waiting {retry_after}s")
+                    await asyncio.sleep(retry_after)
                     await available_channel.edit(
-                        name=f"{member.display_name}'s channel",
-                        category=category,
                         overwrites=overwrites,
-                        reason="VoiceMaster: Channel setup"
+                        reason="VoiceMaster: Setting permissions"
                     )
                 else:
-                    raise  # Re-raise other exceptions
+                    raise
 
             # Register the channel in database
             await self.bot.db.execute(
@@ -412,6 +447,7 @@ class VoiceMaster(commands.Cog):
             voice_embed.set_thumbnail(url=member.guild.icon)
             voice_embed.set_author(name=member.guild.name, icon_url=member.guild.icon)
 
+            await asyncio.sleep(1)  # Add small delay before sending messages
             controls_msg = await available_channel.send(
                 content=member.mention,
                 embed=voice_embed,
@@ -431,22 +467,26 @@ class VoiceMaster(commands.Cog):
             booster_embed.set_thumbnail(url=member.guild.icon)
             booster_embed.set_author(name=member.guild.name, icon_url=member.guild.icon)
             
+            await asyncio.sleep(1)  # Add small delay between messages
             await available_channel.send(
                 embed=booster_embed,
                 view=BoosterControlsView(self.bot)
             )
 
+            await asyncio.sleep(1)  # Add small delay between messages
             await available_channel.send(
                 content="# /late in status for screenshare & camera permissions"
             )
 
             # Move the member to their new channel
             try:
+                await asyncio.sleep(1)  # Add small delay before moving member
                 await member.move_to(available_channel)
             except discord.HTTPException as e:
-                if e.status == 429:  # Rate Limited
-                    logger.warning(f"Rate limited while moving member, retry after: {e.retry_after}s")
-                    await asyncio.sleep(e.retry_after)
+                if e.status == 429:
+                    retry_after = e.retry_after
+                    logger.warning(f"Rate limited while moving member, waiting {retry_after}s")
+                    await asyncio.sleep(retry_after)
                     await member.move_to(available_channel)
                 else:
                     logger.error(f"Failed to move {member} to their new channel", exc_info=True)
