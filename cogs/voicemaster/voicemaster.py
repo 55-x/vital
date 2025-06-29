@@ -101,7 +101,6 @@ class VoiceMaster(commands.Cog):
             if not self.tasks_started:
                 if hasattr(tasks, 'loop'):
                     self.setup_tasks.start()
-                    self.voicemaster_leaderboard_sync.start()
                     self.performance_metrics.start()
                     self.cleanup_cache.start()
                 else:
@@ -122,7 +121,6 @@ class VoiceMaster(commands.Cog):
             if self.tasks_started:
                 if hasattr(tasks, 'loop'):
                     self.setup_tasks.cancel()
-                    self.voicemaster_leaderboard_sync.cancel()
                     self.performance_metrics.cancel()
                     self.cleanup_cache.cancel()
                 self.tasks_started = False
@@ -454,7 +452,7 @@ class VoiceMaster(commands.Cog):
         except Exception as e:
             logger.error(f"Error logging performance metrics: {e}", exc_info=True)
 
-    @command(name="voicemaster", invoke_without_command=True)
+    @group(name="voicemaster", invoke_without_command=True)
     async def voicemaster(self, ctx: VitalContext):
         """
         Manage the voicemaster module.
@@ -1703,7 +1701,7 @@ class VoiceMaster(commands.Cog):
             configuration = await self.bot.db.fetchrow(
                 """
                 SELECT * FROM voicemaster.configuration 
-                WHERE guild_id = $1 AND join_to_create = $2
+                WHERE guild_id = $1 AND channel_id = $2
                 """,
                 member.guild.id,
                 after.channel.id,
