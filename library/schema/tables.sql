@@ -230,7 +230,7 @@ CREATE INDEX IF NOT EXISTS idx_voicemaster_activity_guild ON voicemaster.activit
 CREATE INDEX IF NOT EXISTS idx_voicemaster_activity_channel ON voicemaster.activity_log(channel_id);
 CREATE INDEX IF NOT EXISTS idx_voicemaster_activity_user ON voicemaster.activity_log(user_id);
 CREATE INDEX IF NOT EXISTS idx_voicemaster_activity_timestamp ON voicemaster.activity_log(timestamp);
-
+ 
 -- Add foreign key constraints
 ALTER TABLE voicemaster.channels
     ADD CONSTRAINT fk_voicemaster_channels_guild
