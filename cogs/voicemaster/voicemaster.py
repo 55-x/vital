@@ -16,7 +16,7 @@ try:
     import asyncpg
     from asyncpg.pool import Pool
     from asyncpg.connection import Connection
-    from asyncpg.record import Record
+    from asyncpg import Record
 except ImportError:
     asyncpg = None
     Pool = Connection = Record = None
@@ -83,7 +83,7 @@ class VoiceMaster(commands.Cog):
         self.unmute_moves: Set[int] = set()
         self.worker_manager = WorkerManager(bot, config.WORKER_TOKENS)
         self.cooldowns = {}
-        self._db_pool: Optional[Pool] = None
+        self._db_pool = Pool
         self.db_retry_interval = 30  # seconds
         self.operation_times: Dict[str, List[float]] = defaultdict(list)
         self.channel_cache: Dict[int, Dict[str, Any]] = {}
@@ -454,6 +454,14 @@ class VoiceMaster(commands.Cog):
         except Exception as e:
             logger.error(f"Error logging performance metrics: {e}", exc_info=True)
 
+    @command(name="voicemaster", invoke_without_command=True)
+    async def voicemaster(self, ctx: VitalContext):
+        """
+        Manage the voicemaster module.
+        """
+
+        return await ctx.send_help()
+
     @voicemaster.command(name="setup")
     @cooldown(1, 30, BucketType.guild)
     @commands.has_permissions(manage_guild=True)
@@ -583,13 +591,6 @@ class VoiceMaster(commands.Cog):
         return await ctx.approve(
             "Finished setting up the **VoiceMaster** channels. A category and two channels have been created, you can move the channels or rename them if you want."
         )
-
-    @voicemaster.command(
-        name="tomato"
-    )
-    async def voicemaster_tomato(self, ctx: VitalContext):
-        if ctx.author.id == 1315413881157586965:
-            return await ctx.invoke(self.voicemaster_claim)
     
     @voicemaster.command(
         name="resendinterface",
