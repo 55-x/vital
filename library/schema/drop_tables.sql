@@ -4,19 +4,29 @@ DROP TABLE IF EXISTS lastfm_cache;
 DROP TABLE IF EXISTS lastfm;
 
 --- Drop VoiceMaster tables ---
+-- Drop indexes first
 DROP INDEX IF EXISTS idx_voicemaster_activity_timestamp;
 DROP INDEX IF EXISTS idx_voicemaster_activity_user;
 DROP INDEX IF EXISTS idx_voicemaster_activity_channel;
 DROP INDEX IF EXISTS idx_voicemaster_activity_guild;
 DROP INDEX IF EXISTS idx_voicemaster_channels_owner;
 DROP INDEX IF EXISTS idx_voicemaster_channels_guild;
+DROP INDEX IF EXISTS idx_voicemaster_channels_active;
+DROP INDEX IF EXISTS idx_voicemaster_leaderboard_time;
 
+-- Drop triggers
+DROP TRIGGER IF EXISTS update_voicemaster_configuration_updated_at ON voicemaster.configuration;
+
+-- Drop functions
+DROP FUNCTION IF EXISTS update_updated_at_column();
+
+-- Drop tables in correct order (respecting foreign key constraints)
 DROP TABLE IF EXISTS voicemaster.activity_log;
 DROP TABLE IF EXISTS voicemaster.channels;
-DROP TABLE IF EXISTS voicemaster.categories;
 DROP TABLE IF EXISTS voicemaster.leaderboard;
 DROP TABLE IF EXISTS voicemaster.configuration;
 
+-- Finally drop the schema
 DROP SCHEMA IF EXISTS voicemaster CASCADE;
 
 --- Drop Music tables ---
