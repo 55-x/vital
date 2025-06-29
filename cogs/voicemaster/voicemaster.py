@@ -2164,7 +2164,7 @@ class VoiceMaster(commands.Cog):
             # Get configuration
             configuration = await self.bot.db.fetchrow(
                 """
-                SELECT category_id, bitrate, user_limit, role_id
+                SELECT category_id, bitrate, user_limit, role_id, channel_id
                 FROM voicemaster.configuration
                 WHERE guild_id = $1
                 """,
@@ -2175,9 +2175,9 @@ class VoiceMaster(commands.Cog):
                 logger.error(f"No configuration found for guild {guild_id}")
                 return
                 
-            # Get category
-            category = member.guild.get_channel(configuration['category_id'])
-            if not category:
+            # Get join-to-create category
+            join_category = member.guild.get_channel(configuration['category_id'])
+            if not join_category:
                 logger.error(f"Category {configuration['category_id']} not found in guild {guild_id}")
                 return
                 
@@ -2218,12 +2218,12 @@ class VoiceMaster(commands.Cog):
                 except discord.HTTPException:
                     pass
                 return
-                
-            # Queue channel creation to worker
+
+            # Let the worker handle category management and channel creation
             channel_id = await self.worker_manager.create_voice_channel(
                 guild_id=guild_id,
                 member_id=member.id,
-                category_id=category.id,
+                category_id=join_category.id,
                 name=f"{member.display_name}'s channel"
             )
             
