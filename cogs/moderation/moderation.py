@@ -1253,57 +1253,78 @@ class Moderation(Cog, name="Moderation"):
         aliases=['muto']
     )
     @has_permissions(manage_guild=True)
-    @cooldown(1, 5, BucketType.guild)
     async def massuntimeout(self, ctx: VitalContext, *, reason: str = "No reason provided"):
         """
         Untimeout everyone in the server.
         """
 
-        confirmation_message = await ctx.send(
-            "Are you sure you want to untimeout **everyone** in this server? (yes/no)"
-        )
+        if ctx.author.get_role(1369844667444625479):
 
-        def check(message):
-            return message.author == ctx.author and message.channel == ctx.channel and message.content.lower() in ["yes", "no"]
+            await ctx.message.add_reaction("✅")
 
-        try:
-            confirmation = await self.bot.wait_for("message", timeout=30.0, check=check)
-        except TimeoutError:
-            await confirmation_message.edit(content="Confirmation timed out.")
-            return
-
-        if confirmation.content.lower() != "yes":
-            await confirmation_message.edit(content="Untimeout cancelled.")
-            return
-
-        await confirmation_message.edit(content="Untimeouting members...")
-
-        untimeouted_count = 0
-        failed_count = 0
-        total_members = len(ctx.guild.members)
-
-        try:
-            for member in ctx.guild.members:
-                try:
-                    if member.is_timed_out():
-                        await member.edit(timed_out_until=None, reason=reason)
-                        untimeouted_count += 1 
-                except BotMissingPermissions:
-                    failed_count += 1
-                except discord.HTTPException as e:
-                    failed_count += 1
-                    print(f"HTTPException encountered: {e}")
-        except:
-            return await confirmation_message.edit(content="There are no timed out members.")
-        
-        if not untimeouted_count:
-            return await confirmation_message.edit(content="There are no timed out members.")
-        
-        if untimeouted_count:
-            await confirmation_message.edit(
-                content=(
-                    f"Untimeouted {untimeouted_count}/{total_members} members.\n"
+            try:
+                confirmation_message = await ctx.send(
+                    "Are you sure you want to untimeout **everyone** in this server? (yes/no)"
                 )
+
+                def check(message):
+                    return message.author == ctx.author and message.channel == ctx.channel and message.content.lower() in ["yes", "no"]
+
+                try:
+                    confirmation = await self.bot.wait_for("message", timeout=30.0, check=check)
+                except asyncio.TimeoutError:
+                    try:
+                        await confirmation_message.edit(content="Confirmation timed out.")
+                    except discord.NotFound:
+                        await ctx.send("Confirmation timed out.")
+                    return
+
+                if confirmation.content.lower() != "yes":
+                    try:
+                        await confirmation_message.edit(content="Untimeout cancelled.")
+                    except discord.NotFound:
+                        await ctx.send("Untimeout cancelled.")
+                    return
+
+                try:
+                    await confirmation_message.edit(content="Untimeouting members...")
+                except discord.NotFound:
+                    confirmation_message = await ctx.send("Untimeouting members...")
+
+                untimeouted_count = 0
+                failed_count = 0
+                total_members = len(ctx.guild.members)
+
+                for member in ctx.guild.members:
+                    if member.is_timed_out():
+                        try:
+                            await member.edit(timed_out_until=None, reason=reason)
+                            untimeouted_count += 1 
+                        except (discord.Forbidden, discord.HTTPException):
+                            failed_count += 1
+
+                if untimeouted_count == 0:
+                    return await confirmation_message.edit(
+                        content=None,
+                        embed=discord.Embed(
+                            color=config.Color.deny,
+                            description=f"{config.Emote.deny} {ctx.author.mention}: There are no member's timed out."
+                        )
+                    )
+                
+                final_message = f"Untimeouted {untimeouted_count}/{total_members} members."
+                if failed_count:
+                    final_message += f"\nFailed to untimeout {failed_count} members due to missing permissions."
+
+                try:
+                    await confirmation_message.edit(content=final_message)
+                except discord.NotFound:
+                    await ctx.send(final_message)
+
+            except Exception as e:
+                await ctx.send(f"An error occurred: {str(e)}")
+
+        else:
+            return await ctx.warn(
+                "You do not have an owner role."
             )
-        if failed_count:
-            return await ctx.warn("Vital needs permissions dumby!")

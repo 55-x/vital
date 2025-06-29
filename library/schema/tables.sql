@@ -164,30 +164,67 @@ CREATE TABLE IF NOT EXISTS voicemaster.configuration (
     controls_id BIGINT NOT NULL,
     leaderboard_id BIGINT NOT NULL,
     channel_id BIGINT NOT NULL,
+    unmute_channel_id BIGINT NOT NULL,
     role_id BIGINT,
     region TEXT,
     bitrate BIGINT,
-    cache_category BIGINT[] DEFAULT '{}'::BIGINT[],
-    calls_category BIGINT[] DEFAULT '{}'::BIGINT[]
+    max_channels_per_category INTEGER DEFAULT 50,
+    default_user_limit INTEGER DEFAULT 0,
+    default_bitrate INTEGER,
+    auto_delete_empty BOOLEAN DEFAULT true,
+    logging_channel_id BIGINT
 );
 
 CREATE TABLE IF NOT EXISTS voicemaster.leaderboard (
     guild_id BIGINT NOT NULL,
     user_id BIGINT NOT NULL,
     total_voice_time BIGINT NOT NULL DEFAULT 0,
+    channels_created INTEGER DEFAULT 0,
+    last_active TIMESTAMP WITH TIME ZONE,
     PRIMARY KEY (guild_id, user_id)
 );
 
 CREATE TABLE IF NOT EXISTS voicemaster.channels (
     guild_id BIGINT NOT NULL,
     channel_id BIGINT NOT NULL PRIMARY KEY,
-    owner_id BIGINT NOT NULL
+    owner_id BIGINT NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    last_activity TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    settings JSONB DEFAULT '{
+        "locked": false,
+        "hidden": false,
+        "user_limit": null,
+        "bitrate": null,
+        "permitted_users": []
+    }'::JSONB,
+    active_members INTEGER DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS voicemaster.categories (
     guild_id BIGINT NOT NULL,
-    category_id BIGINT NOT NULL PRIMARY KEY
+    category_id BIGINT NOT NULL PRIMARY KEY,
+    channel_count INTEGER DEFAULT 0,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    last_used TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS voicemaster.activity_log (
+    id SERIAL PRIMARY KEY,
+    guild_id BIGINT NOT NULL,
+    channel_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    action_type TEXT NOT NULL,
+    action_data JSONB DEFAULT '{}'::JSONB,
+    timestamp TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_voicemaster_channels_guild ON voicemaster.channels(guild_id);
+CREATE INDEX IF NOT EXISTS idx_voicemaster_channels_owner ON voicemaster.channels(owner_id);
+CREATE INDEX IF NOT EXISTS idx_voicemaster_activity_guild ON voicemaster.activity_log(guild_id);
+CREATE INDEX IF NOT EXISTS idx_voicemaster_activity_channel ON voicemaster.activity_log(channel_id);
+CREATE INDEX IF NOT EXISTS idx_voicemaster_activity_user ON voicemaster.activity_log(user_id);
+CREATE INDEX IF NOT EXISTS idx_voicemaster_activity_timestamp ON voicemaster.activity_log(timestamp);
+
 --- LastFM ---
 
 CREATE TABLE IF NOT EXISTS lastfm (

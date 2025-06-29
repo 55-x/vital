@@ -274,16 +274,36 @@ class VitalSuper(AutoShardedBot):
         await self.process_commands(message)
 
     async def on_command(self, ctx):
+        """Log command execution with additional context"""
         command_name = ctx.command.qualified_name
         guild_id = ctx.guild.id if ctx.guild else None
         channel_id = ctx.channel.id
         
+        log_data = {
+            "command": command_name,
+            "guild_id": guild_id,
+            "channel_id": channel_id,
+            "user_id": ctx.author.id,
+            "timestamp": datetime.datetime.now().isoformat()
+        }
+        
         self.rate_limit_logger.info(
             f"Command executed: {command_name} | "
             f"Guild: {guild_id} | Channel: {channel_id} | "
-            f"User: {ctx.author.id} | "
-            f"Time: {datetime.datetime.now()}"
+            f"User: {ctx.author.id}"
         )
+
+        # Track command usage for analytics
+        try:
+            await self.db.execute(
+                """
+                INSERT INTO command_usage (command_name, guild_id, user_id, timestamp)
+                VALUES ($1, $2, $3, $4)
+                """,
+                command_name, guild_id, ctx.author.id, datetime.datetime.utcnow()
+            )
+        except Exception as e:
+            self.rate_limit_logger.error(f"Failed to log command usage: {e}")
 
     async def on_command_error(self, ctx: Context, error: Exception) -> Message:
         ignored_errors = (
@@ -305,26 +325,55 @@ class VitalSuper(AutoShardedBot):
             permissions_list = ", ".join([f"`{perm}`" for perm in error.missing_permissions])
             return await ctx.warn(f"You're missing permissions: {permissions_list}")
 
+        elif isinstance(error, commands.BadArgument):
+            return await ctx.warn("Invalid argument provided!")
+
+        elif isinstance(error, commands.MemberNotFound):
+            return await ctx.warn("Could not find that member!")
+
+        elif isinstance(error, commands.ChannelNotFound):
+            return await ctx.warn("Could not find that channel!")
+
+        elif isinstance(error, commands.RoleNotFound):
+            return await ctx.warn("Could not find that role!")
+
+        elif isinstance(error, commands.MaxConcurrencyReached):
+            return await ctx.warn("This command is already running!")
+
+        elif isinstance(error, commands.BotMissingPermissions):
+            permissions = ", ".join([f"`{perm}`" for perm in error.missing_permissions])
+            return await ctx.warn(f"I'm missing required permissions: {permissions}")
+
+        elif isinstance(error, commands.NoPrivateMessage):
+            return await ctx.warn("This command cannot be used in DMs!")
+
+        elif isinstance(error, commands.NSFWChannelRequired):
+            return await ctx.warn("This command can only be used in NSFW channels!")
+
+        elif isinstance(error, commands.CheckFailure):
+            return await ctx.warn("You don't have permission to use this command!")
+        
+        elif isinstance(error, commands.DisabledCommand):
+            return await ctx.warn("This command is currently disabled.")
+
+        elif isinstance(error, pomice.exceptions.TrackLoadError):
+            return await ctx.warn("Failed to load the track. Please try again.")
+
         elif isinstance(error, commands.CommandInvokeError):
             if isinstance(error.original, HTTPException):
                 if error.original.code == 429:
-                    self.rate_limit_logger.warning(
-                        f"Command rate limited: {ctx.command.qualified_name}\n"
-                        f"Guild: {ctx.guild.id if ctx.guild else None}\n"
-                        f"Channel: {ctx.channel.id}\n"
-                        f"User: {ctx.author.id}\n"
-                        f"Error: {error.original}\n"
-                        f"Time: {datetime.datetime.now()}\n"
-                        "-" * 50
-                    )
-
-                    self.rate_limit_stats['rate_limited_commands'][ctx.command.qualified_name] = \
-                        self.rate_limit_stats['rate_limited_commands'].get(ctx.command.qualified_name, 0) + 1
+                    # Enhanced rate limit tracking
+                    rate_limit_data = {
+                        "command": ctx.command.qualified_name,
+                        "guild_id": ctx.guild.id if ctx.guild else None,
+                        "channel_id": ctx.channel.id,
+                        "user_id": ctx.author.id,
+                        "retry_after": getattr(error.original, 'retry_after', None),
+                        "timestamp": datetime.datetime.utcnow().isoformat()
+                    }
                     
-                    if ctx.guild:
-                        self.rate_limit_stats['rate_limited_guilds'][ctx.guild.id] = \
-                            self.rate_limit_stats['rate_limited_guilds'].get(ctx.guild.id, 0) + 1
-
+                    await self.log_rate_limit("command", rate_limit_data)
+                    
                     retry_after = error.original.retry_after if hasattr(error.original, 'retry_after') else None
                     message = "This command is currently rate limited."
                     if retry_after:
@@ -338,29 +387,39 @@ class VitalSuper(AutoShardedBot):
                 elif error.original.code == 60003:
                     return await ctx.warn(f"**{self.application.owner}** doesn't have **2FA** enabled!")
 
+        # Enhanced error tracking
         error_code = tuuid()
-        await self.db.execute(
-            """
-            INSERT INTO traceback (
-                command,
-                error_code,
-                error_message,
-                guild_id,
-                channel_id,
-                user_id
-            ) VALUES ($1, $2, $3, $4, $5, $6)
-            """,
-            ctx.command.qualified_name,
-            error_code,
-            str(error),
-            ctx.guild.id,
-            ctx.channel.id,
-            ctx.author.id,
-        )
-        print(error)
+        error_data = {
+            "command": ctx.command.qualified_name,
+            "error_code": error_code,
+            "error_type": type(error).__name__,
+            "error_message": str(error),
+            "guild_id": ctx.guild.id if ctx.guild else None,
+            "channel_id": ctx.channel.id,
+            "user_id": ctx.author.id,
+            "timestamp": datetime.datetime.utcnow()
+        }
+
+        try:
+            await self.db.execute(
+                """
+                INSERT INTO traceback (
+                    command, error_code, error_message, error_type,
+                    guild_id, channel_id, user_id, timestamp
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                """,
+                ctx.command.qualified_name, error_code, str(error),
+                type(error).__name__, ctx.guild.id, ctx.channel.id,
+                ctx.author.id, datetime.datetime.utcnow()
+            )
+        except Exception as e:
+            self.rate_limit_logger.error(f"Failed to log error: {e}")
+
+        print(f"Error {error_code}: {error}")
         return await ctx.warn(
-            f"Error occurred while performing command **{ctx.command.qualified_name}**. Use this error code `{error_code}` to report to the"
-            f" developers in the [support server]({config.support_server})"
+            f"Error occurred while performing command **{ctx.command.qualified_name}**. "
+            f"Use error code `{error_code}` to report to the developers in the "
+            f"[support server]({config.support_server})"
         )
     
     async def process_commands(self, message: Message) -> None:
