@@ -6,6 +6,7 @@ import random
 from collections import defaultdict
 import traceback
 from .worker import VoiceMasterWorker
+import psutil
 
 # Enhanced logging setup
 logger = logging.getLogger(__name__)
@@ -19,6 +20,50 @@ class NoWorkersAvailable(WorkerManagerError):
     """Exception raised when no workers are available."""
     pass
 
+class RateLimiter:
+    """Enhanced rate limiter with token bucket algorithm"""
+    def __init__(self, rate: int, per: float, burst: int | None = None):
+        self.rate = rate
+        self.per = per
+        self.burst = burst if burst is not None else rate
+        self.tokens = self.burst
+        self.last_update = time.monotonic()
+        self.lock = asyncio.Lock()
+        
+    async def acquire(self) -> float | None:
+        """
+        Attempt to acquire a token
+        
+        Returns:
+            float | None: Time to wait if rate limited, None if allowed
+        """
+        async with self.lock:
+            now = time.monotonic()
+            time_passed = now - self.last_update
+            self.last_update = now
+            
+            # Add new tokens based on time passed
+            self.tokens = min(
+                self.burst,
+                self.tokens + time_passed * (self.rate / self.per)
+            )
+            
+            # Check if we have enough tokens
+            if self.tokens >= 1:
+                self.tokens -= 1
+                return None
+                
+            # Calculate wait time
+            time_needed = (1 - self.tokens) * (self.per / self.rate)
+            return time_needed
+
+class FailedOperation:
+    """Track failed operations with timestamps"""
+    def __init__(self, operation_id: str, error: str):
+        self.operation_id = operation_id
+        self.error = error
+        self.timestamp = time.time()
+
 class WorkerManager:
     def __init__(self, bot, tokens: List[str]) -> None:
         self.bot = bot
@@ -31,9 +76,17 @@ class WorkerManager:
         self.operation_times: Dict[str, List[float]] = defaultdict(list)
         self.operation_batches: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         self.last_batch_time: Dict[str, float] = defaultdict(float)
-        self.failed_operations: Set[str] = set()
+        self.failed_operations: Set[FailedOperation] = set()
         self._running = False
         self._shutdown = asyncio.Event()
+        
+        # Enhanced rate limiting
+        self.rate_limiters = {
+            "channel_creation": RateLimiter(rate=1, per=2, burst=2),  # 1 per 2s, burst of 2
+            "channel_deletion": RateLimiter(rate=2, per=5, burst=3),  # 2 per 5s, burst of 3
+            "member_move": RateLimiter(rate=5, per=5, burst=10),      # 5 per 5s, burst of 10
+            "category_creation": RateLimiter(rate=1, per=10, burst=2)  # 1 per 10s, burst of 2
+        }
         
         # Start background tasks
         self.process_queue_task = None
@@ -162,7 +215,7 @@ class WorkerManager:
                 logger.error(f"Error in failed operations cleanup: {e}", exc_info=True)
 
     async def monitor_performance(self):
-        """Monitor and log performance metrics with enhanced error handling."""
+        """Monitor and log performance metrics with enhanced error handling and metrics"""
         while not self._shutdown.is_set():
             try:
                 await asyncio.sleep(300)  # Every 5 minutes
@@ -173,28 +226,130 @@ class WorkerManager:
                         "available": len([w for w in self.workers if w.is_ready.is_set()]),
                         "failed_operations": len(self.failed_operations)
                     },
-                    "operations": {}
+                    "operations": {},
+                    "latency": {},
+                    "memory": {},
+                    "rate_limits": {},
+                    "cache": {}
                 }
                 
+                # Worker metrics
+                for i, worker in enumerate(self.workers):
+                    worker_metrics = {
+                        "status": "ready" if worker.is_ready.is_set() else "not_ready",
+                        "latency": f"{worker.client.latency * 1000:.2f}ms" if worker.client.latency else "N/A",
+                        "guilds": len(worker.client.guilds),
+                        "active_operations": len(worker.active_operations),
+                        "memory_usage": f"{psutil.Process().memory_info().rss / 1024 / 1024:.2f}MB"
+                    }
+                    metrics["workers"][f"worker_{i}"] = worker_metrics
+                
+                # Operation metrics
                 for op_type, times in self.operation_times.items():
                     if times:
-                        avg_time = sum(times) / len(times)
-                        max_time = max(times)
+                        recent_times = times[-100:]  # Only consider recent operations
+                        avg_time = sum(recent_times) / len(recent_times)
+                        max_time = max(recent_times)
+                        min_time = min(recent_times)
+                        p95_time = sorted(recent_times)[int(len(recent_times) * 0.95)]
+                        
                         metrics["operations"][op_type] = {
                             "avg": f"{avg_time:.3f}s",
                             "max": f"{max_time:.3f}s",
+                            "min": f"{min_time:.3f}s",
+                            "p95": f"{p95_time:.3f}s",
                             "count": len(times),
-                            "batch_size": len(self.operation_batches[op_type])
+                            "recent_count": len(recent_times)
                         }
-                        # Keep only recent measurements
-                        self.operation_times[op_type] = times[-100:]
                 
+                # Cache metrics
+                for worker in self.workers:
+                    cache_size = sum(len(cache) for cache in worker.category_cache.values())
+                    metrics["cache"][f"worker_{id(worker)}"] = {
+                        "category_cache_size": cache_size,
+                        "operation_cache_size": len(worker.active_operations)
+                    }
+                
+                # Rate limit metrics
+                for worker in self.workers:
+                    rate_limits = getattr(worker.client, "_global_over", False)
+                    metrics["rate_limits"][f"worker_{id(worker)}"] = {
+                        "is_rate_limited": rate_limits,
+                        "retry_after": getattr(worker.client, "_global_retry_after", 0) if rate_limits else 0
+                    }
+                
+                # Log detailed metrics
                 logger.info(f"Worker manager metrics: {metrics}")
+                
+                # Alert on critical issues
+                self._check_alerts(metrics)
+                
+                # Cleanup old metrics
+                self._cleanup_old_metrics()
                 
             except asyncio.CancelledError:
                 break
             except Exception as e:
                 logger.error(f"Error in performance monitor: {e}", exc_info=True)
+                
+    def _check_alerts(self, metrics):
+        """Check metrics for alert conditions"""
+        try:
+            # Alert if too few workers available
+            available_workers = metrics["workers"]["available"]
+            if available_workers < len(self.workers) * 0.5:
+                logger.warning(f"Only {available_workers} workers available out of {len(self.workers)}")
+            
+            # Alert on high latency
+            for worker_id, worker_metrics in metrics["workers"].items():
+                if isinstance(worker_metrics, dict) and "latency" in worker_metrics:
+                    try:
+                        latency = float(worker_metrics["latency"].replace("ms", ""))
+                        if latency > 1000:  # Over 1 second
+                            logger.warning(f"High latency detected for {worker_id}: {latency}ms")
+                    except (ValueError, AttributeError):
+                        continue
+            
+            # Alert on high memory usage
+            for worker_id, worker_metrics in metrics["workers"].items():
+                if isinstance(worker_metrics, dict) and "memory_usage" in worker_metrics:
+                    try:
+                        memory = float(worker_metrics["memory_usage"].replace("MB", ""))
+                        if memory > 1000:  # Over 1GB
+                            logger.warning(f"High memory usage for {worker_id}: {memory}MB")
+                    except (ValueError, AttributeError):
+                        continue
+                        
+            # Alert on rate limits
+            for worker_id, rate_limits in metrics["rate_limits"].items():
+                if rate_limits["is_rate_limited"]:
+                    logger.warning(f"Rate limit detected for {worker_id}, retry after: {rate_limits['retry_after']}s")
+                    
+        except Exception as e:
+            logger.error(f"Error checking alerts: {e}", exc_info=True)
+            
+    def _cleanup_old_metrics(self):
+        """Clean up old metrics data"""
+        try:
+            current_time = time.time()
+            
+            # Keep only recent operation times
+            for op_type in self.operation_times:
+                times = self.operation_times[op_type]
+                # Keep last 24 hours of data
+                self.operation_times[op_type] = [
+                    t for t in times 
+                    if current_time - t < 86400
+                ]
+                
+            # Clean up failed operations older than 1 hour
+            self.failed_operations = {
+                op_id for op_id in self.failed_operations
+                if hasattr(op_id, "timestamp") and current_time - op_id.timestamp < 3600
+            }
+            
+        except Exception as e:
+            logger.error(f"Error cleaning up old metrics: {e}", exc_info=True)
 
     async def process_queue(self):
         """Process operations from queue with enhanced error handling and batching."""
@@ -272,60 +427,66 @@ class WorkerManager:
                 await asyncio.sleep(1)  # Prevent tight error loop
 
     async def _process_channel_creations(self, batch: List[Dict[str, Any]], worker: VoiceMasterWorker):
-        """Process a batch of channel creation operations."""
+        """Process a batch of channel creation operations"""
         try:
             for operation in batch:
                 try:
-                    # Extract and validate required fields
-                    guild_id = int(operation["guild_id"])
-                    member_id = int(operation["member_id"])
-                    category_id = int(operation["category_id"])
-                    name = str(operation.get("name", "Voice Channel"))
+                    guild_id = operation["guild_id"]
+                    member_id = operation["member_id"]
+                    category_id = operation["category_id"]
+                    name = operation["name"]
                     
-                    await worker.create_voice_channel(
-                        guild_id,
-                        member_id,
-                        category_id,
-                        name
+                    # Create channel using worker
+                    channel = await worker.create_voice_channel(
+                        guild_id=guild_id,
+                        member_id=member_id,
+                        category_id=category_id,
+                        name=name
                     )
-                except (KeyError, ValueError, TypeError) as e:
-                    logger.error(f"Invalid channel creation operation: {operation}, error: {e}")
-                    if "id" in operation:
-                        self.failed_operations.add(operation["id"])
-                except Exception as e:
-                    logger.error(f"Failed to create channel: {e}", exc_info=True)
-                    if "id" in operation:
-                        self.failed_operations.add(operation["id"])
+                    
+                    if channel:
+                        operation["result"] = channel.id
+                        self.operation_times["create_channel"].append(time.time() - operation.get("start_time", time.time()))
+                    else:
+                        operation["error"] = "Worker failed to create channel"
+                        self.failed_operations.add(f"create_channel:{guild_id}:{member_id}")
                         
+                except Exception as e:
+                    operation["error"] = str(e)
+                    self.failed_operations.add(f"create_channel:{guild_id}:{member_id}")
+                    logger.error(f"Error processing channel creation: {e}", exc_info=True)
+                    
         except Exception as e:
-            logger.error(f"Error in channel creation batch processor: {e}", exc_info=True)
-            raise
+            logger.error(f"Error processing channel creation batch: {e}", exc_info=True)
 
     async def _process_channel_deletions(self, batch: List[Dict[str, Any]], worker: VoiceMasterWorker):
-        """Process a batch of channel deletion operations."""
+        """Process a batch of channel deletion operations"""
         try:
             for operation in batch:
                 try:
-                    # Extract and validate required fields
-                    guild_id = int(operation["guild_id"])
-                    channel_id = int(operation["channel_id"])
+                    guild_id = operation["guild_id"]
+                    channel_id = operation["channel_id"]
                     
-                    await worker.delete_voice_channel(
-                        guild_id,
-                        channel_id
+                    # Delete channel using worker
+                    success = await worker.delete_voice_channel(
+                        guild_id=guild_id,
+                        channel_id=channel_id
                     )
-                except (KeyError, ValueError, TypeError) as e:
-                    logger.error(f"Invalid channel deletion operation: {operation}, error: {e}")
-                    if "id" in operation:
-                        self.failed_operations.add(operation["id"])
-                except Exception as e:
-                    logger.error(f"Failed to delete channel: {e}", exc_info=True)
-                    if "id" in operation:
-                        self.failed_operations.add(operation["id"])
+                    
+                    operation["result"] = success
+                    if success:
+                        self.operation_times["delete_channel"].append(time.time() - operation.get("start_time", time.time()))
+                    else:
+                        operation["error"] = "Worker failed to delete channel"
+                        self.failed_operations.add(f"delete_channel:{guild_id}:{channel_id}")
                         
+                except Exception as e:
+                    operation["error"] = str(e)
+                    self.failed_operations.add(f"delete_channel:{guild_id}:{channel_id}")
+                    logger.error(f"Error processing channel deletion: {e}", exc_info=True)
+                    
         except Exception as e:
-            logger.error(f"Error in channel deletion batch processor: {e}", exc_info=True)
-            raise
+            logger.error(f"Error processing channel deletion batch: {e}", exc_info=True)
 
     async def _process_member_moves(self, batch: List[Dict[str, Any]], worker: VoiceMasterWorker):
         """Process a batch of member move operations."""
@@ -366,51 +527,126 @@ class WorkerManager:
             logger.error(f"Error in member move batch processor: {e}", exc_info=True)
             raise
 
+    async def check_rate_limit(self, operation_type: str) -> Optional[float]:
+        """
+        Check if an operation is rate limited
+        
+        Args:
+            operation_type: Type of operation to check
+            
+        Returns:
+            Optional[float]: Time to wait if rate limited, None if allowed
+        """
+        if limiter := self.rate_limiters.get(operation_type):
+            return await limiter.acquire()
+        return None
+        
+    async def track_failed_operation(self, operation_type: str, error: str) -> None:
+        """Track a failed operation with proper typing"""
+        failed_op = FailedOperation(operation_type, error)
+        self.failed_operations.add(failed_op)
+        logger.error(f"Operation failed - Type: {operation_type}, Error: {error}")
+
     async def create_voice_channel(self, guild_id: int, member_id: int, category_id: int, name: str) -> Optional[int]:
-        """Queue a channel creation operation"""
-        future = asyncio.Future()
-        await self.operation_queue.put({
-            "type": "create_channel",
-            "guild_id": guild_id,
-            "member_id": member_id,
-            "category_id": category_id,
-            "name": name,
-            "future": future
-        })
+        """Create a voice channel with rate limiting"""
         try:
-            return await future
-        except Exception as e:
-            logger.error(f"Channel creation failed: {e}", exc_info=True)
+            # Check rate limit
+            if retry_after := await self.check_rate_limit("channel_creation"):
+                logger.warning(f"Rate limited channel creation for guild {guild_id}, retry after {retry_after:.1f}s")
+                await asyncio.sleep(retry_after)
+            
+            # Get available worker
+            worker = self.get_available_worker()
+            if not worker:
+                await self.track_failed_operation(
+                    "channel_creation",
+                    "No workers available"
+                )
+                return None
+                
+            # Create channel
+            channel = await worker.create_voice_channel(
+                guild_id=guild_id,
+                member_id=member_id,
+                category_id=category_id,
+                name=name
+            )
+            
+            if channel:
+                return channel.id
+                
+            await self.track_failed_operation(
+                "channel_creation",
+                "Worker failed to create channel"
+            )
             return None
-
+            
+        except Exception as e:
+            await self.track_failed_operation(
+                "channel_creation",
+                f"Error: {str(e)}"
+            )
+            logger.error(f"Error in create_voice_channel: {e}", exc_info=True)
+            return None
+            
     async def delete_voice_channel(self, guild_id: int, channel_id: int) -> bool:
-        """Queue a channel deletion operation"""
-        future = asyncio.Future()
-        await self.operation_queue.put({
-            "type": "delete_channel",
-            "guild_id": guild_id,
-            "channel_id": channel_id,
-            "future": future
-        })
+        """Delete a voice channel with rate limiting"""
         try:
-            return await future
+            # Check rate limit
+            if retry_after := await self.check_rate_limit("channel_deletion"):
+                logger.warning(f"Rate limited channel deletion for guild {guild_id}, retry after {retry_after:.1f}s")
+                await asyncio.sleep(retry_after)
+            
+            # Get available worker
+            worker = self.get_available_worker()
+            if not worker:
+                await self.track_failed_operation(
+                    "channel_deletion",
+                    "No workers available"
+                )
+                return False
+                
+            # Delete channel
+            success = await worker.delete_voice_channel(guild_id, channel_id)
+            if not success:
+                await self.track_failed_operation(
+                    "channel_deletion",
+                    "Worker failed to delete channel"
+                )
+            return success
+            
         except Exception as e:
-            logger.error(f"Channel deletion failed: {e}", exc_info=True)
+            await self.track_failed_operation(
+                "channel_deletion",
+                f"Error: {str(e)}"
+            )
+            logger.error(f"Error in delete_voice_channel: {e}", exc_info=True)
             return False
-
+            
     async def move_member(self, guild_id: int, member_id: int, source_channel_id: int, target_channel_id: Optional[int] = None) -> bool:
-        """Queue a member move operation"""
-        future = asyncio.Future()
-        await self.operation_queue.put({
-            "type": "move_member",
-            "guild_id": guild_id,
-            "member_id": member_id,
-            "source_channel_id": source_channel_id,
-            "target_channel_id": target_channel_id,
-            "future": future
-        })
+        """Move a member with rate limiting"""
         try:
-            return await future
+            # Check rate limit
+            if retry_after := await self.check_rate_limit("member_move"):
+                logger.warning(f"Rate limited member move for guild {guild_id}, retry after {retry_after:.1f}s")
+                await asyncio.sleep(retry_after)
+            
+            # Get available worker
+            worker = self.get_available_worker()
+            if not worker:
+                logger.error("No workers available for member move")
+                return False
+                
+            # Move member
+            result = await worker.move_members(
+                guild_id=guild_id,
+                source_channel_id=source_channel_id,
+                target_channel_id=target_channel_id,
+                members=[member_id]
+            )
+            
+            return member_id in result.get("success", [])
+            
         except Exception as e:
-            logger.error(f"Member move failed: {e}", exc_info=True)
+            logger.error(f"Error in move_member: {e}", exc_info=True)
             return False 

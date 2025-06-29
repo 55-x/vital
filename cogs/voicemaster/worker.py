@@ -4,24 +4,28 @@ import logging
 import time
 import psutil
 import gc
+import sys
+import traceback
 from typing import Optional, Dict, List, Set
 from discord.ext import tasks
 from library.vital import VitalSuper
 from library import config
 from .interface import BoosterControlsView, VoiceControlsView
+from collections import defaultdict
 
 # Enhanced logging setup
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
 class VoiceMasterWorker:
-    def __init__(self, token: str, bot: VitalSuper) -> None:
+    def __init__(self, token: str, bot) -> None:
         self.token = token
-        self.bot: VitalSuper = bot
+        self.bot = bot
         self.client = discord.Client(intents=discord.Intents.all())
         self.is_ready = asyncio.Event()
         self.active_operations: Dict[int, asyncio.Task] = {}
         self.logger = logging.getLogger("voicemaster.worker")
+        self.lock = asyncio.Lock()
         
         # Performance monitoring
         self.operation_times: Dict[str, List[float]] = {
@@ -35,26 +39,184 @@ class VoiceMasterWorker:
         self.MAX_HEALTH_CHECK_FAILURES = 3
         self.MAX_CHANNELS_PER_CATEGORY = 50
         
+        # Enhanced error tracking
+        self.error_counts: Dict[str, int] = defaultdict(int)
+        self.last_errors: Dict[str, List[tuple]] = defaultdict(list)
+        self.error_threshold = 10
+        self.error_window = 300  # 5 minutes
+        
         # Cache cleanup
         self.category_cache: Dict[int, Dict[int, int]] = {}
         
-        # Register events
-        self.client.event(self.on_ready)
-        self.client.event(self.on_error)
+        # Setup logging
+        self._setup_logging()
+        
+        @self.client.event
+        async def on_ready():
+            self.is_ready.set()
+            self.logger.info(f"Worker {self.client.user} is ready")
+            
+            # Start background tasks
+            self.check_channels.start()
+            self.health_check.start()
+            self.cache_cleanup.start()
+            self.performance_monitor.start()
+
+    def _setup_logging(self):
+        """Setup enhanced logging for the worker"""
+        # Create formatters and handlers
+        formatter = logging.Formatter(
+            '%(asctime)s - %(name)s - %(levelname)s - [%(filename)s:%(lineno)d] - %(message)s'
+        )
+        
+        # File handler for debug+ logs
+        debug_handler = logging.FileHandler('logs/voicemaster_worker_debug.log')
+        debug_handler.setLevel(logging.DEBUG)
+        debug_handler.setFormatter(formatter)
+        
+        # File handler for errors
+        error_handler = logging.FileHandler('logs/voicemaster_worker_error.log')
+        error_handler.setLevel(logging.ERROR)
+        error_handler.setFormatter(formatter)
+        
+        # Add handlers to logger
+        self.logger.addHandler(debug_handler)
+        self.logger.addHandler(error_handler)
+        
+    def track_error(self, error_type: str, error: Exception, context: dict = None):
+        """Track error occurrences with context"""
+        try:
+            current_time = time.time()
+            
+            # Clean up old errors
+            self.last_errors[error_type] = [
+                (t, e, c) for t, e, c in self.last_errors[error_type]
+                if current_time - t < self.error_window
+            ]
+            
+            # Add new error
+            self.last_errors[error_type].append((current_time, error, context or {}))
+            self.error_counts[error_type] += 1
+            
+            # Check if threshold exceeded
+            if len(self.last_errors[error_type]) >= self.error_threshold:
+                self.logger.critical(
+                    f"Error threshold exceeded for {error_type}. "
+                    f"Last error: {error}. Context: {context}"
+                )
+                
+                # Trigger health check
+                self.health_check_failures += 1
+                
+        except Exception as e:
+            self.logger.error(f"Error in error tracking: {e}", exc_info=True)
+            
+    @tasks.loop(minutes=5)
+    async def cache_cleanup(self):
+        """Clean up old cache entries and optimize memory usage"""
+        try:
+            # Clean up category cache
+            for guild_id in list(self.category_cache.keys()):
+                guild = self.client.get_guild(guild_id)
+                if not guild:
+                    del self.category_cache[guild_id]
+                    continue
+                    
+                for cat_id in list(self.category_cache[guild_id].keys()):
+                    if not guild.get_channel(cat_id):
+                        del self.category_cache[guild_id][cat_id]
+                        
+                # Remove empty guild entries
+                if not self.category_cache[guild_id]:
+                    del self.category_cache[guild_id]
+
+            # Clean up active operations
+            current_time = time.time()
+            stale_operations = []
+            for channel_id, task in self.active_operations.items():
+                if task.done() or task.cancelled():
+                    stale_operations.append(channel_id)
+                elif hasattr(task, 'created_at') and current_time - task.created_at > 300:  # 5 minutes timeout
+                    task.cancel()
+                    stale_operations.append(channel_id)
+                    logger.warning(f"Operation timed out for channel {channel_id}")
+                    
+            for channel_id in stale_operations:
+                del self.active_operations[channel_id]
+
+            # Perform garbage collection if memory usage is high
+            process = psutil.Process()
+            memory_info = process.memory_info()
+            memory_percent = process.memory_percent()
+            
+            if memory_percent > 80:  # High memory usage
+                gc.collect()
+                logger.warning(f"High memory usage detected ({memory_percent:.1f}%), performed garbage collection")
+                
+            # Log cache stats
+            logger.info(
+                f"Cache cleanup completed - "
+                f"Removed {len(stale_operations)} stale operations, "
+                f"Categories cached: {sum(len(cats) for cats in self.category_cache.values())}, "
+                f"Memory usage: {memory_info.rss / 1024 / 1024:.1f}MB"
+            )
+
+        except Exception as e:
+            logger.error(f"Error in cache cleanup: {e}", exc_info=True)
 
     async def on_ready(self):
-        """Event handler for when the client is ready"""
-        self.logger.info(f"Worker {self.client.user} is ready")
-        self.is_ready.set()
-        
-        # Start background tasks
-        self.check_channels.start()
-        self.health_check.start()
-        self.cache_cleanup.start()
+        """Handle client ready event"""
+        try:
+            self.is_ready.set()
+            logger.info(f"Worker {self.client.user} is ready")
+            
+            # Start background tasks
+            self.check_channels.start()
+            self.health_check.start()
+            self.cache_cleanup.start()
+            self.performance_monitor.start()
+            
+        except Exception as e:
+            logger.error(f"Error in on_ready: {e}", exc_info=True)
 
     async def on_error(self, event: str, *args, **kwargs):
-        """Global error handler for all events"""
-        self.logger.error(f"Error in event {event}: {args}", exc_info=True)
+        """Enhanced global error handler for all events"""
+        try:
+            error = sys.exc_info()[1]
+            if not error:
+                return
+                
+            context = {
+                "event": event,
+                "args": args,
+                "kwargs": kwargs,
+                "guild_id": getattr(args[0], "guild_id", None) if args else None
+            }
+            
+            # Track error
+            if isinstance(error, Exception):
+                self.track_error(f"event_{event}", error, context)
+            
+            # Log error with context
+            self.logger.error(
+                f"Error in event {event}: {error}\n"
+                f"Context: {context}\n"
+                f"Traceback: {''.join(traceback.format_tb(sys.exc_info()[2]))}"
+            )
+            
+            # Handle specific error types
+            if isinstance(error, discord.Forbidden):
+                self.logger.warning(f"Missing permissions in guild {context.get('guild_id')}")
+            elif isinstance(error, discord.NotFound):
+                self.logger.info(f"Resource not found in guild {context.get('guild_id')}")
+            elif isinstance(error, discord.HTTPException):
+                if error.code == 429:  # Rate limited
+                    self.logger.warning(f"Rate limited in guild {context.get('guild_id')}")
+                else:
+                    self.logger.error(f"HTTP error in guild {context.get('guild_id')}: {error.text}")
+                    
+        except Exception as e:
+            self.logger.error(f"Error in error handler: {e}", exc_info=True)
 
     def __del__(self):
         """Cleanup when worker is destroyed"""
@@ -80,62 +242,20 @@ class VoiceMasterWorker:
             self.logger.error(f"Error in worker cleanup: {e}", exc_info=True)
 
     async def start(self):
-        """Start the worker with enhanced error handling"""
+        """Start the worker client"""
         try:
-            if self.client.is_closed():
-                self.client = discord.Client(intents=discord.Intents.all())
-                self.client.event(self.on_ready)
-                self.client.event(self.on_error)
-            
             await self.client.start(self.token)
-            
-        except discord.LoginFailure as e:
-            self.logger.error(f"Failed to login - invalid token: {e}", exc_info=True)
-            raise
-        except discord.HTTPException as e:
-            self.logger.error(f"HTTP error during startup: {e}", exc_info=True)
-            raise
         except Exception as e:
-            self.logger.error(f"Failed to start worker: {e}", exc_info=True)
+            logger.error(f"Failed to start worker: {e}", exc_info=True)
             raise
 
     async def stop(self):
-        """Stop the worker with enhanced cleanup"""
+        """Stop the worker client"""
         try:
-            # Cancel background tasks first
-            for task_name in ['check_channels', 'health_check', 'cache_cleanup', 'performance_monitor']:
-                if hasattr(self, task_name):
-                    task = getattr(self, task_name)
-                    if task.is_running():
-                        task.cancel()
-            
-            # Cancel active operations
-            for task in self.active_operations.values():
-                if not task.done():
-                    task.cancel()
-            
-            # Clear caches
-            self.category_cache.clear()
-            self.active_operations.clear()
-            self.operation_times.clear()
-            
-            # Close client connection
-            if not self.client.is_closed():
-                await self.client.close()
-
-            
-            self.logger.info("Worker stopped successfully")
-            
+            await self.client.close()
         except Exception as e:
-            self.logger.error(f"Error stopping worker: {e}", exc_info=True)
-            # Still try to force close the client
-            try:
-                if not self.client.is_closed():
-                    await self.client.close()
-            except Exception:
-                pass
-
-    @tasks.loop(seconds=30)
+            logger.error(f"Error stopping worker: {e}", exc_info=True)
+            
     async def check_channels(self):
         try:
             for guild in self.client.guilds:
@@ -143,7 +263,6 @@ class VoiceMasterWorker:
         except Exception as e:
             self.logger.error(f"Error in channel check: {e}", exc_info=True)
             
-    @tasks.loop(minutes=5)
     async def health_check(self):
         """Periodic health check to ensure worker is functioning properly"""
         try:
@@ -205,37 +324,79 @@ class VoiceMasterWorker:
             self.logger.error(f"Error in cleanup_empty_channels for guild {guild.id}: {e}", exc_info=True)
 
     async def update_category_cache(self, guild_id: int):
-        """Update the cache for a specific guild"""
-        guild = self.client.get_guild(guild_id)
-        if not guild:
-            return
+        """Update the cache for a specific guild with optimizations"""
+        try:
+            guild = self.client.get_guild(guild_id)
+            if not guild:
+                return
 
-        if guild_id not in self.category_cache:
-            self.category_cache[guild_id] = {}
+            if guild_id not in self.category_cache:
+                self.category_cache[guild_id] = {}
 
-        for category in guild.categories:
-            if category.name.startswith("Voice Calls"):
-                self.category_cache[guild_id][category.id] = len(category.channels)
-
+            # Update cache with current state
+            current_categories = {}
+            for category in guild.categories:
+                if category.name.startswith("Voice Calls"):
+                    current_categories[category.id] = len(category.channels)
+                    
+            # Update cache efficiently
+            self.category_cache[guild_id] = current_categories
+            
+            # Log cache update
+            logger.debug(f"Updated category cache for guild {guild_id}: {len(current_categories)} categories")
+            
+        except Exception as e:
+            logger.error(f"Error updating category cache: {e}", exc_info=True)
+            
     async def get_or_create_suitable_category(self, guild: discord.Guild, join_to_create_category: discord.CategoryChannel) -> discord.CategoryChannel:
-        """Get an existing category with space or create a new one"""
-        await self.update_category_cache(guild.id)
+        """Get an existing category with space or create a new one with optimizations"""
+        try:
+            await self.update_category_cache(guild.id)
+            
+            # First try to find a category with space
+            for category_id, channel_count in self.category_cache[guild.id].items():
+                if channel_count < self.MAX_CHANNELS_PER_CATEGORY:
+                    if category := guild.get_channel(category_id):
+                        # Verify actual channel count
+                        actual_count = len(category.channels)
+                        if actual_count < self.MAX_CHANNELS_PER_CATEGORY:
+                            # Update cache with actual count
+                            self.category_cache[guild.id][category_id] = actual_count
+                            return category
+                        else:
+                            # Update cache with actual count
+                            self.category_cache[guild.id][category_id] = actual_count
 
-        for category_id, channel_count in self.category_cache[guild.id].items():
-            if channel_count < self.MAX_CHANNELS_PER_CATEGORY:
-                category = guild.get_channel(category_id)
-                if category:
-                    return category
+            # Create new category if needed
+            try:
+                new_category = await guild.create_category(
+                    name="Voice Calls",
+                    position=join_to_create_category.position + 1,
+                    reason="VoiceMaster: Created new voice channel category"
+                )
+                
+                # Update cache
+                self.category_cache[guild.id][new_category.id] = 0
+                
+                # Copy permissions from original category
+                await new_category.edit(
+                    overwrites=join_to_create_category.overwrites,
+                    reason="VoiceMaster: Copying permissions from original category"
+                )
+                
+                return new_category
+                
+            except discord.Forbidden:
+                logger.error(f"Missing permissions to create category in guild {guild.id}")
+                return join_to_create_category
+            except discord.HTTPException as e:
+                logger.error(f"Failed to create category in guild {guild.id}: {e}")
+                return join_to_create_category
+                
+        except Exception as e:
+            logger.error(f"Error in get_or_create_suitable_category: {e}", exc_info=True)
+            return join_to_create_category
 
-        new_category = await guild.create_category(
-            name="Voice Calls",
-            position=join_to_create_category.position + 1,
-            reason="VoiceMaster: Created a new voice channel storage."
-        )
-        self.category_cache[guild.id][new_category.id] = 0
-        return new_category
-
-    @tasks.loop(minutes=5)
     async def performance_monitor(self):
         """Monitor memory usage and performance metrics"""
         try:
@@ -270,200 +431,155 @@ class VoiceMasterWorker:
         except Exception as e:
             logger.error(f"Error in performance monitor: {e}", exc_info=True)
 
-    @tasks.loop(minutes=15)
-    async def cache_cleanup(self):
-        """Clean up stale cache entries"""
-        try:
-            # Clean up category cache
-            for guild_id in list(self.category_cache.keys()):
-                guild = self.client.get_guild(guild_id)
-                if not guild:
-                    del self.category_cache[guild_id]
-                    continue
-                    
-                # Remove invalid categories
-                for cat_id in list(self.category_cache[guild_id].keys()):
-                    if not guild.get_channel(cat_id):
-                        del self.category_cache[guild_id][cat_id]
-
-            # Clean up active operations
-            current_time = time.time()
-            stale_operations = []
-            for channel_id, task in self.active_operations.items():
-                if task.done() or task.cancelled():
-                    stale_operations.append(channel_id)
-                elif hasattr(task, 'start_time') and current_time - task.start_time > 300:  # 5 minutes timeout
-                    task.cancel()
-                    stale_operations.append(channel_id)
-                    
-            for channel_id in stale_operations:
-                del self.active_operations[channel_id]
-
-            logger.info(f"Cache cleanup completed - Removed {len(stale_operations)} stale operations")
-
-        except Exception as e:
-            logger.error(f"Error in cache cleanup: {e}", exc_info=True)
-
     async def create_voice_channel(self, guild_id: int, member_id: int, category_id: int, name: str) -> Optional[discord.VoiceChannel]:
-        """Create a voice channel with performance tracking"""
-        start_time = time.time()
+        """Create a voice channel in the specified guild and category"""
         try:
+            # Use cached guild if available
             guild = self.client.get_guild(guild_id)
             if not guild:
+                logger.error(f"Guild {guild_id} not found")
                 return None
-
+                
+            # Use cached category if available
+            category = guild.get_channel(category_id)
+            if not category:
+                logger.error(f"Category {category_id} not found in guild {guild_id}")
+                return None
+                
+            # Use cached member if available
             member = guild.get_member(member_id)
             if not member:
-                return None
-
-            join_to_create_channel = await self.bot.db.fetchrow(
-                "SELECT channel_id FROM voicemaster.configuration WHERE guild_id = $1",
-                guild.id
-            )
-            if not join_to_create_channel:
-                return None
-
-            join_to_create_category = guild.get_channel(join_to_create_channel['channel_id']).category
-            if not join_to_create_category:
-                return None
-
-            # Get or create suitable category using cache
-            category = await self.get_or_create_suitable_category(guild, join_to_create_category)
-
-            permission_overwrite = discord.PermissionOverwrite(
-                view_channel=True,
-                connect=True,
-                manage_channels=True
-            )
-
-            channel = await category.create_voice_channel(
-                name=name,
-                reason=f"VoiceMaster: Created channel for {member}",
-                position=category.channels[-1].position + 1 if category.channels else 0
-            )
-
-            # Update cache atomically
-            if guild_id not in self.category_cache:
-                self.category_cache[guild_id] = {}
-            self.category_cache[guild_id][category_id] = len(category.channels)
-
-            await channel.set_permissions(member, overwrite=permission_overwrite)
-
-            if not channel:
-                await member.move_to(None)
-                return None
-
-            # Store in database
-            await self.bot.db.execute(
-                """
-                INSERT INTO voicemaster.channels (guild_id, channel_id, owner_id)
-                VALUES ($1, $2, $3)
-                """,
-                guild.id,
-                channel.id,
-                member_id
-            )
-
-            mainbot_send = self.bot.get_channel(channel.id)
-
-            voice_embed = discord.Embed(
-                title="Voice Controls",
-                description="Click the buttons below to control your voice channel.",
-                color=discord.Color.default()
-            )
-            voice_embed.add_field(
-                name="Button Controls",
-                value=f"{config.Emote.Interface.lock} — `Lock`\n{config.Emote.Interface.unlock} — `Unlock`\n{config.Emote.Interface.permit} — `Permit`\n{config.Emote.Interface.reject} — `Reject`\n{config.Emote.Interface.limit} — `Limit`\n{config.Emote.Interface.rename} — `Rename`",
-                inline=False
-            )
-            voice_embed.set_thumbnail(url=member.guild.icon)
-            voice_embed.set_author(name=member.guild.name, icon_url=member.guild.icon)
-
-            await mainbot_send.send(
-                content=member.mention,
-                embed=voice_embed,
-                view=VoiceControlsView(self.bot)
-            )
-            
-            booster_embed = discord.Embed(
-                title="Booster Controls",
-                description="Exclusive controls for server boosters. Use these buttons to manage advanced voice channel settings.",
-                color=discord.Color.default()
-            )
-            booster_embed.add_field(
-                name="Available Controls",
-                value=f"{config.Emote.Interface.mute} — `Server Mute`",
-                inline=False
-            )
-            booster_embed.set_thumbnail(url=member.guild.icon)
-            booster_embed.set_author(name=member.guild.name, icon_url=member.guild.icon)
-            
-            await mainbot_send.send(
-                embed=booster_embed,
-                view=BoosterControlsView(self.bot)
-            )
-
-            await mainbot_send.send(
-                content="# /late in status for screenshare & camera permissions"
-            )
-
-            # Move member to new channel
-            if member.voice:
+                # Try fetching member if not in cache
                 try:
-                    await member.move_to(channel)
+                    member = await guild.fetch_member(member_id)
+                except discord.NotFound:
+                    logger.error(f"Member {member_id} not found in guild {guild_id}")
+                    return None
                 except Exception as e:
-                    self.logger.error(f"Failed to move member to new channel: {e}")
-
-            return channel
-
+                    logger.error(f"Error fetching member {member_id}: {e}")
+                    return None
+                    
+            # Set up permissions with optimized overwrites
+            overwrites = {
+                guild.default_role: discord.PermissionOverwrite(
+                    connect=True,
+                    view_channel=True,
+                    stream=True,
+                    speak=True
+                ),
+                member: discord.PermissionOverwrite(
+                    connect=True,
+                    view_channel=True,
+                    manage_channels=True,
+                    manage_permissions=True,
+                    move_members=True,
+                    mute_members=True,
+                    stream=True,
+                    speak=True
+                ),
+                guild.me: discord.PermissionOverwrite(
+                    connect=True,
+                    view_channel=True,
+                    manage_channels=True,
+                    move_members=True
+                )
+            }
+            
+            # Create channel with optimized settings
+            try:
+                async with self.lock:  # Use lock for channel creation
+                    channel = await guild.create_voice_channel(
+                        name=name,
+                        category=category,
+                        overwrites=overwrites,
+                        bitrate=guild.bitrate_limit,
+                        user_limit=0,
+                        position=category.channels[-1].position + 1 if category.channels else 0,
+                        reason=f"VoiceMaster: Created voice channel for {member.display_name}"
+                    )
+                    
+                    # Update category cache
+                    if guild_id in self.category_cache:
+                        if category_id in self.category_cache[guild_id]:
+                            self.category_cache[guild_id][category_id] += 1
+                            
+                    logger.info(f"Created voice channel {channel.id} in guild {guild_id} for {member_id}")
+                    return channel
+                    
+            except discord.Forbidden:
+                logger.error(f"Missing permissions to create channel in guild {guild_id}")
+                return None
+            except discord.HTTPException as e:
+                if e.code == 30013:  # Max channels in category
+                    logger.warning(f"Category {category_id} is full")
+                    return None
+                logger.error(f"Failed to create channel in guild {guild_id}: {e}")
+                return None
+                
         except Exception as e:
             logger.error(f"Error creating voice channel: {e}", exc_info=True)
             return None
-        finally:
-            # Track operation time
-            duration = time.time() - start_time
-            self.operation_times["channel_creation"].append(duration)
-
+            
     async def delete_voice_channel(self, guild_id: int, channel_id: int) -> bool:
-        """Delete a voice channel with performance tracking"""
-        start_time = time.time()
+        """Delete a voice channel in the specified guild with enhanced cleanup"""
         try:
+            # Use cached guild if available
             guild = self.client.get_guild(guild_id)
             if not guild:
-                self.logger.error(f"Could not find guild {guild_id} for channel deletion")
+                logger.error(f"Guild {guild_id} not found")
                 return False
-
-            channel = guild.get_channel(channel_id)
-            if not channel or not isinstance(channel, (discord.VoiceChannel, discord.StageChannel)):
-                self.logger.error(f"Could not find valid voice channel {channel_id} in guild {guild_id}")
-                return False
-
-            try:
-                await channel.delete(reason="VoiceMaster: Channel deletion requested")
-                self.logger.info(f"Successfully deleted channel {channel_id} in guild {guild_id}")
                 
-                # Update cache atomically
-                if guild_id in self.category_cache and channel.category_id in self.category_cache[guild_id]:
-                    self.category_cache[guild_id][channel.category_id] -= 1
-
+            # Use cached channel if available
+            channel = guild.get_channel(channel_id)
+            if not channel:
+                logger.info(f"Channel {channel_id} already deleted from guild {guild_id}")
+                return True  # Consider it a success if channel is already gone
+                
+            # Move members to AFK channel if available
+            if channel.members and guild.afk_channel and guild.afk_channel != channel:
+                try:
+                    move_tasks = []
+                    for member in channel.members:
+                        move_tasks.append(member.move_to(guild.afk_channel))
+                    if move_tasks:
+                        await asyncio.gather(*move_tasks, return_exceptions=True)
+                except Exception as e:
+                    logger.warning(f"Failed to move members to AFK channel: {e}")
+            
+            # Delete the channel
+            try:
+                async with self.lock:
+                    await channel.delete(reason="VoiceMaster: Channel cleanup")
+                    
+                    # Update category cache
+                    if guild_id in self.category_cache:
+                        category_id = channel.category_id if channel.category else None
+                        if category_id and category_id in self.category_cache[guild_id]:
+                            self.category_cache[guild_id][category_id] = max(0, self.category_cache[guild_id][category_id] - 1)
+                    
+                    # Remove from active operations
+                    self.active_operations.pop(channel_id, None)
+                    
+                    logger.info(f"Deleted voice channel {channel_id} in guild {guild_id}")
+                    return True
+                    
+            except discord.NotFound:
+                logger.info(f"Channel {channel_id} was already deleted")
                 return True
             except discord.Forbidden:
-                self.logger.error(f"Missing permissions to delete channel {channel_id} in guild {guild_id}")
+                logger.error(f"Missing permissions to delete channel {channel_id}")
                 return False
-            except discord.NotFound:
-                self.logger.info(f"Channel {channel_id} in guild {guild_id} was already deleted")
-                return True
-            except Exception as e:
-                self.logger.error(f"Failed to delete channel {channel_id} in guild {guild_id}: {e}")
+            except discord.HTTPException as e:
+                if e.code == 429:  # Rate limited
+                    logger.warning(f"Rate limited while deleting channel {channel_id}")
+                    await asyncio.sleep(2)  # Add delay before retry
+                    return await self.delete_voice_channel(guild_id, channel_id)
+                logger.error(f"Failed to delete channel {channel_id}: {e}")
                 return False
-
+                
         except Exception as e:
-            self.logger.error(f"Error in delete_voice_channel for channel {channel_id} in guild {guild_id}: {e}")
+            logger.error(f"Error deleting voice channel: {e}", exc_info=True)
             return False
-        finally:
-            # Track operation time
-            duration = time.time() - start_time
-            self.operation_times["channel_deletion"].append(duration)
 
     async def move_members(self, guild_id: int, source_channel_id: int, target_channel_id: Optional[int] = None, members: Optional[List[int]] = None) -> dict:
         """
@@ -489,24 +605,24 @@ class VoiceMasterWorker:
         try:
             guild = self.client.get_guild(guild_id)
             if not guild:
-                self.logger.error(f"Guild {guild_id} not found")
+                logger.error(f"Guild {guild_id} not found")
                 return results
                 
             source_channel = guild.get_channel(source_channel_id)
             if not source_channel:
-                self.logger.error(f"Source channel {source_channel_id} not found")
+                logger.error(f"Source channel {source_channel_id} not found")
                 return results
                 
             target_channel = guild.get_channel(target_channel_id) if target_channel_id else None
             
             # Validate permissions
             if target_channel and not target_channel.permissions_for(guild.me).move_members:
-                self.logger.warning(f"Missing move_members permission for target channel {target_channel_id}")
+                logger.warning(f"Missing move_members permission for target channel {target_channel_id}")
                 results["no_permission"].append("target_channel")
                 return results
                 
             if not source_channel.permissions_for(guild.me).move_members:
-                self.logger.warning(f"Missing move_members permission for source channel {source_channel_id}")
+                logger.warning(f"Missing move_members permission for source channel {source_channel_id}")
                 results["no_permission"].append("source_channel")
                 return results
             
@@ -535,25 +651,25 @@ class VoiceMasterWorker:
                     results["success"].append(member.id)
                     
                     # Log successful move
-                    self.logger.info(
+                    logger.info(
                         f"Moved member {member.id} from {source_channel_id} to "
                         f"{target_channel_id if target_channel_id else 'disconnect'}"
                     )
                     
                 except discord.Forbidden:
                     results["no_permission"].append(member.id)
-                    self.logger.warning(f"Forbidden to move member {member.id}")
+                    logger.warning(f"Forbidden to move member {member.id}")
                 except discord.HTTPException as e:
                     results["failed"].append(member.id)
-                    self.logger.error(f"Failed to move member {member.id}: {e}")
+                    logger.error(f"Failed to move member {member.id}: {e}")
                 except Exception as e:
                     results["failed"].append(member.id)
-                    self.logger.error(f"Unexpected error moving member {member.id}: {e}")
+                    logger.error(f"Unexpected error moving member {member.id}: {e}")
             
             return results
             
         except Exception as e:
-            self.logger.error(f"Error in move_members: {e}", exc_info=True)
+            logger.error(f"Error in move_members: {e}", exc_info=True)
             return results
 
     async def cleanup_category_cache(self, guild_id: int, category_id: int):
