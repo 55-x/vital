@@ -392,25 +392,22 @@ class VitalSuper(AutoShardedBot):
         error_data = {
             "command": ctx.command.qualified_name,
             "error_code": error_code,
-            "error_type": type(error).__name__,
             "error_message": str(error),
             "guild_id": ctx.guild.id if ctx.guild else None,
             "channel_id": ctx.channel.id,
-            "user_id": ctx.author.id,
-            "timestamp": datetime.datetime.utcnow()
+            "user_id": ctx.author.id
         }
 
         try:
             await self.db.execute(
-                """
-                INSERT INTO traceback (
-                    command, error_code, error_message, error_type,
-                    guild_id, channel_id, user_id, timestamp
-                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-                """,
-                ctx.command.qualified_name, error_code, str(error),
-                type(error).__name__, ctx.guild.id, ctx.channel.id,
-                ctx.author.id, datetime.datetime.utcnow()
+            """
+            INSERT INTO traceback (
+                command, error_code, error_message,
+                guild_id, channel_id, user_id
+            ) VALUES ($1, $2, $3, $4, $5, $6)
+            """,
+            ctx.command.qualified_name, error_code, str(error),
+            ctx.guild.id, ctx.channel.id, ctx.author.id
             )
         except Exception as e:
             self.rate_limit_logger.error(f"Failed to log error: {e}")

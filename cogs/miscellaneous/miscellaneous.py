@@ -43,7 +43,7 @@ class LinkView(View):
         self.add_item(Button(
             style=ButtonStyle.link,
             label="Join VC",  # Text shown on the button
-            url="https://discord.gg/zdqrUmxr2X"  # Your link here
+            url="https://discord.gg/ZuYEnJJZ"  # Your link here
         ))
 
 class Miscellaneous(Cog, name="Miscellaneous"):

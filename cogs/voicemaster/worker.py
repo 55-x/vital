@@ -57,10 +57,7 @@ class VoiceMasterWorker:
             self.logger.info(f"Worker {self.client.user} is ready")
             
             # Start background tasks
-            self.check_channels.start()
-            self.health_check.start()
             self.cache_cleanup.start()
-            self.performance_monitor.start()
 
     def _setup_logging(self):
         """Setup enhanced logging for the worker"""
@@ -171,10 +168,7 @@ class VoiceMasterWorker:
             logger.info(f"Worker {self.client.user} is ready")
             
             # Start background tasks
-            self.check_channels.start()
-            self.health_check.start()
             self.cache_cleanup.start()
-            self.performance_monitor.start()
             
         except Exception as e:
             logger.error(f"Error in on_ready: {e}", exc_info=True)

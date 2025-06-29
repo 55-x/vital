@@ -103,6 +103,7 @@ class VoiceMaster(commands.Cog):
                     self.setup_tasks.start()
                     self.performance_metrics.start()
                     self.cleanup_cache.start()
+                    self.voicemaster_leaderboard.start()
                 else:
                     logger.error("tasks.loop decorator not available")
                 self.tasks_started = True
@@ -123,6 +124,7 @@ class VoiceMaster(commands.Cog):
                     self.setup_tasks.cancel()
                     self.performance_metrics.cancel()
                     self.cleanup_cache.cancel()
+                    self.voicemaster_leaderboard.cancel()
                 self.tasks_started = False
             
             # Close database pool
@@ -1897,6 +1899,85 @@ class VoiceMaster(commands.Cog):
             )
         except discord.HTTPException as e:
             print(f"Error sending congestion message: {e}")
+
+    @tasks.loop(seconds=15)
+    async def voicemaster_leaderboard(self):
+        """Sync the leaderboard in the leaderboard channels."""
+
+        configs = await self.bot.db.fetch(
+            """
+            SELECT guild_id, leaderboard_id
+            FROM voicemaster.configuration
+            WHERE leaderboard_id IS NOT NULL
+            """
+        )
+
+        medals = {
+            1: "🥇",  # Gold medal
+            2: "🥈",  # Silver medal 
+            3: "🥉"   # Bronze medal
+        }
+
+        for config in configs:
+            try:
+                guild = self.bot.get_guild(config['guild_id'])
+                if not guild:
+                    continue
+
+                # Try to find the message by its ID
+                message = None
+                for channel in guild.text_channels:
+                    try:
+                        message = await channel.fetch_message(config['leaderboard_id'])
+                        if message:
+                            break
+                    except:
+                        continue
+
+                if not message:
+                    continue
+
+                rows = await self.bot.db.fetch(
+                    """
+                    SELECT user_id, total_voice_time
+                    FROM voicemaster.leaderboard
+                    WHERE guild_id = $1
+                    ORDER BY total_voice_time DESC
+                    LIMIT 10
+                    """,
+                    guild.id
+                )
+
+                if not rows:
+                    continue
+
+                # Format leaderboard
+                lines = []
+                for index, row in enumerate(rows, start=1):
+                    member = guild.get_member(row['user_id'])
+                    name = member.display_name if member else f"<@{row['user_id']}>"
+                    time_str = str(timedelta(seconds=row['total_voice_time']))
+                    
+                    # Use medals for top 3, numbers for rest
+                    position = medals.get(index, f"`{index}.`")
+                    lines.append(f"{position} **[{name}](https://discord.com/users/{row['user_id']})** — `{time_str}`")
+
+                embed = discord.Embed(
+                    title="Voice Leaderboard",
+                    description="\n".join(lines),
+                    timestamp=utcnow()
+                ).set_author(
+                    name=guild.name,
+                    icon_url=guild.icon
+                ).set_footer(
+                    text="Updates every 15 seconds."
+                )
+
+                await message.edit(embed=embed)
+
+            except Exception as e:
+                logger.error(f"Error updating leaderboard for guild {config['guild_id']}: {e}")
+                continue
 
     @commands.Cog.listener()
     async def on_voice_state_update(self, member: discord.Member, before: VoiceState, after: VoiceState):
