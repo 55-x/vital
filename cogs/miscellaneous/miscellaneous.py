@@ -62,44 +62,7 @@ class Miscellaneous(Cog, name="Miscellaneous"):
         
     def cog_unload(self):
         self.check_giveaways.cancel()
-
-    async def monitor_performance(self):
-        """Monitor and log performance metrics with enhanced error handling."""
-        while not self._shutdown.is_set():
-            try:
-                await asyncio.sleep(300)  # Every 5 minutes
-                
-                metrics = {
-                    "workers": {
-                        "total": len(self.workers),
-                        "available": len([w for w in self.workers if w.is_ready.is_set()]),
-                        "failed_operations": len(self.failed_operations)
-                    },
-                    "operations": {}
-                }
-                
-                for op_type, times in self.operation_times.items():
-                    if times:
-                        avg_time = sum(times) / len(times)
-                        max_time = max(times)
-                        metrics["operations"][op_type] = {
-                            "avg": f"{avg_time:.3f}s",
-                            "max": f"{max_time:.3f}s",
-                            "count": len(times),
-                            "batch_size": len(self.operation_batches[op_type])
-                        }
-                        # Keep only recent measurements
-                        self.operation_times[op_type] = times[-100:]
-                
-                logger.info(f"Worker manager metrics: {metrics}")
-                
-            except asyncio.CancelledError:
-                break
-            except Exception as e:
-                logger.error(f"Error in performance monitor: {e}", exc_info=True)
         
-
-
     @Cog.listener("on_member_join")
     async def welcome_message(self, member: discord.Member):
 
@@ -1592,70 +1555,123 @@ class Miscellaneous(Cog, name="Miscellaneous"):
     @command(
         name="snipe",
         aliases=["s"],
+        usage="[index]",
+        example="1",
         invoke_without_command=True
     )
-    @cooldown(1, 2.5, BucketType.user) # Low ratelimit for this.
-    async def snipe(self, ctx: VitalContext, index: int = None):
+    @cooldown(1, 2.5, BucketType.user)
+    async def snipe(self, ctx: VitalContext, index: Optional[int] = None):
         """
-        Snipe the latest message that was deleted.
+        Snipe recently deleted messages in the channel.
+        If no index is provided, shows the most recent message.
         """
-
-        if not index:
-            snipe = await self.bot.db.fetchrow(
+        
+        # Get either specific message or last 10 deleted messages
+        if index:
+            snipes = await self.bot.db.fetch(
                 """
-                SELECT * FROM message_snipe WHERE guild_id = $1 AND channel_id = $2 ORDER BY id DESC LIMIT 1
-                """,
-                ctx.guild.id, ctx.channel.id
-            )
-        else:
-            snipe = await self.bot.db.fetchrow(
-                """
-                SELECT * FROM message_snipe WHERE guild_id = $1 AND channel_id = $2 AND id = $3
+                SELECT * FROM message_snipe 
+                WHERE guild_id = $1 AND channel_id = $2 AND id = $3
+                ORDER BY timestamp DESC
                 """,
                 ctx.guild.id, ctx.channel.id, index
             )
-
-            if not snipe:
-                return await ctx.deny("There isn't a message deleted with this ID.")
-
-        if snipe:
-            get_author = ctx.guild.get_member(snipe['user_id'])
-
-            if snipe["id"] > 2:
-                message_type = "messages"
-            else:
-                message_type = "message"
-
-            embed = discord.Embed(
-                color=config.Color.default,
-                description=snipe['content']
-            ).set_author(
-                name=get_author.name,
-                icon_url=get_author.display_avatar
-            ).set_footer(
-                text=f"Deleted {human_timedelta(snipe['timestamp'], suffix=True)} ∙ 1/{snipe['id']} {message_type}"
+        else:
+            snipes = await self.bot.db.fetch(
+                """
+                SELECT * FROM message_snipe 
+                WHERE guild_id = $1 AND channel_id = $2
+                ORDER BY timestamp DESC
+                LIMIT 10
+                """, 
+                ctx.guild.id, ctx.channel.id
             )
 
-            attachments = snipe['attachments']
-            if attachments:
-                for attachment_url in attachments:
-                    if attachment_url.lower().endswith(('png', 'jpg', 'jpeg', 'gif', 'bmp')):
-                        embed.set_image(url=attachment_url)
-                    else:
+        if not snipes:
+            return await ctx.warn("No deleted messages found in the past 2 hours!")
+
+        embeds = []
+        for i, snipe in enumerate(snipes, 1):
+            try:
+                author = ctx.guild.get_member(snipe['user_id'])
+                if not author:
+                    # Try to fetch member if not in cache
+                    try:
+                        author = await ctx.guild.fetch_member(snipe['user_id'])
+                    except discord.NotFound:
+                        author = None
+
+                embed = discord.Embed(
+                    color=config.Color.default,
+                    description=snipe['content'] or "*No content*"
+                )
+
+                if author:
+                    embed.set_author(
+                        name=author.display_name,
+                        icon_url=author.display_avatar
+                    )
+                else:
+                    embed.set_author(
+                        name=f"Unknown User ({snipe['user_id']})",
+                        icon_url=ctx.guild.icon or discord.Embed.Empty
+                    )
+
+                # Handle attachments
+                attachments = snipe['attachments']
+                if attachments:
+                    image_attachments = []
+                    other_attachments = []
+                    
+                    for url in attachments:
+                        if any(url.lower().endswith(ext) for ext in ('.png', '.jpg', '.jpeg', '.gif', '.webp')):
+                            image_attachments.append(url)
+                        else:
+                            other_attachments.append(url)
+                    
+                    if image_attachments:
+                        embed.set_image(url=image_attachments[0])
+                        if len(image_attachments) > 1:
+                            embed.add_field(
+                                name="Additional Images",
+                                value="\n".join(f"[Image {i+1}]({url})" for i, url in enumerate(image_attachments[1:])),
+                                inline=False
+                            )
+                    
+                    if other_attachments:
                         embed.add_field(
-                            name="Attachment",
-                            value=f"[Click here to download]({attachment_url})",
+                            name="Attachments",
+                            value="\n".join(f"[Attachment {i+1}]({url})" for i, url in enumerate(other_attachments, 1)),
                             inline=False
                         )
 
-            await ctx.send(embed=embed)
-        else:
-            await ctx.send(
-                embed=discord.Embed(
-                    color=config.Color.warn,
-                    description=f"🔎 {ctx.author.mention}: No **deleted messages** found in the past **2 hours!**"
+                total = await self.bot.db.fetchval(
+                    "SELECT COUNT(*) FROM message_snipe WHERE guild_id = $1 AND channel_id = $2",
+                    ctx.guild.id, ctx.channel.id
                 )
-            )
+
+                embed.set_footer(
+                    text=(
+                        f"Deleted {human_timedelta(snipe['timestamp'], suffix=True)}"
+                        f" • Message {i}/{total}"
+                    )
+                )
+                
+                embeds.append(embed)
+
+            except Exception as e:
+                print(f"Error creating snipe embed: {e}")
+                continue
+
+        if not embeds:
+            return await ctx.warn("Failed to load any deleted messages!")
+
+        # If specific index was requested, just send that embed
+        if index:
+            return await ctx.send(embed=embeds[0])
+            
+        # Otherwise paginate all embeds
+        return await ctx.paginate(embeds)
 
     @command(
         name="clearsnipe",
