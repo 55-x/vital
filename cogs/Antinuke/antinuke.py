@@ -1333,7 +1333,7 @@ class Antinuke(Cog, name="Antinuke"):
         example="@network",
         aliases=["addadmin", "removeadmin"]
     )
-    async def antinuke_admin(self, ctx: VitalContext, member: Member) -> Message:
+    async def antinuke_admin(self, ctx: VitalContext, member: Member | User = None) -> Message:
         """
         Add or remove antinuke admins
         Antinuke admins can configure all antinuke settings

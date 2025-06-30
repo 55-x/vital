@@ -358,6 +358,9 @@ class VitalSuper(AutoShardedBot):
 
         elif isinstance(error, pomice.exceptions.TrackLoadError):
             return await ctx.warn("Failed to load the track. Please try again.")
+        
+        elif isinstance(error, commands.CommandError):
+            return await ctx.warn(error)
 
         elif isinstance(error, commands.CommandInvokeError):
             if isinstance(error.original, HTTPException):

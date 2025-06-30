@@ -15,7 +15,7 @@ import json
 
 from discord import HTTPException
 from discord.ext.commands import command, Cog, CommandError, group
-from discord.utils import format_dt
+from discord.utils import format_dt, utcnow
 
 from library.vital import VitalSuper
 from library.utilities.context import VitalContext
@@ -30,102 +30,71 @@ class Developer(Cog, name="Developer"):
     async def cog_check(self, ctx: VitalContext) -> bool:
         """Only allow the bot owner to use these commands."""
         return await self.bot.is_owner(ctx.author)
-    
-
-    @Cog.listener("on_member_join")
-    async def on_member_join(self, member: discord.Member):
-        """
-        Assigns cached roles to members when they join the server
-        """
-        # Skip if member is a bot
-        if member.bot:
-            return
-
-        try:
-            # Fetch cached roles for this member
-            cached_roles = await self.bot.db.fetchval(
-                """
-                SELECT roles FROM cache_members 
-                WHERE member = $1
-                """,
-                member.id
-            )
-
-            if not cached_roles:
-                return
-
-            roles_to_add = []
-            for role_name in cached_roles:
-                role = discord.utils.get(member.guild.roles, name=role_name)
-                if role:
-                    if dangerous_permissions in role.permissions:
-                        return
-                    roles_to_add.append(role)
-
-            if roles_to_add:
-
-                if retry_after := ratelimiter(bucket="cache:autorole", key=member, rate=2, per=10):
-                    try:
-                        print(f"Failed to restore role for {member.id}.")
-                    except HTTPException:
-                        pass
-                    return
-                
-                await member.add_roles(*roles_to_add, reason="Vital Restore")
-
-        except Exception as e:
-            # Error handling
-            print(f"Error restoring roles for {member}: {e}")
-    
-    @command(name="cacheall")
-    async def cacheall(self, ctx: VitalContext):
-        """
-        Cache all users with roles to the database and display progress every 10 users.
-        """
-
-        members = [m for m in ctx.guild.members if not m.bot]  # Filter out bots
-        total = len(members)
-        if total == 0:
-            return await ctx.send("⚠️ No non-bot members found to cache.")
-
-        # Send initial message
-        progress_message = await ctx.send(f"⏳ Caching members... (0/{total})")
-
-        for idx, member in enumerate(members, start=1):
-            role_names = [role.name for role in member.roles if role.name != "@everyone"]
-            member_id = member.id
-            guild_id = ctx.guild.id
-
-            check = await self.bot.db.fetchrow(
-                """
-                SELECT * FROM cache_members WHERE member = $1
-                """,
-                member.id
-            )
-
-            if not check:
-
-                await self.bot.db.execute(
-                    """
-                    INSERT INTO cache_members (guild_id, member, roles)
-                    VALUES ($1, $2, $3)
-                    """,
-                    guild_id,
-                    member_id,
-                    role_names
-                )
-
-            # Update progress every 10 users or on final user
-            if idx % 10 == 0 or idx == total:
-                await progress_message.edit(content=f"⏳ Caching members... ({idx}/{total})")
-
-        await progress_message.edit(content=f"✅ Cached **{total}** members with roles in **{ctx.guild.name}**.")
-
+        
     @command(
-        name='ozubypass'
+        name="usage",
+        usage="(command) (days)",
+        example="ban 7"
     )
-    async def ozubypass(self, ctx: VitalContext, id: discord.Member):
-        await id.ban()
+    async def usage(self, ctx: VitalContext, command_name: str = None, days: int = 7):
+        """
+        Check command usage statistics
+        """
+        
+        if command_name:
+            # Query for specific command
+            query = """
+            SELECT COUNT(*) as uses,
+                COUNT(DISTINCT user_id) as unique_users
+            FROM command_usage 
+            WHERE command_name = $1
+            AND timestamp > NOW() - ($2 || ' days')::INTERVAL
+            AND guild_id = $3
+            """
+            row = await self.bot.db.fetchrow(query, command_name, str(days), ctx.guild.id)
+            
+            embed = discord.Embed(
+                title="Command Usage Statistics",
+                description=f"Statistics for command `{command_name}` in the last {days} days",
+                color=config.Color.default
+            )
+            embed.add_field(name="Total Uses", value=f"`{row['uses']:,}`", inline=True)
+            embed.add_field(name="Unique Users", value=f"`{row['unique_users']:,}`", inline=True)
+            embed.set_footer(text=f"Requested by {ctx.author}", icon_url=ctx.author.display_avatar.url)
+            embed.timestamp = utcnow()
+            
+        else:
+            # Query for all commands
+            query = """
+            SELECT command_name,
+                COUNT(*) as uses,
+                COUNT(DISTINCT user_id) as unique_users
+            FROM command_usage
+            WHERE timestamp > NOW() - ($1 || ' days')::INTERVAL
+            AND guild_id = $2
+            GROUP BY command_name
+            ORDER BY uses DESC
+            LIMIT 10
+            """
+            rows = await self.bot.db.fetch(query, str(days), ctx.guild.id)
+            
+            embed = discord.Embed(
+                title="Command Usage Statistics",
+                description=f"Top {len(rows)} most used commands in the last {days} days",
+                color=config.Color.default
+            )
+            
+            # Format the data into a nice table-like structure
+            for i, row in enumerate(rows, 1):
+                name = f"#{i} {row['command_name']}"
+                value = f"Uses: `{row['uses']:,}`\nUnique Users: `{row['unique_users']:,}`"
+                embed.add_field(name=name, value=value, inline=False)
+
+            embed.set_footer(text=f"Requested by {ctx.author}", icon_url=ctx.author.display_avatar.url)
+            embed.timestamp = utcnow()
+        
+        await ctx.send(embed=embed)
+    
 
     @group(
         name="git",

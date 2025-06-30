@@ -43,7 +43,7 @@ class LinkView(View):
         self.add_item(Button(
             style=ButtonStyle.link,
             label="Join VC",  # Text shown on the button
-            url="https://discord.gg/ZuYEnJJZ"  # Your link here
+            url="https://discord.gg/KbdNHuYeRF"  # Your link here
         ))
 
 class Miscellaneous(Cog, name="Miscellaneous"):
@@ -102,6 +102,28 @@ class Miscellaneous(Cog, name="Miscellaneous"):
             except discord.errors.Forbidden:
                 # Handle case where bot doesn't have permission to react
                 pass
+
+    @command(
+        name="botinfo",
+        aliases=["system", "bi"]
+    )
+    async def botinfo(self, ctx: VitalContext):
+        """
+        View information about vital.
+        """
+
+        return await ctx.send("go away!")
+    
+    @command(
+        name="poop"
+    )
+    @cooldown(1, 5, BucketType.guild)
+    async def poop(self, ctx: VitalContext):
+        """
+        someone asked for this in chat.
+        """
+
+        return await ctx.send("💩")
 
     @group(
         name="giveaway",
@@ -1550,6 +1572,26 @@ class Miscellaneous(Cog, name="Miscellaneous"):
                 color=config.Color.default
             )
         )
+
+
+    @Cog.listener("on_member_update")
+    async def boost_role(self, before: discord.Member, after: discord.Member):
+        """Give a role to members when they boost the server"""
+        
+        if before.premium_since is None and after.premium_since is not None:
+            # Member just boosted
+            
+            booster_role = discord.utils.get(after.guild.roles, "pic")
+            if not booster_role:
+                return
+            
+            try:
+                await after.add_roles(
+                    booster_role,
+                    reason="Member boosted the server"
+                )
+            except discord.Forbidden:
+                pass
 
 
     @command(

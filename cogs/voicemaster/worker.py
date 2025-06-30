@@ -169,6 +169,7 @@ class VoiceMasterWorker:
             
             # Start background tasks
             self.cache_cleanup.start()
+            self.clean_empty_channels.start()
             
         except Exception as e:
             logger.error(f"Error in on_ready: {e}", exc_info=True)
@@ -229,6 +230,7 @@ class VoiceMasterWorker:
             
             # Clear caches
             self.category_cache.clear()
+            self.clean_empty_channels.cancel()
             self.active_operations.clear()
             self.operation_times.clear()
             
@@ -292,6 +294,32 @@ class VoiceMasterWorker:
             self.logger.info("Worker restarted successfully")
         except Exception as e:
             self.logger.error(f"Failed to restart worker: {e}", exc_info=True)
+
+    @tasks.loop(seconds=15)
+    async def clean_empty_channels(self):
+        """Clean up empty voice channels every 15 seconds"""
+        try:
+            for guild in self.client.guilds:
+                for channel in guild.voice_channels:
+                    if not channel.members:
+                        try:
+                            # Check if it's a voice master channel
+                            if channel.id in self.active_operations:
+                                await channel.delete()
+                                self.logger.info(f"Deleted empty channel {channel.id} in guild {guild.id}")
+                                if channel.id in self.active_operations:
+                                    del self.active_operations[channel.id]
+                        except discord.NotFound:
+                            # Channel was already deleted
+                            if channel.id in self.active_operations:
+                                del self.active_operations[channel.id]
+                        except discord.Forbidden:
+                            self.logger.warning(f"Missing permissions to delete channel {channel.id} in guild {guild.id}")
+                        except Exception as e:
+                            self.logger.error(f"Error deleting channel {channel.id} in guild {guild.id}: {e}")
+                            
+        except Exception as e:
+            self.logger.error(f"Error in cleanup_empty_channels: {e}", exc_info=True)
             
     async def cleanup_empty_channels(self, guild: discord.Guild):
         """Clean up empty voice channels"""
@@ -458,7 +486,6 @@ class VoiceMasterWorker:
                 guild.default_role: discord.PermissionOverwrite(
                     connect=True,
                     view_channel=True,
-                    stream=True,
                     speak=True
                 ),
                 member: discord.PermissionOverwrite(
@@ -499,6 +526,53 @@ class VoiceMasterWorker:
                             
                     logger.info(f"Created voice channel {channel.id} in guild {guild_id} for {member_id}")
                     return channel
+                
+                voice_embed = discord.Embed(
+                    title="Voice Controls",
+                    description="Click the buttons below to control your voice channel.",
+                    color=discord.Color.default()
+                )
+                voice_embed.add_field(
+                    name="Button Controls",
+                    value=f"{config.Emote.Interface.lock} — `Lock`\n{config.Emote.Interface.unlock} — `Unlock`\n{config.Emote.Interface.permit} — `Permit`\n{config.Emote.Interface.reject} — `Reject`\n{config.Emote.Interface.limit} — `Limit`\n{config.Emote.Interface.rename} — `Rename`",
+                    inline=False
+                )
+                voice_embed.add_field(
+                    name="Note",
+                    value="/late in status for screenshare & camera permissions",
+                    inline=False
+                )
+                voice_embed.set_thumbnail(url=ctx.guild.icon)
+                voice_embed.set_author(name=ctx.guild.name, icon_url=ctx.guild.icon)
+
+                await channel.send(
+                    embed=voice_embed,
+                    view=VoiceControlsView(self.bot)
+                )
+                
+                booster_embed = discord.Embed(
+                    title="Booster Controls",
+                    description="Exclusive controls for server boosters. Use these buttons to manage advanced voice channel settings.",
+                    color=discord.Color.default()
+                )
+                booster_embed.add_field(
+                    name="Available Controls",
+                    value=f"{config.Emote.Interface.mute} — `Server Mute`",
+                    inline=False
+                )
+                booster_embed.add_field(
+                    name="Note",
+                    value="/late in status for screenshare & camera permissions",
+                    inline=False
+                )
+                booster_embed.set_thumbnail(url=ctx.guild.icon)
+                booster_embed.set_author(name=ctx.guild.name, icon_url=ctx.guild.icon)
+                
+                # Send booster controls
+                await channel.send(
+                    embed=booster_embed,
+                    view=BoosterControlsView(self.bot)
+                )
                     
             except discord.Forbidden:
                 logger.error(f"Missing permissions to create channel in guild {guild_id}")

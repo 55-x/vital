@@ -472,115 +472,75 @@ class LastFM(Cog, name="LastFM"):
         view.message = await ctx.send(embed=embed, view=view)
 
     @lastfm.command(
-        name="nowplaying",
-        usage="(user)",
-        example="@ozu",
-        aliases=["np", "playing"]
+    name="nowplaying",
+    usage="(user)", 
+    example="@user",
+    aliases=["np", "playing"]
     )
     @cooldown(1, 2.5, BucketType.user)
     async def lastfm_nowplaying(self, ctx: VitalContext, user: discord.Member | discord.User = None):
-        """
-        View a user's or your currently playing track.
-        """
-
+        """View a user's or your currently playing track"""
         if not user:
             user = ctx.author
-            message_type = "your"
-        else:
-            message_type = f"{user.name}'s"
-            
-        start_time = time.time()
 
-        username = await self.bot.db.fetchval(
+        try:
+            username = await self.bot.db.fetchval(
             "SELECT username FROM lastfm WHERE user_id = $1",
-            user.id,
-        )
-        if not username:
-            raise CheckFailure(f"**{user.display_name}** isn't connected to Last.fm!")
-        
-        message = await ctx.send(
-            embed=Embed(
-                colour=config.Color.default,
-                description=f"{config.Emote.loading} {ctx.author.mention}: Loading {message_type} currently playing track..."
-            ).set_footer(
-                text="Estimated time: 3-4 seconds due to API latency."
+            user.id
             )
-        )
+            if not username:
+                return await ctx.warn(f"**{user.display_name}** isn't connected to Last.fm!")
 
-        x = await self.get_lastfm_user(user)
-        
-        if not x:
-            if user == ctx.author:
-                user_type = "You aren't" 
-            else:
-                user_type = f"{user.mention} isn't"
-            return await message.edit(
-                embed=Embed(
-                    color=config.Color.warn,
-                    description=f"{config.Emote.warn} {ctx.author.mention}: {user_type} currently playing anything."
-                )
-            )
-        
-        username = x["username"]
-        icon = x["icon"]
-        track = x["nowplaying"] # Gets the now playing track name.
-        track_cover = x["nowplaying_cover"]
-        artist = x["nowplaying_artist"]
-        album = x["nowplaying_album"]
-        url = x["nowplaying_url"]
-        artist_url = x["nowplaying_artist_url"]
-        playcount = x["playcount"]
-        scrobbles = x["scrobbles"]
+            # Check rate limits
+            if retry_after := await self.user_ratelimiter.acquire(str(user.id)):
+                raise commands.CommandOnCooldown(commands.Cooldown(5, 10.0), retry_after)
 
-        if not track:
-            return await ctx.deny(f"{username} isn't playing anything.")
+            lastfm_user = self.network.get_user(username)
+            now_playing = lastfm_user.get_now_playing()
 
-        embed = discord.Embed(
-            colour=await ctx.dominant(ctx, image=track_cover)
-        )
+            if not now_playing:
+                return await ctx.warn(f"**{user.display_name}** isn't playing anything right now!")
 
-        embed.add_field(
-            name="Track",
-            value=f"[{track}]({url})",
+            embed = discord.Embed(colour=config.Color.default)
+            
+            embed.add_field(
+            name="Track", 
+            value=f"[{now_playing.get_name()}]({now_playing.get_url()})",
             inline=True
-        )
-
-        embed.add_field(
+            )
+            
+            embed.add_field(
             name="Artist",
-            value=f"[{artist}]({artist_url})",
+            value=f"[{now_playing.get_artist().get_name()}]({now_playing.get_artist().get_url()})",
             inline=True
-        )
+            )
 
-        load_time = time.time() - start_time
-        load_time_str = f"{load_time:.2f} seconds"
+            if album := now_playing.get_album():
+                embed.add_field(
+                    name="Album",
+                    value=album.get_name(),
+                    inline=True
+                )
 
-        embed.set_footer(
-            text=f"Playcount: {playcount} ∙ Total Scrobbles: {scrobbles} ∙ Album: {album} ∙ Loaded in {load_time_str}"
-        )
-
-        embed.set_author(
+            embed.set_author(
             name=f"Last.fm: {username}",
-            icon_url=icon
-        )
+            icon_url=lastfm_user.get_image()
+            )
 
-        embed.set_thumbnail(
-            url=track_cover
-        )
+            if cover := now_playing.get_cover_image():
+                embed.set_thumbnail(url=cover)
 
-        embed.description = None
+            playcount = now_playing.get_userplaycount()
+            if playcount:
+                embed.set_footer(text=f"Track plays: {playcount:,}")
 
-        e = await message.edit(embed=embed)
+            await ctx.send(embed=embed)
 
-        await e.add_reaction("👍")
-        await e.add_reaction("👎")
-
-        await asyncio.sleep(2.5)
-
-        embed.set_footer(
-            text=f"Playcount: {playcount} ∙ Total Scrobbles: {scrobbles} ∙ Album: {album}"
-        )
-
-        await message.edit(embed=embed)
+        except Exception as e:
+            if not await self.handle_lastfm_error(ctx, e):
+                raise
+        finally:
+            self.user_ratelimiter.release(str(user.id))
 
     @lastfm.command(
         name="profile",

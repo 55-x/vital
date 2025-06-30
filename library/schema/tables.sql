@@ -30,6 +30,20 @@ CREATE TABLE IF NOT EXISTS membercount (
     messages BIGINT DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS hardbans (
+    guild_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS moderation_stats (
+    guild_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    action_type TEXT NOT NULL,
+    action_count BIGINT NOT NULL DEFAULT 0,
+    last_action TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (guild_id, user_id, action_type)
+);
+
 --- Antinuke ---
 CREATE TABLE IF NOT EXISTS antinuke (
     guild_id BIGINT UNIQUE NOT NULL,
@@ -220,55 +234,6 @@ CREATE TABLE IF NOT EXISTS voicemaster.activity_log (
     action_data JSONB DEFAULT '{}'::JSONB,
     timestamp TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
-
--- Indexes for better performance
-CREATE INDEX IF NOT EXISTS idx_voicemaster_channels_guild ON voicemaster.channels(guild_id);
-CREATE INDEX IF NOT EXISTS idx_voicemaster_channels_owner ON voicemaster.channels(owner_id);
-CREATE INDEX IF NOT EXISTS idx_voicemaster_channels_active ON voicemaster.channels(last_activity);
-CREATE INDEX IF NOT EXISTS idx_voicemaster_leaderboard_time ON voicemaster.leaderboard(total_voice_time DESC);
-CREATE INDEX IF NOT EXISTS idx_voicemaster_activity_guild ON voicemaster.activity_log(guild_id);
-CREATE INDEX IF NOT EXISTS idx_voicemaster_activity_channel ON voicemaster.activity_log(channel_id);
-CREATE INDEX IF NOT EXISTS idx_voicemaster_activity_user ON voicemaster.activity_log(user_id);
-CREATE INDEX IF NOT EXISTS idx_voicemaster_activity_timestamp ON voicemaster.activity_log(timestamp);
- 
--- Add foreign key constraints
-ALTER TABLE voicemaster.channels
-    ADD CONSTRAINT fk_voicemaster_channels_guild
-    FOREIGN KEY (guild_id)
-    REFERENCES voicemaster.configuration(guild_id)
-    ON DELETE CASCADE;
-
-ALTER TABLE voicemaster.leaderboard
-    ADD CONSTRAINT fk_voicemaster_leaderboard_guild
-    FOREIGN KEY (guild_id)
-    REFERENCES voicemaster.configuration(guild_id)
-    ON DELETE CASCADE;
-
-ALTER TABLE voicemaster.activity_log
-    ADD CONSTRAINT fk_voicemaster_activity_guild
-    FOREIGN KEY (guild_id)
-    REFERENCES voicemaster.configuration(guild_id)
-    ON DELETE CASCADE;
-
-ALTER TABLE voicemaster.activity_log
-    ADD CONSTRAINT fk_voicemaster_activity_channel
-    FOREIGN KEY (channel_id)
-    REFERENCES voicemaster.channels(channel_id)
-    ON DELETE CASCADE;
-
--- Add triggers for updating timestamps
-CREATE OR REPLACE FUNCTION update_updated_at_column()
-RETURNS TRIGGER AS $$
-BEGIN
-    NEW.updated_at = NOW();
-    RETURN NEW;
-END;
-$$ language 'plpgsql';
-
-CREATE TRIGGER update_voicemaster_configuration_updated_at
-    BEFORE UPDATE ON voicemaster.configuration
-    FOR EACH ROW
-    EXECUTE FUNCTION update_updated_at_column();
 
 --- LastFM ---
 

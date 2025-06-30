@@ -454,7 +454,7 @@ class VoiceMaster(commands.Cog):
         except Exception as e:
             logger.error(f"Error logging performance metrics: {e}", exc_info=True)
 
-    @group(name="voicemaster", invoke_without_command=True)
+    @group(name="voicemaster", invoke_without_command=True, aliases=["vc", "vm"])
     async def voicemaster(self, ctx: VitalContext):
         """
         Manage the voicemaster module.
@@ -1433,6 +1433,10 @@ class VoiceMaster(commands.Cog):
         """
         Unlock all voicemaster channels to boost activity.
         """
+
+        if not ctx.author.get_role(1369844667444625479):
+            return await ctx.warn("You do not have an owner role.")
+        
         get_channels = await self.bot.db.fetch(
             """
             SELECT channel_id FROM voicemaster.channels
